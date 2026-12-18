@@ -7,6 +7,10 @@ set -euo pipefail
 
 cd "$(dirname "$0")"
 
+if [[ -z "${BINDGEN_EXTRA_CLANG_ARGS:-}" ]] && command -v clang >/dev/null 2>&1; then
+    export BINDGEN_EXTRA_CLANG_ARGS="-ffreestanding -nostdinc -isystem $(clang -print-resource-dir)/include"
+fi
+
 cargo build --release
 ELF=target/thumbv7em-none-eabihf/release/kin-nrf52840
 UF2=target/kin-nrf52840.uf2

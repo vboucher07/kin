@@ -66,6 +66,9 @@ case "$board" in
         ;;
     nrf52840)
         cd "$root/firmware/nrf52840"
+        if [[ -z "${BINDGEN_EXTRA_CLANG_ARGS:-}" ]] && command -v clang >/dev/null 2>&1; then
+            export BINDGEN_EXTRA_CLANG_ARGS="-ffreestanding -nostdinc -isystem $(clang -print-resource-dir)/include"
+        fi
         cargo build --release --locked
         elf=target/thumbv7em-none-eabihf/release/kin-nrf52840
         check_node_bss "$(find_llvm_nm)" "$elf"

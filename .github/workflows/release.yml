@@ -178,7 +178,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends clang libclang-dev
-          echo "BINDGEN_EXTRA_CLANG_ARGS=-isystem $(clang -print-resource-dir)/include" >> "$GITHUB_ENV"
+          echo "BINDGEN_EXTRA_CLANG_ARGS=-ffreestanding -nostdinc -isystem $(clang -print-resource-dir)/include" >> "$GITHUB_ENV"
       - name: Install espflash
         if: matrix.board == 'esp32c6' || matrix.board == 'heltec-v3'
         run: |
