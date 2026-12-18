@@ -751,9 +751,11 @@ fn message_backpressure_cap() {
     // other side's queues, not an unbounded buffer.
     assert!(accepted < 160 << 20, "{accepted} bytes accepted");
     assert!(accepted > 16 << 20, "{accepted} bytes accepted");
-    // Waiting for room times out like in-process (an occasional slot may still free up).
+    // Waiting for room times out like in-process. Daemon credit refills in MSG_WINDOW / 2
+    // (8 MiB = 32 messages here) chunks, so on a slow runner (e.g. QEMU) a refill may arrive
+    // after the idle window above; keep sending up to the 160 MiB cap until backpressure blocks.
     let mut timed_out = false;
-    for _ in 0..20 {
+    while sent * msg.len() < 160 << 20 {
         match conn.send_message_timeout(&msg, MessageOpts::default(), Duration::from_millis(100)) {
             Ok(()) => sent += 1,
             Err(e) => {
@@ -763,7 +765,11 @@ fn message_backpressure_cap() {
             }
         }
     }
-    assert!(timed_out);
+    assert!(
+        timed_out,
+        "never hit backpressure before {} bytes",
+        sent * msg.len()
+    );
     let accepted = sent * msg.len();
     assert!(accepted < 160 << 20, "{accepted} bytes accepted");
     assert!(conn.queued_messages() > 0);
