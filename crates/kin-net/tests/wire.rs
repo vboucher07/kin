@@ -1188,7 +1188,7 @@ fn mutated_corpus_never_panics() {
         if let Ok(a) = Announce::parse(&p) {
             ok += 1;
             let mut out = vec![0u8; p.len() + 16];
-            let m = write_announce_caps(
+            let m = write_announce_chain(
                 &mut out,
                 a.public_key,
                 a.name_hash,
@@ -1196,20 +1196,42 @@ fn mutated_corpus_never_panics() {
                 a.area,
                 a.caps,
                 a.pq_id,
+                a.chain,
                 a.app_data,
                 |_| *a.signature,
             )
             .unwrap();
             let m = rewrite_announce_metric(&mut out, m, &a.path).unwrap();
-            // The type byte's flag bits are signed but not re-encoded by write_announce, and a
-            // non-minimal cost varint comes back minimal: compare the fields.
+            // Unknown type-byte flag bits are signed but not re-encoded by write_announce, and
+            // non-minimal varints (app_data length or cost) come back minimal: compare the fields.
             let b = Announce::parse(&out[..m]).unwrap();
             assert_eq!(
-                &b.signed_bytes()[1..],
-                &a.signed_bytes()[1..],
+                (
+                    b.public_key,
+                    b.name_hash,
+                    b.sequence,
+                    b.area,
+                    b.caps,
+                    b.pq_id,
+                    b.chain,
+                    b.app_data,
+                    b.signature,
+                    b.path,
+                ),
+                (
+                    a.public_key,
+                    a.name_hash,
+                    a.sequence,
+                    a.area,
+                    a.caps,
+                    a.pq_id,
+                    a.chain,
+                    a.app_data,
+                    a.signature,
+                    a.path,
+                ),
                 "announce {i}"
             );
-            assert_eq!((b.signature, b.path), (a.signature, a.path), "announce {i}");
             assert!(m <= p.len());
         }
         if let Ok(x) = HandshakeInit::parse(&p) {
