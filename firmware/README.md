@@ -6,6 +6,8 @@ needs a different target and HAL, so `cargo` commands run from the board's folde
 | Folder | Board | Target | Links |
 |---|---|---|---|
 | `rp2040/` | RP2040 (Raspberry Pi Pico layout) | `thumbv6m-none-eabi` | USB, two UARTs; relays between them |
+| `rp2350/` | RP2350 (Raspberry Pi Pico 2) | `thumbv8m.main-none-eabihf` | USB, two UARTs; relays between them |
+| `nrf52840/` | nRF52840 (RAKwireless RAK4631 WisBlock) | `thumbv7em-none-eabihf` | USB, LoRa (SX1262), Bluetooth LE; relays between them |
 | `heltec-v3/` | Heltec WiFi LoRa 32 V3 (ESP32-S3 + SX1262) | `xtensa-esp32s3-none-elf` (`esp` toolchain) | USB serial, LoRa, Wi-Fi, Bluetooth LE |
 | `esp32c6/` | Seeed XIAO ESP32-C6 | `riscv32imac-unknown-none-elf` | USB-Serial-JTAG, Wi-Fi; relays between them |
 
@@ -24,6 +26,8 @@ Each GitHub release attaches ready-to-flash images and `.sha256` checksums for e
 | File | Flash |
 |---|---|
 | `kin-<ver>-rp2040.uf2` | Hold BOOTSEL while plugging in, then copy to the `RPI-RP2` drive |
+| `kin-<ver>-rp2350.uf2` | Hold BOOTSEL while plugging in, then copy to the `RP2350` drive |
+| `kin-<ver>-nrf52840.uf2` | Double-tap RST to mount the `RAK4631` UF2 drive, then copy the `.uf2` file to it |
 | `kin-<ver>-heltec-v3.bin` | First flash (bootloader, partitions, recovery, slot A): `espflash write-bin --chip esp32s3 0x0 <file>` |
 | `kin-<ver>-heltec-v3-app.bin` | Update without touching identity or config: `kin fw push <addr> <file>` (OTA) or `espflash write-bin --chip esp32s3 0x200000 <file>` |
 | `kin-<ver>-esp32c6.bin` | `espflash write-bin --chip esp32c6 0x0 <file>` |
@@ -33,11 +37,13 @@ Each GitHub release attaches ready-to-flash images and `.sha256` checksums for e
 ## Setup
 
 ```sh
-rustup target add thumbv6m-none-eabi riscv32imac-unknown-none-elf
-cargo install elf2uf2-rs --locked         # RP2040
+rustup target add thumbv6m-none-eabi thumbv7em-none-eabihf thumbv8m.main-none-eabihf riscv32imac-unknown-none-elf
+cargo install elf2uf2-rs --locked         # RP2040 (RP2350 & nRF52840 use scripts/elf2uf2.py)
 cargo install espup espflash --locked     # ESP32
 espup install --targets esp32s3,esp32c6   # the esp toolchain for the ESP32-S3
 ```
+
+Building `firmware/nrf52840/` also requires `libclang-dev` (for `nrf-mpsl-sys` / `nrf-sdc-sys` bindgen).
 
 Before building for the ESP32-S3, load the toolchain's environment: `. ~/export-esp.sh`.
 
@@ -157,3 +163,72 @@ The XIAO has an RF switch: the firmware sets GPIO3 low (switch on) and GPIO14 lo
 this, Wi-Fi fails to join with `AuthenticationExpired`.
 
 Not yet supported on this board: updates over the network, Bluetooth LE and 802.15.4.
+
+## RP2350 (Raspberry Pi Pico 2)
+
+Same USB + dual-UART relay layout as RP2040, using the RP2350's Cortex-M33 (`thumbv8m.main-none-eabihf`),
+hardware TRNG, OTP chip ID, and 520 KiB SRAM (8 concurrent sessions, 4 streams × 2 KiB buffers, 16 heard
+announces).
+
+```sh
+firmware/rp2350/flash.sh 1     # build, package UF2, and flash attached Pico 2 boards
+```
+
+First flash requires holding BOOTSEL while plugging in (mounts `RP2350`); subsequent flashes reboot into
+BOOTSEL automatically via a 1200-baud touch on the log port.
+
+On the PC:
+
+```text
+iface pico2 serial device=/dev/serial/by-id/usb-kin_..._<otp id>-if00 baud=4000000 mtu=512
+```
+
+UART pins match Pico / Pico 2: UART0 on GP0/GP1 (pins 1/2), UART1 on GP4/GP5 (pins 6/7), 921 600 baud.
+
+### Hardware checklist (RP2350)
+
+- [ ] Flash `kin-rp2350.uf2` via BOOTSEL (`RP2350` drive) and confirm USB enumerates two CDC ports (`if00` link, `if02` log).
+- [ ] Read the 5 s status line on `if02` and verify stack headroom stays above 16 KiB and `NODE` is in `.bss`.
+- [ ] Run `kin ping` and `kin msg` to the board's `kin.node` address over USB (`mtu=512`).
+- [ ] Wire UART0/UART1 to a second board and verify multi-hop relay traffic and announces.
+- [ ] Re-flash via `firmware/rp2350/flash.sh` without touching BOOTSEL (1200-baud reboot).
+- [ ] Trigger watchdog recovery and confirm the reset reason appears on the next status line.
+
+## nRF52840 (RAKwireless RAK4631 WisBlock)
+
+Attach a 915 MHz antenna before transmitting on LoRa.
+
+Targets the RAK4631's stock Adafruit nRF52 UF2 bootloader (`FLASH ORIGIN = 0x00026000`, SoftDevice S140
+v6.1.1 flash layout) while running `nrf-sdc` + `trouble-host` directly without enabling the legacy S140 blob.
+Relays across three interfaces:
+
+- **USB CDC** (interface 0): port 0 (`if00`) is the Kin serial link (`mtu=512`), port 1 (`if02`) is the text
+  log. Opening `if02` at 1200 baud writes `0x57` to `POWER.GPREGRET` and reboots into the Adafruit UF2 bootloader.
+- **LoRa SX1262** (interface 1): internal `SPI3` (`NSS=P1.10`, `SCK=P1.11`, `MOSI=P1.12`, `MISO=P1.13`,
+  `NRESET=P1.06`, `BUSY=P1.14`, `DIO1=P1.15`, `RF_SW=P1.05`), 915 MHz SF7 / 500 kHz, 4-byte link header
+  compatible over the air with `firmware/heltec-v3`.
+- **Bluetooth LE** (interface 2): advertises as `kin rak4631`, L2CAP CoC on PSM `0x0081` (MTU 500, DLE 251,
+  2M PHY), compatible with `kin-std`'s `ble` interface.
+
+```sh
+firmware/nrf52840/flash.sh     # build, package UF2, and copy to the RAK4631 drive
+```
+
+Double-tap the reset button to enter the UF2 bootloader on the first flash (mounts `RAK4631`).
+
+On the PC:
+
+```text
+iface rak4631 serial device=/dev/serial/by-id/usb-kin_..._<ficr id>-if00 baud=4000000 mtu=512
+iface bt-rak4631 ble addr=<board BLE address>
+```
+
+### Hardware checklist (nRF52840 / RAK4631)
+
+- [ ] Flash `kin-nrf52840.uf2` via the `RAK4631` UF2 drive and verify USB enumerates two CDC ports (`if00` link, `if02` log).
+- [ ] Confirm the log line reports `lora=ok ble=ok` and prints the `kin.node` address every 5 s.
+- [ ] Run `kin ping` and `kin msg` over USB (`mtu=512`).
+- [ ] Connect over BLE L2CAP (`kin rak4631`, PSM `0x0081`) from a Linux host and run `kin ping` / stream transfer.
+- [ ] Exchange announces and `kin ping` over LoRa with a second RAK4631 or a Heltec V3 (915 MHz SF7 / 500 kHz).
+- [ ] Relay a session between USB/BLE and LoRa through the RAK4631.
+- [ ] Re-flash via `firmware/nrf52840/flash.sh` (1200-baud touch to Adafruit UF2 bootloader).

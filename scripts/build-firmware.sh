@@ -1,17 +1,19 @@
 #!/usr/bin/env bash
 # Builds and packages ready-to-flash firmware image(s) for one board.
 #
-#   scripts/build-firmware.sh <rp2040|heltec-v3|esp32c6> <out-dir> [prefix]
+#   scripts/build-firmware.sh <rp2040|rp2350|nrf52840|heltec-v3|esp32c6> <out-dir> [prefix]
 #
 # Outputs written to <out-dir> (default prefix: "kin"):
 #   rp2040:    <prefix>-rp2040.uf2
+#   rp2350:    <prefix>-rp2350.uf2
+#   nrf52840:  <prefix>-nrf52840.uf2
 #   heltec-v3: <prefix>-heltec-v3.bin     (full flash image from 0x0: kinboot, partitions, recovery, slot A)
 #              <prefix>-heltec-v3-app.bin (app image for `kin fw push` OTA or flashing at 0x200000)
 #   esp32c6:   <prefix>-esp32c6.bin       (merged image from 0x0: ESP-IDF bootloader, partitions, node)
 set -euo pipefail
 
-board=${1:?usage: $0 <rp2040|heltec-v3|esp32c6> <out-dir> [prefix]}
-outdir=${2:?usage: $0 <rp2040|heltec-v3|esp32c6> <out-dir> [prefix]}
+board=${1:?usage: $0 <rp2040|rp2350|nrf52840|heltec-v3|esp32c6> <out-dir> [prefix]}
+outdir=${2:?usage: $0 <rp2040|rp2350|nrf52840|heltec-v3|esp32c6> <out-dir> [prefix]}
 prefix=${3:-kin}
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -55,6 +57,20 @@ case "$board" in
         check_node_bss "$(find_llvm_nm)" "$elf"
         elf2uf2-rs "$elf" "$outdir/$prefix-rp2040.uf2"
         ;;
+    rp2350)
+        cd "$root/firmware/rp2350"
+        cargo build --release --locked
+        elf=target/thumbv8m.main-none-eabihf/release/kin-rp2350
+        check_node_bss "$(find_llvm_nm)" "$elf"
+        python3 -I "$root/scripts/elf2uf2.py" --family rp2350 "$elf" "$outdir/$prefix-rp2350.uf2"
+        ;;
+    nrf52840)
+        cd "$root/firmware/nrf52840"
+        cargo build --release --locked
+        elf=target/thumbv7em-none-eabihf/release/kin-nrf52840
+        check_node_bss "$(find_llvm_nm)" "$elf"
+        python3 -I "$root/scripts/elf2uf2.py" --family nrf52840 "$elf" "$outdir/$prefix-nrf52840.uf2"
+        ;;
     heltec-v3)
         cd "$root/firmware/heltec-v3"
         cargo build --release --locked -p kinboot -p kin-heltec-v3
@@ -75,7 +91,7 @@ case "$board" in
             --partition-table partitions.csv "$elf" "$outdir/$prefix-esp32c6.bin"
         ;;
     *)
-        echo "unknown board: $board (expected rp2040, heltec-v3, or esp32c6)" >&2
+        echo "unknown board: $board (expected rp2040, rp2350, nrf52840, heltec-v3, or esp32c6)" >&2
         exit 1
         ;;
 esac
