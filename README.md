@@ -13,7 +13,7 @@ wire-compatible with Reticulum.
 
 ## Status
 
-Version 0.1.0. The wire format may still change before 1.0.
+Not released yet: the first release will be 1.0.0. Until then the wire format may still change.
 
 The cryptography in `kin-crypto` is written for this project and has not been audited by a third party. Parts
 of the protocol are machine-checked (see [Verification](#verification)), but that does not replace an audit.

@@ -2,8 +2,8 @@
 
 All notable changes to Kin are documented in this file. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
-[Semantic Versioning](https://semver.org/spec/v2.0.0.html). Before 1.0, a minor version may change the wire
-format.
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html). A change to the wire format is a new major
+version. The first release will be 1.0.0.
 
 ## [Unreleased]
 

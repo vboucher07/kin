@@ -42,20 +42,21 @@ Issues are labeled by type (`bug`, `enhancement`, `task`), by area (`area: proto
 ## Versioning
 
 Kin follows [Semantic Versioning 2.0.0](https://semver.org/). All published crates share the workspace
-version. While the version is `0.y.z`:
+version. The first release will be 1.0.0; until then the workspace stays at 0.1.0, which is on crates.io
+only to reserve the crate names. From 1.0.0 on:
 
-- the **minor** version (`0.y.0`) goes up for any breaking change: the wire format or handshake (old and new
-  nodes no longer interoperate), a public Rust API, a CLI command or a config directive;
-- the **patch** version (`0.y.z`) goes up for everything else: fixes, new features that keep compatibility,
-  performance.
+- the **major** version goes up for any breaking change: the wire format or handshake (old and new nodes no
+  longer interoperate), a public Rust API, a CLI command or a config directive;
+- the **minor** version goes up for new features that keep compatibility, and for raising the minimum Rust
+  version;
+- the **patch** version goes up for fixes and performance changes that change no behaviour on purpose.
 
-From 1.0.0 on, breaking changes need a new major version. How a release is made is in
-[RELEASING.md](RELEASING.md).
+How a release is made is in [RELEASING.md](RELEASING.md).
 
 ## Constraints
 
 - **Rust version.** The published crates build with Rust 1.89 (`rust-version` in `Cargo.toml`; CI checks
-  it). Raising it is a breaking change and needs an issue.
+  it). Raising it needs an issue and a minor version.
 - **Dependencies.** `kin-crypto`, `kin-net`, `kin-std`, `kin-web` and `kin-cli` have no dependencies outside
   this workspace; `kin-apps` has three Unicode crates. Do not add others. Tests that need other crates go in
   the separate workspaces under `tools/`.
