@@ -1,6 +1,8 @@
 # Kin
 
 [![CI](https://github.com/vboucher07/kin/actions/workflows/ci.yml/badge.svg)](https://github.com/vboucher07/kin/actions/workflows/ci.yml)
+[![crates.io](https://img.shields.io/crates/v/kin-net.svg)](https://crates.io/crates/kin-net)
+[![docs.rs](https://img.shields.io/docsrs/kin-net)](https://docs.rs/kin-net)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
 
 Kin is a network protocol and a Rust implementation of it. A node's address is a hash of its public keys, not
@@ -58,13 +60,29 @@ threshold-signed root list, with each zone keeping an append-only log. The real 
 The [Kin book](docs/book/src/SUMMARY.md) describes each of these in detail, and [docs/spec/](docs/spec/README.md)
 specifies the wire format.
 
-## Building
+## Installing
 
-Requires Rust 1.85 or later (edition 2024).
+The `kin` command is in the `kin-cli` crate. Requires Rust 1.89 or later.
 
 ```sh
-cargo build --release -p kin-cli
-cargo install --path crates/kin-cli     # installs the `kin` binary
+cargo install kin-cli --locked
+```
+
+From a clone of this repository:
+
+```sh
+cargo build --release -p kin-cli        # target/release/kin
+cargo install --path crates/kin-cli     # or install it into ~/.cargo/bin
+```
+
+Each [GitHub release](https://github.com/vboucher07/kin/releases) also has static `kin` binaries for Linux
+on x86_64 and aarch64.
+
+To use Kin from your own program, add the crate you need (see [Crates](#crates)), for example:
+
+```sh
+cargo add kin-std          # Kin on Linux: interfaces, daemon, blocking Endpoint API
+cargo add kin-net          # the protocol only, no I/O, no_std
 ```
 
 The protocol core and crypto also build for `no_std` targets:
@@ -102,14 +120,17 @@ For a permanent setup (a system daemon, relays, links over the internet, NAT tra
 
 ## Crates
 
+All crates except `kintv` are published on crates.io, with API documentation on docs.rs. They share one
+version number and are released together.
+
 | Crate | Description |
 |---|---|
-| [`kin-crypto`](crates/kin-crypto) | Cryptographic primitives: BLAKE2s, SHA-2, SHA-3, ChaCha20-Poly1305, AES-256-GCM, X25519, Ed25519, CPace, ML-KEM-768, ML-DSA, LMS/HSS. `no_std`. |
-| [`kin-net`](crates/kin-net) | The protocol, as a state machine with no I/O: wire format, handshake, sessions, streams, routing, relaying, areas, DHT. `no_std`, no `unsafe`. |
-| [`kin-std`](crates/kin-std) | Runs `kin-net` on an OS: UDP, TCP, serial and BLE interfaces, the multi-threaded driver, the daemon, the TUN device, and a blocking API. |
-| [`kin-apps`](crates/kin-apps) | Application protocols: file transfer, port forwarding, SOCKS5, video pipe, web pages, names. |
-| [`kin-web`](crates/kin-web) | Client side of `kin://` URLs: resolving names and site records, fetching pages. |
-| [`kin-cli`](crates/kin-cli) | The `kin` command and daemon. |
+| [`kin-crypto`](crates/kin-crypto) [crates.io](https://crates.io/crates/kin-crypto) [docs](https://docs.rs/kin-crypto) | Cryptographic primitives: BLAKE2s, SHA-2, SHA-3, ChaCha20-Poly1305, AES-256-GCM, X25519, Ed25519, CPace, ML-KEM-768, ML-DSA, LMS/HSS. `no_std`. |
+| [`kin-net`](crates/kin-net) [crates.io](https://crates.io/crates/kin-net) [docs](https://docs.rs/kin-net) | The protocol, as a state machine with no I/O: wire format, handshake, sessions, streams, routing, relaying, areas, DHT. `no_std`, no `unsafe`. |
+| [`kin-std`](crates/kin-std) [crates.io](https://crates.io/crates/kin-std) [docs](https://docs.rs/kin-std) | Runs `kin-net` on an OS: UDP, TCP, serial and BLE interfaces, the multi-threaded driver, the daemon, the TUN device, and a blocking API. |
+| [`kin-apps`](crates/kin-apps) [crates.io](https://crates.io/crates/kin-apps) [docs](https://docs.rs/kin-apps) | Application protocols: file transfer, port forwarding, SOCKS5, video pipe, web pages, names. |
+| [`kin-web`](crates/kin-web) [crates.io](https://crates.io/crates/kin-web) [docs](https://docs.rs/kin-web) | Client side of `kin://` URLs: resolving names and site records, fetching pages. |
+| [`kin-cli`](crates/kin-cli) [crates.io](https://crates.io/crates/kin-cli) [docs](https://docs.rs/kin-cli) | The `kin` command and daemon. |
 | [`kintv`](crates/kintv) | A desktop video player for files and live streams served over Kin. Optional; needs libmpv. |
 
 `kin-apps` depends on three Unicode crates for name handling and `kintv` on `eframe` and `serde_json`. The other

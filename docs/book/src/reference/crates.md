@@ -3,6 +3,12 @@
 The workspace is split so that the protocol core can be used on a microcontroller without any OS or
 third-party code.
 
+Every crate except `kintv` is published on [crates.io](https://crates.io/search?q=kin-), with API
+documentation on docs.rs (for example [docs.rs/kin-net](https://docs.rs/kin-net)). All of them share the
+workspace version and are released together; [RELEASING.md](https://github.com/vboucher07/kin/blob/main/RELEASING.md)
+describes how. A program that uses Kin depends on the highest crate it needs: `kin-std` on Linux, `kin-net`
+(and a transport of its own) on a microcontroller.
+
 | Crate | `no_std` | Outside dependencies | `unsafe` | Contents |
 |---|---|---|---|---|
 | `kin-crypto` | yes | none | only in the SIMD backends for AES-GCM and ChaCha20 | BLAKE2s, SHA-256, SHA-512, SHA-3 and SHAKE, ChaCha20-Poly1305, AES-256-GCM, X25519, Ed25519, CPace, ML-KEM-768, ML-DSA-44 and 65, LMS/HSS |

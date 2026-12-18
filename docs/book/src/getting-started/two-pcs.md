@@ -4,14 +4,21 @@ This chapter installs Kin on two Linux machines on the same network and sends me
 
 ## Install
 
-Kin needs Rust 1.85 or later. From the repository:
+Kin needs Rust 1.89 or later. Install the `kin` command from crates.io and copy it where every user (and the
+system daemon) can run it:
+
+```sh
+cargo install kin-cli --locked
+sudo install -m 0755 ~/.cargo/bin/kin /usr/local/bin/kin
+```
+
+If only your user will run `kin`, the first command is enough. To build from a clone of the repository
+instead:
 
 ```sh
 cargo build --release -p kin-cli
 sudo install -m 0755 target/release/kin /usr/local/bin/kin
 ```
-
-`cargo install --path crates/kin-cli` also works if only your user will run `kin`.
 
 ## Create an identity
 
