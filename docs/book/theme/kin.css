@@ -1,0 +1,68 @@
+/* Kin colours and type for the book (mdBook additional-css). Light theme: white with plum and rose;
+   the dark theme ("navy", the preferred dark one) uses the website's plum ground. */
+@import url("https://fonts.googleapis.com/css2?family=Inter+Tight:wght@500;600&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400&display=swap");
+
+:root {
+  --mono-font: "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
+  --content-max-width: 780px;
+}
+html { font-family: Inter, system-ui, sans-serif; }
+.content { font-size: 1.6rem; line-height: 1.65; }
+.content h1, .content h2, .content h3, .menu-title {
+  font-family: "Inter Tight", Inter, sans-serif;
+  letter-spacing: -0.01em;
+}
+.content h1 { font-weight: 600; font-size: 2.6em; line-height: 1.1; margin-top: 0.6em; }
+.content h2 { font-weight: 600; margin-top: 2em; }
+.menu-title { font-weight: 600; }
+.content table { display: block; overflow-x: auto; }
+.content code { font-size: 0.875em; }
+
+.light, .rust {
+  --bg: #ffffff;
+  --fg: #1d1322;
+  --sidebar-bg: #f7f3f9;
+  --sidebar-fg: #3b2d45;
+  --sidebar-active: #b42a52;
+  --sidebar-spacer: #e6dced;
+  --links: #b42a52;
+  --inline-code-color: #5b3f72;
+  --theme-popup-bg: #ffffff;
+  --theme-hover: #f3ecf6;
+  --quote-bg: #f7f3f9;
+  --quote-border: #e6dced;
+  --table-border-color: #e6dced;
+  --table-header-bg: #f3ecf6;
+  --table-alternate-bg: #fbf9fc;
+  --searchbar-border-color: #d8cbe2;
+  --searchresults-header-fg: #6b5a78;
+  --search-mark-bg: #ffd6de;
+}
+.navy, .coal, .ayu {
+  --bg: #1a0f1f;
+  --fg: #ece4f2;
+  --sidebar-bg: #22142a;
+  --sidebar-fg: #d9cde3;
+  --sidebar-non-existant: #6d5c7d;
+  --sidebar-active: #ff8fa3;
+  --sidebar-spacer: #3d2a4a;
+  --scrollbar: #3d2a4a;
+  --icons: #b2a2c4;
+  --icons-hover: #ffffff;
+  --links: #ff8fa3;
+  --inline-code-color: #e7c9f5;
+  --theme-popup-bg: #22142a;
+  --theme-popup-border: #3d2a4a;
+  --theme-hover: #2f1e39;
+  --quote-bg: #22142a;
+  --quote-border: #3d2a4a;
+  --table-border-color: #3d2a4a;
+  --table-header-bg: #2a1a33;
+  --table-alternate-bg: #1f1325;
+  --searchbar-border-color: #3d2a4a;
+  --searchbar-bg: #22142a;
+  --searchbar-fg: #ffffff;
+  --searchresults-header-fg: #b2a2c4;
+  --searchresults-li-bg: #22142a;
+  --search-mark-bg: #8f3a55;
+}

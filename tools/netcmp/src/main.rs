@@ -1,4 +1,4 @@
-//! `netcmp`: the comparison side of the overview's measurements (docs/overview, "Compared").
+//! `netcmp`: the comparison side of the measurements in docs/book/src/comparison.md.
 //!
 //! ```text
 //! netcmp server --proto tcp|tls|quic --listen ADDR [--cipher aes|chacha]

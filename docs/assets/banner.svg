@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 300" width="1280" height="300" role="img" aria-label="Kin: a network protocol with addresses derived from public keys">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#22142a"/>
+      <stop offset="1" stop-color="#140b18"/>
+    </linearGradient>
+    <linearGradient id="link" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#8f7aa8"/>
+      <stop offset="1" stop-color="#ff8fa3"/>
+    </linearGradient>
+  </defs>
+  <rect width="1280" height="300" rx="20" fill="url(#bg)"/>
+  <!-- faint mesh on the right -->
+  <g transform="translate(40 -30)">
+  <g stroke="#8f7aa8" stroke-opacity=".28" stroke-width="2" fill="none">
+    <path d="M820 70 L940 130 L1080 80 L1200 150 M940 130 L960 240 L1100 220 L1200 150 M1080 80 L1100 220 M820 70 L760 190 L960 240"/>
+  </g>
+  <g fill="#8f7aa8" fill-opacity=".55">
+    <circle cx="820" cy="70" r="7"/><circle cx="1080" cy="80" r="7"/><circle cx="760" cy="190" r="7"/>
+    <circle cx="1100" cy="220" r="7"/><circle cx="1200" cy="150" r="7"/>
+  </g>
+  <path d="M940 130 L960 240" stroke="url(#link)" stroke-width="4"/>
+  <circle cx="940" cy="130" r="11" fill="#ff8fa3"/>
+  <circle cx="960" cy="240" r="11" fill="#ffffff"/>
+  </g>
+  <!-- mark -->
+  <g transform="translate(96 92)">
+    <path d="M28 88 L64 24 L100 88 Z" fill="none" stroke="url(#link)" stroke-width="7" stroke-linejoin="round"/>
+    <circle cx="64" cy="24" r="17" fill="#ff8fa3"/>
+    <circle cx="28" cy="88" r="17" fill="#ffffff"/>
+    <circle cx="100" cy="88" r="17" fill="#8f7aa8"/>
+  </g>
+  <text x="250" y="168" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="104" font-weight="600" fill="#ffffff" letter-spacing="-3">kin</text>
+  <text x="100" y="246" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="27" fill="#d9cde3">Addresses from keys, encrypted end to end, over IP, serial, BLE and LoRa.</text>
+</svg>
