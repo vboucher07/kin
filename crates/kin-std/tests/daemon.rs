@@ -353,15 +353,26 @@ fn slow_reader_backpressure() {
     let mut s = conn.accept_stream_timeout(T).unwrap();
     // Don't read: the sender must stall after a bounded amount (windows and queues along
     // the way: the app's and the daemon's 4 MiB, the daemon's stream queue, the transport
-    // window, the sender's own queue), not run through the whole transfer.
-    thread::sleep(Duration::from_secs(2));
-    let stalled_at = written.load(Ordering::SeqCst);
-    thread::sleep(Duration::from_millis(500));
-    assert_eq!(
-        written.load(Ordering::SeqCst),
-        stalled_at,
-        "sender not stalled"
-    );
+    // window, the sender's own queue), not run through the whole transfer. Wait until the
+    // queues fill and `written` stays unchanged for 500 ms (under emulation filling the
+    // initial buffers can take more than 2 s).
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let mut stalled_at = written.load(Ordering::SeqCst);
+    let mut quiet_since = Instant::now();
+    loop {
+        thread::sleep(Duration::from_millis(100));
+        let now_written = written.load(Ordering::SeqCst);
+        if now_written != stalled_at {
+            stalled_at = now_written;
+            quiet_since = Instant::now();
+        } else if stalled_at > 0 && quiet_since.elapsed() >= Duration::from_millis(500) {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "sender did not stall (at {stalled_at} bytes)"
+        );
+    }
     assert!(
         stalled_at < 48 << 20,
         "{stalled_at} bytes went out without being read"
