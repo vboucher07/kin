@@ -319,7 +319,7 @@ jobs:
 
   # Public API: a pull request must not break the published crates' Rust API unless it is labelled
   # `breaking` (then the next release raises the minor version while in 0.x). Items marked
-  # #[doc(hidden)] are internal and not checked. Adding the label needs a re-run of this job.
+  # #[doc(hidden)] and the internal crates kin-apps and kin-web are not checked. Adding the label needs a re-run of this job.
   semver:
     name: Public API (cargo-semver-checks)
     needs: changes
@@ -334,7 +334,7 @@ jobs:
       - name: Install cargo-semver-checks
         run: cargo install cargo-semver-checks --locked
       - name: Compare with the base branch
-        run: cargo semver-checks --workspace --exclude kintv --baseline-rev "origin/${{ github.base_ref }}"
+        run: cargo semver-checks --workspace --exclude kintv --exclude kin-apps --exclude kin-web --baseline-rev "origin/${{ github.base_ref }}"
 
   # The single required status check for branch protection: passes only when every job above passed.
   ci-ok:

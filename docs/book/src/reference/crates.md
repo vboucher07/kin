@@ -14,8 +14,8 @@ describes how. A program that uses Kin depends on the highest crate it needs: `k
 | `kin-crypto` | yes | none | only in the SIMD backends for AES-GCM and ChaCha20 | BLAKE2s, SHA-256, SHA-512, SHA-3 and SHAKE, ChaCha20-Poly1305, AES-256-GCM, X25519, Ed25519, CPace, ML-KEM-768, ML-DSA-44 and 65, LMS/HSS |
 | `kin-net` | yes | none | forbidden | The protocol with no I/O: wire format, identities, announces, handshake, sessions, streams, congestion control, path table, relay labels, hop retransmission, areas, DHT, signed paths, firmware manifests |
 | `kin-std` | no | none | only in `sys/` (Linux UDP batching, TUN, serial, BLE) | Clock, randomness, identity files, UDP, TCP, serial and BLE interfaces, LAN discovery, the multi-threaded driver, the blocking `Endpoint` API, the daemon, the TUN bridge |
-| `kin-apps` | partly | `unicode-normalization`, `unicode-script`, `unicode-security` | forbidden | Application protocols: file transfer, forwarding, SOCKS5, video pipe, web pages (RWP), site records, names |
-| `kin-web` | no | none | none | Resolving `kin://` hosts (aliases, DNS `_kin` records, site records, names) and fetching pages |
+| `kin-apps` | partly | `unicode-normalization`, `unicode-script`, `unicode-security` | forbidden | Internal (no stability guarantee). Application protocols: file transfer, forwarding, SOCKS5, video pipe, web pages (RWP), site records, names |
+| `kin-web` | no | none | none | Internal (no stability guarantee). Resolving `kin://` hosts (aliases, DNS `_kin` records, site records, names) and fetching pages |
 | `kin-cli` | no | none | none | The `kin` binary and the daemon |
 | `kintv` | no | `eframe`, `serde_json`, and libmpv at run time | only in the libmpv bindings | Desktop video player |
 

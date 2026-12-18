@@ -1,6 +1,6 @@
 [package]
 name = "kin-web"
-description = "Network client layer for Kin apps: kin.web and kin.http clients and kin:// name resolution over a Kin Endpoint."
+description = "Internal crate of the kin command, no stability guarantee. Network client layer for Kin apps: kin.web and kin.http clients and kin:// name resolution over a Kin Endpoint."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
