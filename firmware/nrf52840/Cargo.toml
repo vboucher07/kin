@@ -1,0 +1,31 @@
+[workspace]
+
+[package]
+name = "kin-nrf52840"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+kin-crypto = { path = "../../crates/kin-crypto" }
+kin-net = { path = "../../crates/kin-net", features = ["relay"] }
+sx1262 = { path = "../heltec-v3/sx1262" }
+bt-hci = "0.10"
+cortex-m = "0.7"
+cortex-m-rt = "0.7"
+critical-section = "1.2"
+embassy-executor = { version = "0.10", features = ["platform-cortex-m", "executor-thread", "executor-interrupt"] }
+embassy-futures = "0.1"
+embassy-nrf = { version = "0.11", features = ["nrf52840", "time-driver-rtc1", "gpiote", "unstable-pac", "time"] }
+embassy-sync = "0.8"
+embassy-time = "0.5"
+embassy-usb = "0.6"
+nrf-mpsl = { version = "0.4", features = ["nrf52840", "critical-section-impl"] }
+nrf-sdc = { version = "0.4", features = ["nrf52840", "peripheral"] }
+static_cell = "2.1"
+trouble-host = { version = "0.8", default-features = false, features = ["peripheral", "default-packet-pool-mtu-512", "default-packet-pool-size-16"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+debug = true

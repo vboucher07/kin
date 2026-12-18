@@ -284,6 +284,9 @@ fn garbage_on_the_socket() {
     };
     for round in 0..200 {
         let mut s = UnixStream::connect(d.path()).unwrap();
+        // Set timeout before sending junk: on macOS, `setsockopt(SO_RCVTIMEO)` returns EINVAL
+        // if the daemon already closed its end of the Unix socket.
+        s.set_read_timeout(Some(Duration::from_millis(50))).unwrap();
         let mut junk = Vec::new();
         if round % 2 == 0 {
             junk.extend_from_slice(&hello());
@@ -304,16 +307,15 @@ fn garbage_on_the_socket() {
         let _ = s.write_all(&junk);
         let _ = s.shutdown(std::net::Shutdown::Write);
         // Drain whatever comes back, until the daemon closes or we give up.
-        s.set_read_timeout(Some(Duration::from_millis(50))).unwrap();
         let mut sink = [0u8; 4096];
         while matches!(s.read(&mut sink), Ok(n) if n > 0) {}
     }
     // An oversized length and an unknown frame type after a valid hello.
     for bad in [u32::MAX.to_le_bytes().to_vec(), vec![2, 0, 0, 0, 0xee, 0]] {
         let mut s = UnixStream::connect(d.path()).unwrap();
+        s.set_read_timeout(Some(T)).unwrap();
         s.write_all(&hello()).unwrap();
         s.write_all(&bad).unwrap();
-        s.set_read_timeout(Some(T)).unwrap();
         let mut all = Vec::new();
         // The daemon answers the hello, then hangs up.
         s.read_to_end(&mut all).unwrap();

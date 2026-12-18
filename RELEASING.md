@@ -49,8 +49,8 @@ These are what `scripts/release.sh` does, for reference or for doing a release b
    - builds `kin` binaries for Linux (`x86_64`, `aarch64`, `armv7` and `riscv64`, static musl) and
      macOS (`aarch64` and `x86_64`) and attaches them to the release as `kin-<version>-<target>.tar.gz`,
      each with a `.sha256` file;
-   - builds ready-to-flash firmware images (`rp2040`, `heltec-v3`, `esp32c6`) and attaches them with
-     `.sha256` files;
+   - builds ready-to-flash firmware images (`rp2040`, `rp2350`, `nrf52840`, `heltec-v3`, `esp32c6`)
+     and attaches them with `.sha256` files;
    - publishes the crates to crates.io in dependency order: `kin-crypto`, `kin-net`, `kin-std`, `kin-apps`,
      `kin-web`, `kin-cli`. Pushing the tag is the approval: nothing else gates it.
 5. **Close the release issue.**

@@ -128,6 +128,12 @@ jobs:
           - board: rp2040
             target: thumbv6m-none-eabi
             toolchain: stable
+          - board: rp2350
+            target: thumbv8m.main-none-eabihf
+            toolchain: stable
+          - board: nrf52840
+            target: thumbv7em-none-eabihf
+            toolchain: stable
           - board: esp32c6
             target: riscv32imac-unknown-none-elf
             toolchain: stable
@@ -167,8 +173,14 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libudev-dev pkg-config
           cargo install --locked elf2uf2-rs --version 2.2.0
+      - name: Install clang and libclang (for nrf-mpsl-sys / nrf-sdc-sys bindgen)
+        if: matrix.board == 'nrf52840'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang libclang-dev
+          echo "BINDGEN_EXTRA_CLANG_ARGS=-ffreestanding -nostdinc -isystem $(clang -print-resource-dir)/include" >> "$GITHUB_ENV"
       - name: Install espflash
-        if: matrix.board != 'rp2040'
+        if: matrix.board == 'esp32c6' || matrix.board == 'heltec-v3'
         run: |
           set -euo pipefail
           curl -fsSL -o /tmp/espflash.zip \
