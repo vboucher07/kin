@@ -27,6 +27,8 @@ pub mod identity_file;
 pub mod iface;
 pub mod pair;
 pub mod rng;
+// Internal: used by other Kin crates and tests, not part of the stable API.
+#[doc(hidden)]
 pub mod sys;
 pub mod tun;
 pub mod udp;

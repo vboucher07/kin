@@ -60,6 +60,16 @@ Rust version, and the **patch** version for fixes.
 
 How a release is made is in [RELEASING.md](RELEASING.md).
 
+### What the public API is
+
+Everything public in the published library crates is covered by the versioning rules above, except items
+marked `#[doc(hidden)]`: those are internals that other Kin crates, the firmware and the tests need, and they
+can change in any release. Don't use them from outside this repository.
+
+CI runs [`cargo-semver-checks`](https://github.com/obi1kenobi/cargo-semver-checks) on every pull request
+against the branch it targets. A pull request that breaks the API on purpose gets the `breaking` label (then
+re-run the job, which the label skips) and a line in `CHANGELOG.md`.
+
 ## Constraints
 
 - **Rust version.** The published crates build with Rust 1.89 (`rust-version` in `Cargo.toml`; CI checks
