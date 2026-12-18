@@ -1,0 +1,21 @@
+# Standalone dev-only differential testing & fuzzing crate comparing `kin-crypto` against
+# formally verified / independent reference implementations.
+#
+# Kept outside the main `kin` workspace so `kin-crypto` keeps zero dependencies and
+# `cargo test --workspace` stays fast and offline.
+[package]
+name = "kin-xcheck"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+kin-crypto = { path = "../../crates/kin-crypto", features = ["std"] }
+libcrux-ml-kem = "0.0.12"
+libcrux-ml-dsa = "0.0.12"
+libcrux-sha3 = "0.0.12"
+libcrux-sha2 = "0.0.10"
+aes-gcm = "0.10"
+hbs-lms = "0.1.1"

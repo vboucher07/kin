@@ -1,0 +1,732 @@
+//! IPv6 over retirust TUN bridge (docs/milestone-5.5.md §8).
+//!
+//! Each node registers the [`SERVICE_IP`] (`"kin.ip"`) destination and derives a unique-local
+//! IPv6 address (`fd00::/8`) from its first 15 address bytes (`[0xfd, addr[0], ..., addr[14]]`).
+//! Raw IPv6 packets read from a Linux TUN device are carried as unreliable retirust datagrams
+//! over one lazily opened session per peer IPv6 address, closed automatically after an idle
+//! period.
+
+use std::collections::{HashMap, VecDeque};
+use std::fs::File;
+use std::io::{self, Read, Write};
+use std::net::Ipv6Addr;
+use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use kin_net::identity::{Address, NameHash, PublicKey};
+use kin_net::node::SessionId;
+
+use crate::endpoint::{Connection, Endpoint};
+use crate::sys;
+
+/// Retirust destination name for IPv6-over-retirust peers.
+pub const SERVICE_IP: &str = "kin.ip";
+
+/// Minimum RFC 8200 IPv6 MTU (and default TUN MTU). Leaves 67 bytes of headroom in retirust's
+/// 1 350-byte default payload for piggybacked ACKs and control frames.
+pub const DEFAULT_MTU: u16 = 1280;
+
+/// Largest IPv6 packet that fits in one default retirust datagram (`1350 - 3` bytes for the
+/// `DATAGRAM_LEN` frame header).
+pub const MAX_MTU: u16 = 1347;
+
+/// Default idle timeout before closing an unused peer session.
+pub const DEFAULT_IDLE: Duration = Duration::from_secs(120);
+
+/// Two sessions to one peer installed within this long of each other were opened at once (each
+/// end connected to the other): both ends keep the same one.
+const RACE_WINDOW: Duration = Duration::from_secs(2);
+
+/// Maximum packets buffered per peer while its 1-RTT session handshake is in flight.
+const CONNECT_QUEUE_MAX: usize = 32;
+
+/// Minimum interval between refreshing the announce table on an IPv6 lookup miss.
+const REFRESH_COOLDOWN: Duration = Duration::from_millis(250);
+
+/// Derives the unique-local IPv6 address (`fd00::/8`) for a `"kin.ip"` destination [`Address`]:
+/// `fd` followed by the first 15 bytes (120 bits) of the address.
+pub fn ipv6_for_address(addr: &Address) -> Ipv6Addr {
+    let mut b = [0u8; 16];
+    b[0] = 0xfd;
+    b[1..16].copy_from_slice(&addr.0[..15]);
+    Ipv6Addr::from(b)
+}
+
+/// Derives the unique-local IPv6 address for the identity holding `pk` (its `"kin.ip"`
+/// destination).
+pub fn ipv6_for_key(pk: &PublicKey) -> Ipv6Addr {
+    ipv6_for_address(&Address::derive(pk, &NameHash::of(SERVICE_IP)))
+}
+
+/// True if `ip` is in the retirust unique-local prefix `fd00::/8`.
+pub fn is_kin_ipv6(ip: Ipv6Addr) -> bool {
+    ip.octets()[0] == 0xfd
+}
+
+/// Parses the source and destination addresses of a raw IPv6 packet. Returns `None` if `pkt`
+/// is not IPv6 (version != 6), shorter than the 40-byte fixed header, or shorter than the
+/// payload length declared in the header.
+pub fn parse_ipv6_addrs(pkt: &[u8]) -> Option<(Ipv6Addr, Ipv6Addr)> {
+    if pkt.len() < 40 || (pkt[0] >> 4) != 6 {
+        return None;
+    }
+    let payload_len = usize::from(u16::from_be_bytes([pkt[4], pkt[5]]));
+    if 40 + payload_len > pkt.len() {
+        return None;
+    }
+    let src: [u8; 16] = pkt[8..24].try_into().ok()?;
+    let dst: [u8; 16] = pkt[24..40].try_into().ok()?;
+    Some((Ipv6Addr::from(src), Ipv6Addr::from(dst)))
+}
+
+/// A Linux TUN interface (`IFF_TUN | IFF_NO_PI`), carrying one raw IP packet per read/write.
+#[derive(Debug)]
+pub struct TunDevice {
+    file: File,
+    name: String,
+}
+
+impl TunDevice {
+    /// Opens (or attaches to) a TUN device named `name` (empty string lets the kernel pick
+    /// one). Needs `CAP_NET_ADMIN` / root on Linux.
+    pub fn open(name: &str) -> io::Result<Self> {
+        let (file, name) = sys::tun_open(name)?;
+        Ok(Self { file, name })
+    }
+
+    /// The kernel interface name (e.g. `"kin0"`).
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// Clones the underlying file descriptor so one thread can read while others write.
+    pub fn try_clone(&self) -> io::Result<Self> {
+        Ok(Self {
+            file: self.file.try_clone()?,
+            name: self.name.clone(),
+        })
+    }
+
+    /// Configures the TUN device with MTU `mtu`, brings the link up, and assigns `<ip>/8` so
+    /// the kernel routes `fd00::/8` into this TUN.
+    pub fn configure(&self, ip: Ipv6Addr, mtu: u16) -> io::Result<()> {
+        let mtu_str = mtu.to_string();
+        run_ip(&["link", "set", "dev", &self.name, "mtu", &mtu_str, "up"])?;
+        let cidr = format!("{ip}/8");
+        run_ip(&["-6", "addr", "replace", &cidr, "dev", &self.name])?;
+        Ok(())
+    }
+}
+
+fn run_ip(args: &[&str]) -> io::Result<()> {
+    let out = Command::new("ip").args(args).output()?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        let msg = String::from_utf8_lossy(&out.stderr);
+        Err(io::Error::other(format!(
+            "ip {} failed ({}): {}",
+            args.join(" "),
+            out.status,
+            msg.trim()
+        )))
+    }
+}
+
+impl Read for TunDevice {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.file.read(buf)
+    }
+}
+
+impl Write for TunDevice {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.file.write(buf)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.file.flush()
+    }
+}
+
+/// Configuration for [`run_bridge`].
+#[derive(Debug, Clone, Copy)]
+pub struct TunConfig {
+    /// Maximum IPv6 packet length forwarded in one datagram (clamped to
+    /// `DEFAULT_MTU..=MAX_MTU`).
+    pub mtu: u16,
+    /// Close peer sessions with no traffic for this long.
+    pub idle: Duration,
+    /// Handshake timeout when opening a peer session on demand.
+    pub connect_timeout: Duration,
+    /// Interval between periodic `"kin.ip"` announces.
+    pub reannounce: Duration,
+}
+
+impl Default for TunConfig {
+    fn default() -> Self {
+        Self {
+            mtu: DEFAULT_MTU,
+            idle: DEFAULT_IDLE,
+            connect_timeout: Duration::from_secs(15),
+            reannounce: Duration::from_secs(300),
+        }
+    }
+}
+
+enum PeerEntry {
+    Connecting {
+        queued: VecDeque<Vec<u8>>,
+        started: Instant,
+    },
+    Active {
+        conn: Connection,
+        last_active: Instant,
+        /// When it became the peer's session (for [`install_active`]'s tie-break).
+        since: Instant,
+    },
+}
+
+struct RouterState {
+    ip_to_addr: HashMap<Ipv6Addr, Address>,
+    x25519_to_peer: HashMap<[u8; 32], (Address, Ipv6Addr)>,
+    peers: HashMap<Ipv6Addr, PeerEntry>,
+    last_refresh: Instant,
+}
+
+impl RouterState {
+    fn new() -> Self {
+        Self {
+            ip_to_addr: HashMap::new(),
+            x25519_to_peer: HashMap::new(),
+            peers: HashMap::new(),
+            last_refresh: Instant::now() - REFRESH_COOLDOWN,
+        }
+    }
+
+    fn record_peer(&mut self, pk: &PublicKey, addr: Address) -> Ipv6Addr {
+        let ip = ipv6_for_address(&addr);
+        self.ip_to_addr.insert(ip, addr);
+        if let Some(x) = pk.x25519() {
+            self.x25519_to_peer.insert(x, (addr, ip));
+        }
+        ip
+    }
+
+    fn refresh_announces(&mut self, ep: &Endpoint, force: bool) {
+        let now = Instant::now();
+        if !force && now.duration_since(self.last_refresh) < REFRESH_COOLDOWN {
+            return;
+        }
+        self.last_refresh = now;
+        let ip_nh = NameHash::of(SERVICE_IP);
+        if let Ok(list) = ep.announces() {
+            for a in list {
+                if a.name_hash == ip_nh {
+                    self.record_peer(&a.public_key, a.address);
+                }
+            }
+        }
+    }
+}
+
+/// Bridges raw IPv6 packets between `(reader, writer)` (a [`TunDevice`] or in-memory pipe in
+/// tests) and `ep`'s `"kin.ip"` destination until `stop` is set or `reader` returns EOF.
+pub fn run_bridge<R, W>(
+    ep: Endpoint,
+    mut reader: R,
+    writer: W,
+    cfg: TunConfig,
+    stop: Arc<AtomicBool>,
+) -> io::Result<()>
+where
+    R: Read + Send + 'static,
+    W: Write + Send + 'static,
+{
+    let mtu = usize::from(cfg.mtu.clamp(DEFAULT_MTU, MAX_MTU));
+    let dest = ep.add_destination(SERVICE_IP)?;
+    let self_ip = ipv6_for_address(&dest.address);
+    let _announcer = ep.announce_every(&dest, b"", cfg.reannounce);
+
+    let ep = Arc::new(ep);
+    let state = Arc::new(Mutex::new(RouterState::new()));
+    let writer = Arc::new(Mutex::new(writer));
+
+    // Initial table seed from any announces already cached in the endpoint.
+    state.lock().unwrap().refresh_announces(&ep, true);
+
+    // Accept loop for inbound `"kin.ip"` sessions.
+    let accept_handle = {
+        let ep = Arc::clone(&ep);
+        let state = Arc::clone(&state);
+        let writer = Arc::clone(&writer);
+        let stop = Arc::clone(&stop);
+        thread::spawn(move || {
+            while !stop.load(Ordering::Relaxed) {
+                match ep.accept_timeout(Duration::from_millis(200)) {
+                    Ok(conn) => {
+                        let Some(info) = conn.info() else {
+                            let _ = conn.close();
+                            continue;
+                        };
+                        if info.address != dest.address {
+                            // Not for `kin.ip`.
+                            let _ = conn.close();
+                            continue;
+                        }
+                        let Some(peer_x) = info.peer_static else {
+                            let _ = conn.close();
+                            continue;
+                        };
+                        let peer_ip = {
+                            let mut st = state.lock().unwrap();
+                            if let Some(&(_, ip)) = st.x25519_to_peer.get(&peer_x) {
+                                Some(ip)
+                            } else {
+                                st.refresh_announces(&ep, true);
+                                st.x25519_to_peer.get(&peer_x).map(|&(_, ip)| ip)
+                            }
+                        };
+                        let Some(peer_ip) = peer_ip else {
+                            let _ = conn.close();
+                            continue;
+                        };
+                        install_active(&state, &writer, &stop, self_ip, peer_ip, conn, false);
+                    }
+                    Err(e) if e.kind() == io::ErrorKind::TimedOut => {}
+                    Err(_) => break,
+                }
+            }
+        })
+    };
+
+    // Idle reaper loop.
+    let reaper_handle = {
+        let state = Arc::clone(&state);
+        let stop = Arc::clone(&stop);
+        let idle = cfg.idle;
+        let connect_timeout = cfg.connect_timeout;
+        let tick = (idle / 4).clamp(Duration::from_millis(50), Duration::from_secs(1));
+        thread::spawn(move || {
+            while !stop.load(Ordering::Relaxed) {
+                thread::sleep(tick);
+                let mut to_close = Vec::new();
+                {
+                    let mut st = state.lock().unwrap();
+                    let now = Instant::now();
+                    let mut stale = Vec::new();
+                    for (&ip, entry) in &st.peers {
+                        match entry {
+                            PeerEntry::Active { last_active, .. }
+                                if now.duration_since(*last_active) >= idle =>
+                            {
+                                stale.push(ip);
+                            }
+                            PeerEntry::Connecting { started, .. }
+                                if now.duration_since(*started) >= connect_timeout =>
+                            {
+                                stale.push(ip);
+                            }
+                            _ => {}
+                        }
+                    }
+                    for ip in stale {
+                        if let Some(PeerEntry::Active { conn, .. }) = st.peers.remove(&ip) {
+                            to_close.push(conn);
+                        }
+                    }
+                }
+                for conn in to_close {
+                    let _ = conn.close();
+                }
+            }
+        })
+    };
+
+    // Outbound TUN reader loop.
+    let mut buf = [0u8; 2048];
+    let read_res = loop {
+        if stop.load(Ordering::Relaxed) {
+            break Ok(());
+        }
+        let n = match reader.read(&mut buf) {
+            Ok(0) => break Ok(()),
+            Ok(n) => n,
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::Interrupted
+                        | io::ErrorKind::WouldBlock
+                        | io::ErrorKind::TimedOut
+                ) =>
+            {
+                continue;
+            }
+            Err(e) => break Err(e),
+        };
+        let pkt = &buf[..n];
+        if pkt.len() > mtu {
+            continue;
+        }
+        let Some((src, dst)) = parse_ipv6_addrs(pkt) else {
+            continue;
+        };
+        if src != self_ip || !is_kin_ipv6(dst) || dst == self_ip {
+            continue;
+        }
+
+        // Fast path: send on an existing active session or enqueue while connecting.
+        let mut connect_target: Option<Address> = None;
+        let mut active_conn: Option<Connection> = None;
+        {
+            let mut st = state.lock().unwrap();
+            match st.peers.get_mut(&dst) {
+                Some(PeerEntry::Active {
+                    conn, last_active, ..
+                }) => {
+                    *last_active = Instant::now();
+                    active_conn = Some(conn.clone());
+                }
+                Some(PeerEntry::Connecting { queued, .. }) => {
+                    if queued.len() < CONNECT_QUEUE_MAX {
+                        queued.push_back(pkt.to_vec());
+                    }
+                }
+                None => {
+                    let addr = match st.ip_to_addr.get(&dst).copied() {
+                        Some(a) => Some(a),
+                        None => {
+                            st.refresh_announces(&ep, false);
+                            st.ip_to_addr.get(&dst).copied()
+                        }
+                    };
+                    if let Some(addr) = addr {
+                        let mut queued = VecDeque::with_capacity(4);
+                        queued.push_back(pkt.to_vec());
+                        st.peers.insert(
+                            dst,
+                            PeerEntry::Connecting {
+                                queued,
+                                started: Instant::now(),
+                            },
+                        );
+                        connect_target = Some(addr);
+                    }
+                }
+            }
+        }
+
+        if let Some(conn) = active_conn {
+            if let Err(e) = conn.send_datagram(pkt)
+                && matches!(
+                    e.kind(),
+                    io::ErrorKind::BrokenPipe
+                        | io::ErrorKind::ConnectionReset
+                        | io::ErrorKind::NotConnected
+                )
+            {
+                remove_if_same(&state, dst, conn.id());
+            }
+        } else if let Some(addr) = connect_target {
+            let ep = Arc::clone(&ep);
+            let state = Arc::clone(&state);
+            let writer = Arc::clone(&writer);
+            let stop = Arc::clone(&stop);
+            let timeout = cfg.connect_timeout;
+            thread::spawn(move || match ep.connect(&addr, timeout) {
+                Ok(conn) => {
+                    install_active(&state, &writer, &stop, self_ip, dst, conn, true);
+                }
+                Err(_) => {
+                    let mut st = state.lock().unwrap();
+                    if matches!(st.peers.get(&dst), Some(PeerEntry::Connecting { .. })) {
+                        st.peers.remove(&dst);
+                    }
+                }
+            });
+        }
+    };
+
+    stop.store(true, Ordering::Relaxed);
+    let active: Vec<Connection> = {
+        let mut st = state.lock().unwrap();
+        st.peers
+            .drain()
+            .filter_map(|(_, e)| match e {
+                PeerEntry::Active { conn, .. } => Some(conn),
+                PeerEntry::Connecting { .. } => None,
+            })
+            .collect()
+    };
+    for conn in active {
+        let _ = conn.close();
+    }
+    let _ = accept_handle.join();
+    let _ = reaper_handle.join();
+    read_res
+}
+
+fn remove_if_same(state: &Mutex<RouterState>, peer_ip: Ipv6Addr, id: SessionId) {
+    let mut st = state.lock().unwrap();
+    if matches!(
+        st.peers.get(&peer_ip),
+        Some(PeerEntry::Active { conn, .. }) if conn.id() == id
+    ) {
+        st.peers.remove(&peer_ip);
+    }
+}
+
+/// Makes `conn` the session for `peer_ip` (`outbound`: we opened it) and starts its receive
+/// loop. When both ends opened a session to each other at once (the existing one is younger than
+/// [`RACE_WINDOW`]), both keep the one opened by the lower IPv6 address and close the other, so
+/// they agree and none is left running untracked. An older session is replaced: the peer would
+/// not open a new one while it still used the old.
+fn install_active<W: Write + Send + 'static>(
+    state: &Arc<Mutex<RouterState>>,
+    writer: &Arc<Mutex<W>>,
+    stop: &Arc<AtomicBool>,
+    self_ip: Ipv6Addr,
+    peer_ip: Ipv6Addr,
+    conn: Connection,
+    outbound: bool,
+) {
+    let queued = {
+        let mut st = state.lock().unwrap();
+        if let Some(PeerEntry::Active { since, .. }) = st.peers.get(&peer_ip) {
+            let opener = if outbound { self_ip } else { peer_ip };
+            let other_opener = if outbound { peer_ip } else { self_ip };
+            if since.elapsed() < RACE_WINDOW && opener > other_opener {
+                drop(st);
+                let _ = conn.close();
+                return;
+            }
+            if let Some(PeerEntry::Active { conn: old, .. }) = st.peers.remove(&peer_ip) {
+                let _ = old.close();
+            }
+        }
+        let prev = st.peers.insert(
+            peer_ip,
+            PeerEntry::Active {
+                conn: conn.clone(),
+                last_active: Instant::now(),
+                since: Instant::now(),
+            },
+        );
+        match prev {
+            Some(PeerEntry::Connecting { queued, .. }) => queued,
+            _ => VecDeque::new(),
+        }
+    };
+
+    for pkt in queued {
+        let _ = conn.send_datagram(&pkt);
+    }
+
+    let state = Arc::clone(state);
+    let writer = Arc::clone(writer);
+    let stop = Arc::clone(stop);
+    thread::spawn(move || {
+        let mut buf = [0u8; 2048];
+        while !stop.load(Ordering::Relaxed) {
+            match conn.recv_datagram_timeout(&mut buf, Duration::from_millis(200)) {
+                Ok(n) => {
+                    let pkt = &buf[..n];
+                    let Some((src, dst)) = parse_ipv6_addrs(pkt) else {
+                        continue;
+                    };
+                    // Source spoofing check: packet must claim the authenticated peer's IPv6
+                    // address and target our own IPv6 address.
+                    if src != peer_ip || dst != self_ip {
+                        continue;
+                    }
+                    {
+                        let mut st = state.lock().unwrap();
+                        if let Some(PeerEntry::Active {
+                            conn: cur,
+                            last_active,
+                            ..
+                        }) = st.peers.get_mut(&peer_ip)
+                            && cur.id() == conn.id()
+                        {
+                            *last_active = Instant::now();
+                        }
+                    }
+                    let mut w = writer.lock().unwrap();
+                    let _ = w.write_all(pkt);
+                }
+                Err(e) if e.kind() == io::ErrorKind::TimedOut => {}
+                Err(_) => break,
+            }
+        }
+        remove_if_same(&state, peer_ip, conn.id());
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::endpoint::EndpointConfig;
+    use kin_net::identity::Identity;
+    use std::sync::mpsc;
+
+    fn make_ipv6_pkt(src: Ipv6Addr, dst: Ipv6Addr, payload: &[u8]) -> Vec<u8> {
+        let mut pkt = vec![0u8; 40 + payload.len()];
+        pkt[0] = 0x60; // version 6
+        pkt[4..6].copy_from_slice(&(payload.len() as u16).to_be_bytes());
+        pkt[6] = 17; // UDP next header
+        pkt[7] = 64; // hop limit
+        pkt[8..24].copy_from_slice(&src.octets());
+        pkt[24..40].copy_from_slice(&dst.octets());
+        pkt[40..].copy_from_slice(payload);
+        pkt
+    }
+
+    struct ChanReader(mpsc::Receiver<Vec<u8>>);
+    impl Read for ChanReader {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            match self.0.recv_timeout(Duration::from_millis(50)) {
+                Ok(pkt) => {
+                    let n = pkt.len().min(buf.len());
+                    buf[..n].copy_from_slice(&pkt[..n]);
+                    Ok(n)
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    Err(io::Error::new(io::ErrorKind::TimedOut, "timeout"))
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => Ok(0),
+            }
+        }
+    }
+
+    struct ChanWriter(mpsc::Sender<Vec<u8>>);
+    impl Write for ChanWriter {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            let _ = self.0.send(buf.to_vec());
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn ipv6_derivation_and_parsing() {
+        let id = Identity::from_seed(&[0x42; 32]);
+        let addr = Address::derive(&id.public_key(), &NameHash::of(SERVICE_IP));
+        let ip = ipv6_for_address(&addr);
+        assert_eq!(ip, ipv6_for_key(&id.public_key()));
+        assert!(is_kin_ipv6(ip));
+        assert_eq!(ip.octets()[0], 0xfd);
+        assert_eq!(&ip.octets()[1..16], &addr.0[..15]);
+
+        let dst = Ipv6Addr::from([0xfd, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+        let pkt = make_ipv6_pkt(ip, dst, b"hello ipv6");
+        assert_eq!(parse_ipv6_addrs(&pkt), Some((ip, dst)));
+
+        // Truncated or non-IPv6 rejected.
+        assert_eq!(parse_ipv6_addrs(&pkt[..39]), None);
+        assert_eq!(parse_ipv6_addrs(&pkt[..45]), None);
+        let mut v4 = pkt.clone();
+        v4[0] = 0x45;
+        assert_eq!(parse_ipv6_addrs(&v4), None);
+        assert!(!is_kin_ipv6(Ipv6Addr::LOCALHOST));
+    }
+
+    #[test]
+    fn two_nodes_forward_ipv6_datagrams_and_expire_idle() {
+        let seed_a = [1u8; 32];
+        let seed_b = [2u8; 32];
+        let id_a = Identity::from_seed(&seed_a);
+        let id_b = Identity::from_seed(&seed_b);
+        let ip_a = ipv6_for_address(&Address::derive_v2(
+            &id_a.public_key(),
+            &id_a.pq_id(),
+            &NameHash::of(SERVICE_IP),
+        ));
+        let ip_b = ipv6_for_address(&Address::derive_v2(
+            &id_b.public_key(),
+            &id_b.pq_id(),
+            &NameHash::of(SERVICE_IP),
+        ));
+
+        let mut cfg_a = EndpointConfig::new(seed_a);
+        cfg_a.port = 0;
+        let mut cfg_b = EndpointConfig::new(seed_b);
+        cfg_b.port = 0;
+
+        let ep_a = Endpoint::bind(cfg_a).unwrap();
+        let ep_b = Endpoint::bind(cfg_b).unwrap();
+        let addr_a = std::net::SocketAddr::from(([127, 0, 0, 1], ep_a.local_addr().port()));
+        let addr_b = std::net::SocketAddr::from(([127, 0, 0, 1], ep_b.local_addr().port()));
+        ep_a.add_peer(addr_b).unwrap();
+        ep_b.add_peer(addr_a).unwrap();
+
+        let (a_in_tx, a_in_rx) = mpsc::channel();
+        let (a_out_tx, a_out_rx) = mpsc::channel();
+        let (b_in_tx, b_in_rx) = mpsc::channel();
+        let (b_out_tx, b_out_rx) = mpsc::channel();
+
+        let stop = Arc::new(AtomicBool::new(false));
+        let tcfg = TunConfig {
+            mtu: DEFAULT_MTU,
+            idle: Duration::from_millis(600),
+            connect_timeout: Duration::from_secs(5),
+            reannounce: Duration::from_millis(200),
+        };
+
+        let ha = {
+            let stop = Arc::clone(&stop);
+            thread::spawn(move || {
+                run_bridge(ep_a, ChanReader(a_in_rx), ChanWriter(a_out_tx), tcfg, stop)
+            })
+        };
+        let hb = {
+            let stop = Arc::clone(&stop);
+            thread::spawn(move || {
+                run_bridge(ep_b, ChanReader(b_in_rx), ChanWriter(b_out_tx), tcfg, stop)
+            })
+        };
+
+        // Wait for the periodic announces to cross loopback.
+        thread::sleep(Duration::from_millis(350));
+
+        // 1. Outbound A -> B lazily opens a session and delivers the first packet without loss.
+        let p1 = make_ipv6_pkt(ip_a, ip_b, b"ping-1");
+        a_in_tx.send(p1.clone()).unwrap();
+        let got_b = b_out_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(got_b, p1);
+
+        // 2. Reply B -> A reuses the established session immediately.
+        let p2 = make_ipv6_pkt(ip_b, ip_a, b"pong-1");
+        b_in_tx.send(p2.clone()).unwrap();
+        let got_a = a_out_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(got_a, p2);
+
+        // 3. Spoofed source packet injected into A's TUN is ignored by A before sending.
+        let spoof_src = Ipv6Addr::from([0xfd; 16]);
+        let spoof = make_ipv6_pkt(spoof_src, ip_b, b"spoof");
+        a_in_tx.send(spoof).unwrap();
+        assert!(b_out_rx.recv_timeout(Duration::from_millis(150)).is_err());
+
+        // 4. Non-fd00::/8 (multicast) chatter is ignored.
+        let mcast = make_ipv6_pkt(ip_a, "ff02::2".parse().unwrap(), b"rs");
+        a_in_tx.send(mcast).unwrap();
+        assert!(b_out_rx.recv_timeout(Duration::from_millis(100)).is_err());
+
+        // 5. After idle timeout (> 600 ms), session closes and next packet reopens cleanly.
+        thread::sleep(Duration::from_millis(900));
+        let p3 = make_ipv6_pkt(ip_a, ip_b, b"after-idle");
+        a_in_tx.send(p3.clone()).unwrap();
+        let got_b2 = b_out_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(got_b2, p3);
+
+        stop.store(true, Ordering::Relaxed);
+        drop(a_in_tx);
+        drop(b_in_tx);
+        ha.join().unwrap().unwrap();
+        hb.join().unwrap().unwrap();
+    }
+}

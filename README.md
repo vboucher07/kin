@@ -1,0 +1,163 @@
+# Kin
+
+[![CI](https://github.com/vboucher07/kin/actions/workflows/ci.yml/badge.svg)](https://github.com/vboucher07/kin/actions/workflows/ci.yml)
+[![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
+
+Kin is a network protocol and a Rust implementation of it. A node's address is a hash of its public keys, not
+an IP address. Every session is end-to-end encrypted and authenticated. Relays forward packets by a short label
+and never hold session keys. The same core library runs on Linux and on microcontrollers, over UDP, TCP,
+serial, Bluetooth LE and LoRa.
+
+Kin started as a Rust reimplementation of the ideas in [Reticulum](https://reticulum.network/). It is not
+wire-compatible with Reticulum.
+
+## Status
+
+Version 0.1.0. The wire format may still change before 1.0.
+
+The cryptography in `kin-crypto` is written for this project and has not been audited by a third party. Parts
+of the protocol are machine-checked (see [Verification](#verification)), but that does not replace an audit.
+Do not use Kin where a security bug would cause serious harm. See [SECURITY.md](SECURITY.md).
+
+## How it works
+
+**Addresses.** Each node has a 32-byte secret seed. From it the node derives an Ed25519 key (X25519 is derived
+from that), an ML-KEM-768 key and an ML-DSA-65 key. A node hosts one or more *destinations*, one per service
+(`kin.files`, `kin.web`, ...). A destination's address is the first 16 bytes of
+`BLAKE2s("kin/dest/2" ‖ ed25519_pk ‖ pq_id ‖ name_hash)`, where `pq_id` commits to the two post-quantum keys.
+The address does not change when the node moves between networks.
+
+**Announces.** A destination makes itself reachable by sending a signed announce (182 bytes with no app data).
+Nodes that relay it add hop count, cost and the slowest link rate along the way, and keep the best path for
+each destination. Routes prefer faster links over fewer hops.
+
+**Handshake.** Sessions use the Noise IK pattern: one round trip, and the initiator's identity is encrypted. On
+PCs the key exchange is hybrid X25519 + ML-KEM-768, and the initiator is also authenticated with ML-KEM
+(suites 5 and 7). Microcontrollers use classical X25519 (suites 0 and 2). Data is encrypted with AES-256-GCM
+or ChaCha20-Poly1305. With the classical and plain hybrid suites, a request can be carried in the first
+handshake packet (0-RTT). This is opt-in because early data has weaker guarantees.
+
+**Relaying.** During the handshake each relay assigns the session a label (4 bytes, 1 byte on small
+endpoints). After that, a relay forwards a data packet by swapping its label; it does not decrypt anything.
+When a relay disappears, the endpoints detect it and move the session to another path with an authenticated
+re-route message, without a new handshake. The same mechanism handles an endpoint changing its IP address.
+
+**Transport.** Inside a session there are multiplexed reliable streams, unreliable datagrams, and messages
+with deadlines (used for live video). Congestion control is BBR, or NewReno on slow links. A session can use
+two paths at once. On lossy radio hops, per-hop retransmission (`arq=on`) can be turned on. Timers scale with
+the link rate, down to 40 bit/s.
+
+**Larger networks.** Announces flood only within an *area*. Area boundaries run a Kademlia DHT that maps
+destination addresses to areas, and forward handshakes between areas over a backbone. Optional hierarchical
+location numbers and signed path segments extend this further; those have only been tested in a simulator
+(100 000 areas).
+
+**Names.** Destinations can be given local aliases, signed site records, and global names granted down from a
+threshold-signed root list, with each zone keeping an append-only log. The real root list does not exist yet.
+
+The [Kin book](docs/book/src/SUMMARY.md) describes each of these in detail, and [docs/spec/](docs/spec/README.md)
+specifies the wire format.
+
+## Building
+
+Requires Rust 1.85 or later (edition 2024).
+
+```sh
+cargo build --release -p kin-cli
+cargo install --path crates/kin-cli     # installs the `kin` binary
+```
+
+The protocol core and crypto also build for `no_std` targets:
+
+```sh
+cargo build -p kin-crypto -p kin-net --target thumbv6m-none-eabi
+```
+
+## Usage
+
+On two machines on the same LAN:
+
+```sh
+# machine A
+kin id new
+kin listen --dir ./inbox        # prints the kin.files address
+
+# machine B
+kin id new
+kin peers                       # lists destinations heard on the LAN
+kin ping <address>
+kin msg <address> "hello"
+kin send <address> ./file.tar
+```
+
+Machines find each other with UDP broadcast and a multicast beacon on UDP port 4244. Data uses UDP port 4243.
+If the network blocks broadcast, pass `--peer <ip>:4243`.
+
+To use existing programs over Kin on Linux, run `sudo kin tun` on both machines. Each node gets an IPv6
+address in `fd00::/8` derived from its Kin address (`kin tun addr` prints it), and `ssh`, `curl` and similar
+work over it.
+
+For a permanent setup (a system daemon, relays, links over the internet, NAT traversal), see
+[A home network](docs/book/src/getting-started/home-network.md).
+
+## Crates
+
+| Crate | Description |
+|---|---|
+| [`kin-crypto`](crates/kin-crypto) | Cryptographic primitives: BLAKE2s, SHA-2, SHA-3, ChaCha20-Poly1305, AES-256-GCM, X25519, Ed25519, CPace, ML-KEM-768, ML-DSA, LMS/HSS. `no_std`. |
+| [`kin-net`](crates/kin-net) | The protocol, as a state machine with no I/O: wire format, handshake, sessions, streams, routing, relaying, areas, DHT. `no_std`, no `unsafe`. |
+| [`kin-std`](crates/kin-std) | Runs `kin-net` on an OS: UDP, TCP, serial and BLE interfaces, the multi-threaded driver, the daemon, the TUN device, and a blocking API. |
+| [`kin-apps`](crates/kin-apps) | Application protocols: file transfer, port forwarding, SOCKS5, video pipe, web pages, names. |
+| [`kin-web`](crates/kin-web) | Client side of `kin://` URLs: resolving names and site records, fetching pages. |
+| [`kin-cli`](crates/kin-cli) | The `kin` command and daemon. |
+| [`kintv`](crates/kintv) | A desktop video player for files and live streams served over Kin. Optional; needs libmpv. |
+
+`kin-apps` depends on three Unicode crates for name handling and `kintv` on `eframe` and `serde_json`. The other
+crates have no dependencies outside this workspace.
+
+Firmware for the RP2040, Heltec WiFi LoRa 32 V3 (ESP32-S3 + SX1262) and Seeed XIAO ESP32-C6 is in
+[`firmware/`](firmware/README.md), one Cargo workspace per board. The endpoint build of `kin-net` for a
+Cortex-M0+ is about 114 KiB of flash and 23 KiB of RAM.
+
+## Verification
+
+- The handshake (classical and hybrid), device pairing and announce chains are modeled in Tamarin:
+  [docs/model/](docs/model/README.md).
+- Every decoder of network input in `kin-net` has a Kani proof that it cannot panic and that it round-trips,
+  up to a size bound (40 harnesses): [docs/proofs/](docs/proofs/README.md). The application-level formats in
+  `kin-apps` (site records, names) are fuzzed instead.
+- The replay window, packet-number decoding and the hop retransmission window are proved in Lean 4 for all
+  inputs, from a translation of the Rust code.
+- The crypto is tested against RFC, Wycheproof and NIST ACVP vectors, and compared against `libcrux` and other
+  implementations in [`tools/xcheck/`](tools/xcheck). `fuzz/` has nine `cargo-fuzz` targets.
+- [docs/spec/check.py](docs/spec/check.py) is a second implementation, in Python, written from the
+  specification; it reproduces the spec's test vectors.
+
+What these cover and what they do not is in [Security model](docs/book/src/security/model-and-proofs.md).
+
+## Performance
+
+Measured with [`tools/netcmp`](tools/netcmp/README.md) between two network namespaces on one 6-core Linux
+machine:
+
+| | Kin | TCP + TLS 1.3 | QUIC (quinn) | WireGuard + TCP |
+|---|---:|---:|---:|---:|
+| 1 Gbit/s link | 118.5 MB/s | 119.3 MB/s | 116.1 MB/s | 114.4 MB/s |
+| 100 Mbit/s, 40 ms, 5 % loss | 8.33 MB/s | 0.18 MB/s | 8.46 MB/s | 0.13 MB/s |
+| No link limit, one connection | 2 222 MB/s | 4 626 MB/s | 1 013 MB/s | 696 MB/s |
+| Request and reply, 40 ms RTT, cold | 41 ms | ~121 ms | ~82 ms | ~80 ms |
+
+The full table, the conditions, and how to reproduce it are in
+[Comparison with other protocols](docs/book/src/comparison.md).
+
+## Contributing
+
+Changes go through issues and pull requests; see [CONTRIBUTING.md](CONTRIBUTING.md). Releases follow
+[Semantic Versioning](https://semver.org/) and are listed in [CHANGELOG.md](CHANGELOG.md).
+
+## License
+
+Licensed under either of [Apache License 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT), at your option.
+
+Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in Kin, as defined
+in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.

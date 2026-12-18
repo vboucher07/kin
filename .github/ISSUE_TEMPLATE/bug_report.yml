@@ -1,0 +1,58 @@
+name: Bug report
+description: Something in Kin does not work as documented.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Security vulnerabilities go to a private advisory instead (see SECURITY.md), not here.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How to reproduce
+      description: Commands, config files and steps. The smallest case that shows the problem.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Output and logs
+      description: Error messages, `kin status`, or a capture decoded with `kin dump`.
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: Kin version
+      description: "`kin --version`, or the commit you built from."
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: Platform
+      description: OS and architecture, or the board (RP2040, Heltec V3, ESP32-C6) and firmware version.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Protocol / wire format
+        - Handshake / cryptography
+        - Routing / relays / areas
+        - Applications (files, forward, tun, web, names)
+        - CLI / daemon / config
+        - Firmware
+        - Documentation
+        - Other
+    validations:
+      required: true

@@ -1,0 +1,22 @@
+[package]
+name = "pqbench"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+# Times checking a post-quantum record (pq-dest: Ed25519 + ML-DSA-65) and the announce hash chain
+# on the board, over serial. A one-off image: flash it into slot A,
+# read the numbers, flash the node back (README.md).
+[[bin]]
+name = "pqbench"
+path = "src/main.rs"
+test = false
+bench = false
+
+[dependencies]
+esp-hal = { version = "1.2.3", features = ["esp32s3", "unstable"] }
+esp-bootloader-esp-idf = { version = "0.6", features = ["esp32s3"] }
+esp-println = { version = "0.18", default-features = false, features = ["esp32s3", "uart", "critical-section"] }
+esp-alloc = { version = "0.11", features = ["esp32s3"] }
+kin-net = { path = "../../../crates/kin-net", features = ["alloc", "pq"] }
+kin-crypto = { path = "../../../crates/kin-crypto" }

@@ -1,0 +1,58 @@
+# Differential fuzz targets comparing `kin-crypto` against formally verified (`libcrux`)
+# and independent reference (`aes-gcm`, `hbs-lms`) implementations.
+#
+# Outside the main kin workspace so normal builds never need nightly or these deps.
+# Run from `projects/kin/tools/xcheck/`:
+#   cargo +nightly fuzz run xcheck_ml_kem -- -max_total_time=600
+[package]
+name = "kin-xcheck-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+kin-xcheck = { path = ".." }
+
+[workspace]
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "xcheck_aes_gcm"
+path = "fuzz_targets/xcheck_aes_gcm.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "xcheck_sha3"
+path = "fuzz_targets/xcheck_sha3.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "xcheck_ml_kem"
+path = "fuzz_targets/xcheck_ml_kem.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "xcheck_ml_dsa"
+path = "fuzz_targets/xcheck_ml_dsa.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "xcheck_lms"
+path = "fuzz_targets/xcheck_lms.rs"
+test = false
+doc = false
+bench = false

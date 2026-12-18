@@ -1,0 +1,299 @@
+theory kin_ik_hybrid
+begin
+
+/*
+ * Kin handshake, hybrid suites 1 and 3 (X25519 + ML-KEM-768, docs/spec/handshake.md)
+ * and, with -D=PQAUTH, suites 5 and 7 (the responder also encapsulates to the initiator's
+ * ML-KEM key), as built in crates/kin-net/src/noise.rs:
+ *
+ *   pre-message: prologue, rs, rek            (rek = responder's ML-KEM encapsulation key)
+ *   -> e, es, ct_kem, MixKey(ss_kem), s, ss, payload(params + early data)
+ *   <- e, ee, se, [PQAUTH: ct_kem2 to the initiator's key, MixKey(ss_kem2)], payload
+ *
+ * The attacker is classical, and can also turn quantum at any moment: the rule Quantum gives it
+ * the discrete log of any honest X25519 key it has seen (static or ephemeral, recorded or live).
+ * ML-KEM stays unbroken. So the lemmas below say what holds against "harvest now, decrypt
+ * later" (Quantum after the session) and against an active quantum attacker (Quantum before).
+ *
+ * Every identity's X25519 key and ML-KEM key come from one seed, so
+ * one RevealLtk gives both. A node's ML-KEM key reaches its peers signed by its identity
+ * (KEM records checked against the version-2 address's post-quantum ID): the model
+ * takes the responder's keys as authentic (!Pk) and does not model the record.
+ *
+ * Suites 5/7: the initiator sends its ML-KEM key encrypted after ss (here inside the payload),
+ * and carries no early data. The responder knows its peer as the pair (X25519 key, ML-KEM key),
+ * which is what its post-quantum ID stands for: peer_static alone is computable by a quantum
+ * attacker, so the PQAUTH lemmas name the pair.
+ */
+
+builtins: diffie-hellman, hashing
+
+functions: kdf1/2, kdf2/2, aead/3, adec/3, kpk/1, kenc/2, kdec/2
+equations: adec(k, ad, aead(k, ad, m)) = m,
+           kdec(dk, kenc(kpk(dk), ss)) = ss
+
+/* ---------------------------------------------------------------- keys */
+
+rule Register:
+  [ Fr(~s), Fr(~dk) ]
+  --[ Register($A), Key($A, 'g'^~s), PqKey($A, 'g'^~s, kpk(~dk)) ]->
+  [ !Ltk($A, ~s, ~dk), !Pk($A, 'g'^~s, kpk(~dk)), !DHExp(~s),
+    Out(<$A, 'g'^~s, kpk(~dk)>) ]
+
+// An initiator whose public key is never published (identity hiding).
+rule Register_anon:
+  [ Fr(~s), Fr(~dk) ]
+  --[ Register($A), Key($A, 'g'^~s), PqKey($A, 'g'^~s, kpk(~dk)), Anon($A, 'g'^~s) ]->
+  [ !Ltk($A, ~s, ~dk), !DHExp(~s) ]
+
+rule Reveal_ltk:
+  [ !Ltk($A, s, dk) ] --[ RevealLtk($A) ]-> [ Out(<s, dk>) ]
+
+// A quantum computer: the discrete log of any honest X25519 public key the attacker knows.
+rule Quantum:
+  [ !DHExp(x), In('g'^x) ] --[ Quantum() ]-> [ Out(x) ]
+
+restriction one_key_per_name:
+  "All A #i #j. Register(A) @i & Register(A) @j ==> #i = #j"
+
+/* ---------------------------------------------------------------- handshake */
+
+#ifdef PQAUTH
+rule I_1:
+  let
+    pro = <'kin/0', $suite, $app, $R>
+    h0  = h(<'NoisePQ', pro, rs, rek>)
+    ck0 = h('NoisePQ')
+    E   = 'g'^~e
+    h1  = h(<h0, E>)
+    ck1 = kdf1(ck0, rs^~e)                  // es
+    ct  = kenc(rek, ~kss)                   // ML-KEM encapsulation to the responder
+    h2  = h(<h1, ct>)
+    ck2 = kdf1(ck1, ~kss)
+    k2  = kdf2(ck1, ~kss)
+    cs  = aead(k2, h2, 'g'^~s)              // enc(s)
+    h3  = h(<h2, cs>)
+    ck3 = kdf1(ck2, rs^~s)                  // ss
+    k3  = kdf2(ck2, rs^~s)
+    cp  = aead(k3, h3, <'params', kpk(~dk)>)   // skem: the initiator's ML-KEM key
+    h4  = h(<h3, cp>)
+  in
+  [ !Ltk($I, ~s, ~dk), !Pk($R, rs, rek), Fr(~e), Fr(~kss) ]
+  --[ IStart($I, $R), IKss($R, ~kss) ]->
+  [ I_1($I, $R, ~s, ~dk, ~e, $suite, $app, ck3, h4), !DHExp(~e),
+    Out(<$label, $suite, $app, $R, E, ct, cs, cp>) ]
+#else
+rule I_1:
+  let
+    pro = <'kin/0', $suite, $app, $R>
+    h0  = h(<'NoisePQ', pro, rs, rek>)
+    ck0 = h('NoisePQ')
+    E   = 'g'^~e
+    h1  = h(<h0, E>)
+    ck1 = kdf1(ck0, rs^~e)                  // es
+    ct  = kenc(rek, ~kss)                   // ML-KEM encapsulation to the responder
+    h2  = h(<h1, ct>)
+    ck2 = kdf1(ck1, ~kss)
+    k2  = kdf2(ck1, ~kss)
+    cs  = aead(k2, h2, 'g'^~s)              // enc(s)
+    h3  = h(<h2, cs>)
+    ck3 = kdf1(ck2, rs^~s)                  // ss
+    k3  = kdf2(ck2, rs^~s)
+    cp  = aead(k3, h3, <'params', ~early>)
+    h4  = h(<h3, cp>)
+  in
+  [ !Ltk($I, ~s, ~dk), !Pk($R, rs, rek), Fr(~e), Fr(~kss), Fr(~early) ]
+  --[ IStart($I, $R), SecretEarly($I, $R, ~early), IKss($R, ~kss) ]->
+  [ I_1($I, $R, ~s, ~dk, ~e, $suite, $app, ck3, h4), !DHExp(~e),
+    Out(<$label, $suite, $app, $R, E, ct, cs, cp>) ]
+#endif
+
+#ifdef PQAUTH
+rule R_1:
+  let
+    pro = <'kin/0', suite, app, $R>
+    rs  = 'g'^~sr
+    h0  = h(<'NoisePQ', pro, rs, kpk(~dkr)>)
+    ck0 = h('NoisePQ')
+    h1  = h(<h0, E>)
+    ck1 = kdf1(ck0, E^~sr)
+    kss = kdec(~dkr, ct)
+    h2  = h(<h1, ct>)
+    ck2 = kdf1(ck1, kss)
+    k2  = kdf2(ck1, kss)
+    cs  = aead(k2, h2, S)
+    h3  = h(<h2, cs>)
+    ck3 = kdf1(ck2, S^~sr)
+    k3  = kdf2(ck2, S^~sr)
+    cp  = aead(k3, h3, <'params', iek>)
+    h4  = h(<h3, cp>)
+    ER  = 'g'^~er
+    h5  = h(<h4, ER>)
+    ck4 = kdf1(ck3, E^~er)                  // ee
+    ck5 = kdf1(ck4, S^~er)                  // se
+    ct2 = kenc(iek, ~kss2)                  // ML-KEM encapsulation to the initiator
+    h6  = h(<h5, ct2>)
+    ckf = kdf1(ck5, ~kss2)
+    kf  = kdf2(ck5, ~kss2)
+    cr  = aead(kf, h6, 'params')
+    kIR = kdf1(ckf, 'split')
+    kRI = kdf2(ckf, 'split')
+  in
+  [ !Ltk($R, ~sr, ~dkr), In(<label, suite, app, $R, E, ct, cs, cp>), Fr(~er), Fr(~kss2) ]
+  --[ RRunning($R, <S, iek>, <suite, app, E, ER, kIR, kRI>), RKey($R, <S, iek>, kIR),
+      RKss2(iek, ~kss2) ]->
+  [ R_1($R, <S, iek>, suite, app, E, ER, kIR, kRI), !DHExp(~er),
+    Out(<label, ER, ct2, cr>) ]
+
+rule I_2:
+  let
+    E   = 'g'^~e
+    h5  = h(<h4, ER>)
+    ck4 = kdf1(ck3, ER^~e)
+    ck5 = kdf1(ck4, ER^~s)
+    h6  = h(<h5, ct2>)
+    kss2 = kdec(~dk, ct2)
+    ckf = kdf1(ck5, kss2)
+    kf  = kdf2(ck5, kss2)
+    cr  = aead(kf, h6, 'params')
+    kIR = kdf1(ckf, 'split')
+    kRI = kdf2(ckf, 'split')
+  in
+  [ I_1($I, $R, ~s, ~dk, ~e, suite, app, ck3, h4), In(<label, ER, ct2, cr>) ]
+  --[ ICommit($I, $R, <suite, app, E, ER, kIR, kRI>),
+      IRunning($I, $R, <suite, app, E, ER, kIR, kRI>), IKey($I, $R, kIR) ]->
+  [ I_2($I, $R, kIR, kRI), Out(aead(kIR, 'n0', 'data')) ]
+
+#else
+rule R_1:
+  let
+    pro = <'kin/0', suite, app, $R>
+    rs  = 'g'^~sr
+    h0  = h(<'NoisePQ', pro, rs, kpk(~dkr)>)
+    ck0 = h('NoisePQ')
+    h1  = h(<h0, E>)
+    ck1 = kdf1(ck0, E^~sr)
+    kss = kdec(~dkr, ct)
+    h2  = h(<h1, ct>)
+    ck2 = kdf1(ck1, kss)
+    k2  = kdf2(ck1, kss)
+    cs  = aead(k2, h2, S)
+    h3  = h(<h2, cs>)
+    ck3 = kdf1(ck2, S^~sr)
+    k3  = kdf2(ck2, S^~sr)
+    cp  = aead(k3, h3, <'params', early>)
+    h4  = h(<h3, cp>)
+    ER  = 'g'^~er
+    h5  = h(<h4, ER>)
+    ck4 = kdf1(ck3, E^~er)                  // ee
+    ck5 = kdf1(ck4, S^~er)                  // se
+    h6  = h5
+    ckf = ck5
+    kf  = kdf2(ck4, S^~er)
+    cr  = aead(kf, h6, 'params')
+    kIR = kdf1(ckf, 'split')
+    kRI = kdf2(ckf, 'split')
+  in
+  [ !Ltk($R, ~sr, ~dkr), In(<label, suite, app, $R, E, ct, cs, cp>), Fr(~er) ]
+  --[ EarlyRecv($R, S, early), RRunning($R, S, <suite, app, E, ER, kIR, kRI>), RKey($R, S, kIR) ]->
+  [ R_1($R, S, suite, app, E, ER, kIR, kRI), !DHExp(~er),
+    Out(<label, ER, cr>) ]
+
+rule I_2:
+  let
+    E   = 'g'^~e
+    h5  = h(<h4, ER>)
+    ck4 = kdf1(ck3, ER^~e)
+    ck5 = kdf1(ck4, ER^~s)
+    h6  = h5
+    ckf = ck5
+    kf  = kdf2(ck4, ER^~s)
+    cr  = aead(kf, h6, 'params')
+    kIR = kdf1(ckf, 'split')
+    kRI = kdf2(ckf, 'split')
+  in
+  [ I_1($I, $R, ~s, ~dk, ~e, suite, app, ck3, h4), In(<label, ER, cr>) ]
+  --[ ICommit($I, $R, <suite, app, E, ER, kIR, kRI>),
+      IRunning($I, $R, <suite, app, E, ER, kIR, kRI>), IKey($I, $R, kIR) ]->
+  [ I_2($I, $R, kIR, kRI), Out(aead(kIR, 'n0', 'data')) ]
+
+#endif
+
+rule R_2:
+  [ R_1($R, S, suite, app, E, ER, kIR, kRI), In(aead(kIR, 'n0', 'data')) ]
+  --[ RCommit($R, S, <suite, app, E, ER, kIR, kRI>) ]->
+  [ R_2($R, S, kIR, kRI) ]
+
+/* ---------------------------------------------------------------- lemmas */
+
+// Helpers. An ML-KEM shared secret is known only to whoever holds the decapsulation key:
+// the initiator's to the responder ...
+lemma kem_secret_to_responder [reuse]:
+  "All R x #i #j. IKss(R, x) @i & K(x) @j ==> Ex #r. RevealLtk(R) @r & r < j"
+
+#ifdef PQAUTH
+// ... and, in suites 5/7, the responder's to an honest initiator's key.
+lemma kem_secret_to_initiator [reuse]:
+  "All I S ek x #i #j #a. RKss2(ek, x) @i & K(x) @j & PqKey(I, S, ek) @a ==>
+     Ex #r. RevealLtk(I) @r & r < j"
+#endif
+
+lemma executable:
+  exists-trace
+  "Ex R S t #i. RCommit(R, S, t) @i & not (Ex A #r. RevealLtk(A) @r) & not (Ex #q. Quantum() @q)"
+
+// The initiator's session keys stay secret against a quantum attacker, active or recording,
+// unless the responder's seed was stolen before (then the attacker plays the responder).
+// Classically they are also forward-secret against the responder's seed stolen later; with a
+// quantum computer too, they are not (the KEM key is static: no ephemeral KEM).
+lemma initiator_key_secrecy_quantum:
+  "All I R k #i #j. IKey(I, R, k) @i & K(k) @j ==>
+     (Ex #r. RevealLtk(R) @r & r < i) | (Ex #r #q. RevealLtk(R) @r & Quantum() @q)"
+
+// The initiator, on message 2, agrees with the responder on everything, even against an active
+// quantum attacker, unless the responder's seed was stolen before.
+lemma initiator_agreement_quantum:
+  "All I R t #i. ICommit(I, R, t) @i ==>
+     (Ex S #j. RRunning(R, S, t) @j & j < i) | (Ex #r. RevealLtk(R) @r & r < i)"
+
+// Identity hiding: the initiator's static key stays hidden against a quantum attacker
+// unless its own seed or that of a responder it called is stolen, at any time.
+lemma initiator_identity_hiding_quantum:
+  "All I P #a #k. Anon(I, P) @a & K(P) @k ==>
+     (Ex #r. RevealLtk(I) @r) | (Ex R #s #r. IStart(I, R) @s & RevealLtk(R) @r)"
+
+#ifdef PQAUTH
+// Suites 5/7: the responder's keys stay secret against an active quantum attacker unless the
+// initiator's seed is stolen, at any time (with it, the ML-KEM secret to the initiator, and a
+// quantum computer gives every X25519 secret). Forward secrecy against a classical attacker
+// is ik_classical's: the X25519 part is the same.
+lemma responder_key_secrecy_quantum [reuse]:
+  "All R S I ek k #i #j #a. RKey(R, <S, ek>, k) @i & K(k) @j & PqKey(I, S, ek) @a ==>
+     Ex #r. RevealLtk(I) @r & r < j"
+
+// ... and the responder authenticates the initiator against an active quantum attacker: when it
+// commits (on the initiator's first transport packet), the initiator it names computed the same
+// session key with it, unless that initiator's seed was stolen before. (Agreement on the whole
+// transcript did not finish in 20 min; the key is what the rest of the session stands on.)
+lemma responder_agreement_quantum:
+  "All R S I ek su ap e er k k2 #i #a.
+     RCommit(R, <S, ek>, <su, ap, e, er, k, k2>) @i & PqKey(I, S, ek) @a ==>
+     (Ex #j. IKey(I, R, k) @j & j < i) | (Ex #r. RevealLtk(I) @r & r < i)"
+#else
+// Early data: secret against a quantum attacker unless the responder's seed is stolen.
+lemma early_data_secrecy_quantum:
+  "All I R d #i #j. SecretEarly(I, R, d) @i & K(d) @j ==> Ex #r. RevealLtk(R) @r"
+
+// Suites 1/3: a recorded session between honest nodes stays secret (harvest now, decrypt later
+// fails) unless the responder's seed is stolen too: initiator_key_secrecy_quantum, since both
+// ends hold the same keys. (Stated from the responder's side it adds only the sessions an
+// attacker started, covered next; that statement did not finish in 20 min.)
+// But an active quantum attacker can impersonate any initiator to a responder: the
+// initiator is authenticated by X25519 only (ss, se). That is what suites 5/7 add.
+lemma responder_impersonable_by_quantum:
+  exists-trace
+  "Ex R S I t #i #a. RCommit(R, S, t) @i & Key(I, S) @a & not (Ex A #r. RevealLtk(A) @r)
+     & not (Ex I2 #j. IRunning(I2, R, t) @j)"
+#endif
+
+end

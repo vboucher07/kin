@@ -1,0 +1,29 @@
+# The standard theme: every token a page may name (docs/rtr-web-page-spec.md §5.3).
+theme "default"
+  breakpoints narrow=640 medium=1100
+  color text #1b1b1f dark=#e6e6ea
+  color muted #5c5f66 dark=#a0a3ab
+  color background #ffffff dark=#121214
+  color surface #f4f4f6 dark=#1c1c20
+  color border #d8d9de dark=#34353b
+  color accent #2f6fde dark=#7aa7ff
+  color on-accent #ffffff dark=#0b1020
+  color danger #c62828 dark=#ff6b6b
+  color success #2e7d32 dark=#66bb6a
+  space xs 4
+  space s 8
+  space m 16
+  space l 24
+  space xl 40
+  type small 13
+  type body 16
+  type large 20
+  type h3 22
+  type h2 28
+  type h1 36
+  radius s 4
+  radius m 8
+  radius l 16
+  font body "system-ui, sans-serif"
+  font heading "system-ui, sans-serif"
+  font mono "ui-monospace, monospace"

@@ -1,0 +1,8 @@
+[build]
+target = "thumbv6m-none-eabi"
+
+[target.thumbv6m-none-eabi]
+# Hold BOOTSEL while plugging the board in (it mounts as RPI-RP2), then `cargo run --release`:
+# elf2uf2-rs converts the ELF and copies it to the drive. With a debug probe: `probe-rs run --chip RP2040`.
+runner = "elf2uf2-rs -d"
+rustflags = ["-C", "link-arg=--nmagic", "-C", "link-arg=-Tlink.x", "-C", "link-arg=-Tlink-rp.x"]

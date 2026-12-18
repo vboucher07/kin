@@ -1,0 +1,28 @@
+# Heltec WiFi LoRa 32 V3 (ESP32-S3 + SX1262 + SSD1306): own workspace, not part of the kin
+# workspace (other target, HAL crates). See firmware/README.md.
+[workspace]
+resolver = "3"
+members = ["common", "kinboot", "node", "sx1262", "loratest", "pqbench"]
+# pqbench turns on kin's `pq`; built with the rest, Cargo would unify that feature into the
+# node, whose RAM can't hold ML-KEM. So it builds only when named: `cargo build --release -p pqbench`.
+default-members = ["common", "kinboot", "node", "sx1262", "loratest"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+debug = 2
+panic = "abort"
+
+# The bootloader must fit in 32 KiB of flash (0x0..0x8000) and ~40 KiB of IRAM.
+[profile.release.package.kinboot]
+opt-level = "z"
+
+[profile.dev]
+opt-level = 1
+panic = "abort"

@@ -1,0 +1,46 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/vboucher07/kin"
+readme = "README.md"
+# Oldest Rust that builds the published crates; CI checks it. `kintv` needs newer (see its manifest).
+rust-version = "1.89"
+
+# The published crates, at the workspace version. A release bumps `version` above and these together.
+[workspace.dependencies]
+kin-crypto = { version = "0.1.0", path = "crates/kin-crypto" }
+kin-net = { version = "0.1.0", path = "crates/kin-net" }
+kin-std = { version = "0.1.0", path = "crates/kin-std" }
+kin-apps = { version = "0.1.0", path = "crates/kin-apps" }
+kin-web = { version = "0.1.0", path = "crates/kin-web" }
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+missing_debug_implementations = "warn"
+# Kani proof harnesses (docs/proofs/README.md).
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)"] }
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[profile.release]
+debug = 1
+
+# Signatures and ciphers at full speed in debug builds and tests (the simulator verifies
+# thousands of announces).
+[profile.dev.package.kin-crypto]
+opt-level = 3
+
+# Size-optimised profile used to measure MCU footprint.
+[profile.min-size]
+inherits = "release"
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+debug = 0

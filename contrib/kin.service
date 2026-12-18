@@ -1,0 +1,40 @@
+# The machine's kin router: one daemon that owns the
+# interfaces and the identity, relays for others, and serves apps on
+# /run/kin/daemon.sock (mode 0660, group kin).
+#
+# Install (as root, kin in /usr/local/bin):
+#   useradd --system --no-create-home --shell /usr/sbin/nologin kin
+#   cp contrib/kin.service /etc/systemd/system/ && systemctl daemon-reload
+#   systemctl enable --now kin
+#   usermod -aG kin <user>      # lets <user> use it (log in again)
+# Interfaces: /etc/kin/daemon.conf if it exists (see kin_std::iface), else UDP
+# port 4243 on every address. Identity: /var/lib/kin/identity (created on first start).
+
+[Unit]
+Description=kin router daemon
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/kin daemon --system
+User=kin
+Group=kin
+RuntimeDirectory=kin
+RuntimeDirectoryMode=0755
+StateDirectory=kin
+StateDirectoryMode=0700
+ConfigurationDirectory=kin
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

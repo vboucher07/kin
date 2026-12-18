@@ -1,0 +1,20 @@
+[package]
+name = "kin-std"
+description = "OS integration for Kin: UDP/TCP/serial/BLE interfaces, multi-core driver, Endpoint API, daemon, pairing, and TUN."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords = ["networking", "post-quantum", "mesh", "transport", "kin"]
+categories = ["network-programming"]
+
+[dependencies]
+# `std` turns on runtime AVX2 detection for ChaCha20 (feature unification applies it crate-graph-wide).
+kin-crypto = { workspace = true, features = ["std"] }
+# `dht`: boundaries run a DHT node.
+kin-net = { workspace = true, features = ["std", "dht"] }
+
+[lints]
+workspace = true

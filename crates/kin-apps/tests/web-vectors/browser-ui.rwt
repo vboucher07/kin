@@ -1,0 +1,25 @@
+# The kind of tree a browser draws its own interface with (docs/rtr-web.md §8): tabs, an
+# address bar and a host surface for page content.
+page "Browser"
+  style bar
+    padding-block xs
+    padding-inline s
+    gap s
+    background surface
+    align center
+  style tab
+    padding-block xs
+    padding-inline m
+    radius s
+  style tab-active
+    background background
+  stack horizontal style=bar id=tabs
+    button "Cameras" kind=action name=tab value=1 style=tab,tab-active
+    button "Jellyfin" kind=action name=tab value=2 style=tab
+    button "+" kind=action name=new-tab
+  stack horizontal style=bar id=toolbar
+    button "←" kind=action name=back
+    button "→" kind=action name=forward
+    field text name=address value="rtr://jellyfin/" grow=1
+    p "verified by its key" color=muted size=small id=identity
+  embed "content" id=content grow=1

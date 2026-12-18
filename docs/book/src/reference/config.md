@@ -1,0 +1,112 @@
+# Configuration file
+
+A node's interfaces, identity, relaying, areas, DHT and post-quantum settings are set in a text file, given with
+`--config PATH`. `kin daemon --system` reads `/etc/kin/daemon.conf`.
+
+Lines starting with `#` and blank lines are ignored. Interface names must be unique, 1–15 characters from
+`a-z`, `0-9`, `-`, `_` (up to 255 interfaces per node).
+
+## Example
+
+```text
+# Identity & global node settings
+identity /var/lib/kin/identity
+relay on
+trace on
+
+# Local LAN (UDP broadcast + multicast discovery)
+iface lan udp bind=0.0.0.0:4243 broadcast=on discover=on
+
+# Internet-facing links protected by a shared network key
+iface wan-tcp tcp listen=0.0.0.0:4244 key-file=/etc/kin/wan.key rate=100M
+iface home    tcp connect=relay.example.org:4244 key-file=/etc/kin/wan.key rate=50M cost=8
+
+# USB serial link to a microcontroller board
+iface lora1 serial device=/dev/serial/by-id/usb-Kin_... baud=921600 mtu=512 arq=on
+
+# Bluetooth LE L2CAP link (Linux)
+iface bt1 ble addr=02:00:00:00:00:01
+
+# Optional: area boundary + DHT + global destinations
+area-cert /etc/kin/home.cert
+area-pq   /etc/kin/home.pqcert
+area-hint 203.0.113.10:4243
+direct-links 8
+global kin.web
+global kin.files
+```
+
+## Global directives
+
+| Directive | Default | Description |
+|---|---|---|
+| `identity PATH` | `~/.config/kin/identity` (or `/var/lib/kin/identity` for `--system`) | Path to the 32-byte identity seed file. Overridden by `--identity` or `$KIN_IDENTITY` (except for `--system`). |
+| `relay on\|off` | `on` | Whether this node forwards traffic for other nodes. |
+| `trace on\|off` | `on` | Whether this node answers `kin trace` probes (as a relay and as a session endpoint). |
+| `address-v2 on\|off` | `on` | Derive version-2 addresses committing to both classical and post-quantum public keys. Changing this changes every destination address of the node. |
+| `announce-chain on\|off` | Same as `address-v2` | Attach 32-byte hash-chain sequence tokens to version-2 announces (8 s slots) so a quantum Ed25519 forger cannot advance announce sequences. |
+| `pq-auth on\|off` | `on` | Authenticate as initiator with ML-KEM where accepted (suites 5/7), exposing your post-quantum ID (`pk:pq_id` in allow files). Initiations are ~2.5 KB and carry no 0-RTT early data. |
+
+## Area & DHT directives
+
+| Directive | Default | Description |
+|---|---|---|
+| `area-cert PATH` | none | Marks this node as a boundary of the certificate's area (created with `kin area cert`). Requires at least one area interface and one `area=backbone` interface. |
+| `area-pq PATH` | none | Hybrid Ed25519 + ML-DSA post-quantum area certificate (`kin area pq`). Published in the DHT; requires `pq-dest` records for global destinations in this area. |
+| `area-hint ADDR:PORT` | none | Public UDP address advertised in area announces so other boundaries can open direct backbone links. |
+| `direct-links N` | `0` | Maximum number of direct backbone UDP links to open automatically to other boundaries advertising hints. |
+| `dht on\|off` | `off` (always `on` on boundaries) | Run a Kademlia DHT node on the backbone even without `area-cert` (e.g. a single-node area). |
+| `dht-key PATH` | none | Run a closed DHT: every DHT envelope carries a MAC under this 32-byte key (`kin netkey new`). |
+| `global APP` | none | Mark application `APP` as global so the area boundary publishes it in the DHT (repeatable; `global *` publishes all destinations). |
+| `pq-records off\|on\|require` | `on` | Policy for checking `pq-dest` records when resolving DHT locators: `on` checks when present (and enforces when the area requires it), `require` refuses any destination without one. |
+| `emergency TOWN` | none | Advertise to the local area which town zone's `emergency` service answers calls for help (`kin emergency`). |
+| `names on\|off` | `off` | Resolve global names for the local area (`kin.names`): walk and cache grants and records for clients, which check everything themselves. Usually on boundaries; needs a root list installed. |
+
+## Interface directives
+
+Syntax:
+
+```text
+iface <NAME> <udp|tcp|serial|ble> [key=value ...]
+```
+
+### Common interface keys
+
+| Key | Default | Description |
+|---|---|---|
+| `rate=RATE` | Auto-detected NIC speed (`10G` on loopback; `baud × 0.8` on serial) | Usable link rate in bit/s. Accepts `k`, `M`, `G` suffixes (powers of 1000). On half-duplex radios, set this to real usable throughput. |
+| `cost=N` | Derived from `rate` | Routing cost added by relays forwarding over this interface. Lower cost wins. |
+| `relay=on\|off` | `on` | Allow relaying over this specific interface. |
+| `relay-share=0..100` | `100` at ≥ 10 Mbit/s, `10` below (`0` for `own-first`) | Percentage of `rate` allocated to relayed traffic. |
+| `relay-policy=cap\|share\|own-first` | `cap` | `cap`: never exceed `relay-share`; `share`: guarantee `relay-share` plus any unused local bandwidth; `own-first`: prioritize local traffic, relay with whatever remains. |
+| `mtu=BYTES` | Medium default (1,400 B on UDP) | Maximum packet size carried by this link (e.g. `255` for LoRa, `512` for MCU USB/serial, `8900` for 9,000-byte jumbo Ethernet). |
+| `key-file=PATH` | none | 32-byte network key (`kin netkey new`) authenticating peers on UDP (per-datagram MAC) or TCP. |
+| `area=NAME\|backbone` | Implicit area `0` (flat) | Local flooding domain label (up to 254 names per node), or `backbone` for inter-area links. |
+| `arq=on\|off` | `off` | Per-hop ARQ recovery: numbers, ACKs, and resends lost frames locally on lossy radio or serial hops. |
+
+### Kind-specific keys
+
+**`udp`:**
+- `bind=ADDR:PORT` *(required)* — local UDP socket address (`:0` picks an ephemeral port).
+- `broadcast=on|off|IPv4` *(default `on`)* — `on` broadcasts to `255.255.255.255`; an IPv4 address sends to that
+  subnet broadcast address.
+- `peer=ADDR:PORT` or `peer=HOST:PORT` *(repeatable)* — unicast peer; hostnames re-resolve at startup, every
+  5 minutes, and during path repair.
+- `keepalive=SECONDS|off` *(default `25`)* — periodic echo to keep NAT mappings open and learn our public
+  UDP address.
+- `discover=on|off` *(default `on`)* — LAN multicast peer discovery on UDP port `4244`.
+
+**`tcp`:**
+- `listen=ADDR:PORT` — accept incoming TCP peers (packets framed with a 2-byte little-endian length).
+- `connect=HOST:PORT` *(repeatable)* — maintain an outbound TCP connection, re-resolving and reconnecting
+  automatically on failure.
+
+**`serial`:**
+- `device=PATH` *(required)* — serial port path (prefer `/dev/serial/by-id/...` or `/dev/serial/by-path/...`).
+- `baud=N` *(default `115200`)* — baud rate (ignored on USB CDC ports, where it only sets default pacing unless
+  `rate=` is set; use `baud=4000000` on USB CDC boards to avoid capping throughput).
+
+**`ble` (Linux):**
+- `addr=XX:XX:XX:XX:XX:XX` *(required)* — Bluetooth LE MAC address of the target board.
+- `addr-type=public|random` *(default `public`)* — the kind of address the board advertises.
+- `psm=N` — the L2CAP channel's PSM, an LE dynamic PSM from `0x80` to `0xff` (decimal or `0x` hex).

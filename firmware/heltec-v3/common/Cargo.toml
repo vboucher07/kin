@@ -1,0 +1,9 @@
+[package]
+name = "hv3-common"
+description = "Shared by kinboot and the node firmware: flash layout, boot state, ESP image parsing, OLED text."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+kin-crypto = { path = "../../../crates/kin-crypto" }

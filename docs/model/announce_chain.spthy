@@ -1,0 +1,138 @@
+theory kin_announce_chain
+begin
+
+/*
+ * Post-quantum announces (docs/spec/routing.md): sequence tokens
+ * from a hash chain.
+ *
+ * The attacker has a quantum computer, so Ed25519 gives nothing: announces are modelled
+ * unsigned, <A, token>, and the attacker sends any it likes. What protects a node is the chain:
+ * the destination A releases v_s, v_{s+1}, ... in that order, with v_s = f(A, v_{s+1}) (f is the
+ * slot-numbered step F of the design; the slot is implicit in the order here).
+ *
+ * A node starts from one token: the first it hears (trust on first use) or a checkpoint signed
+ * in A's pq-dest record (ML-DSA-65, modelled as an unforgeable signature). It then accepts a
+ * token y when f(A, y) or f(A, f(A, y)) is its current token: a step of one slot, or of two after
+ * a missed announce (longer gaps are the same check repeated).
+ *
+ * Proved: a node never accepts a token A hasn't released, unless it started from a forged first
+ * token; a node that started from a checkpoint never does; so the forged announce that matters,
+ * a newer sequence, can't be made. Shown as a trace: trust on first use is exactly the gap.
+ */
+
+builtins: hashing
+
+functions: f/2, sign/2, verify/3, pk/1, true/0
+equations: verify(sign(m, sk), m, pk(sk)) = true
+
+/* ---------------------------------------------------------------- the destination */
+
+rule Dest_key:
+  [ Fr(~sk) ] --[ DestKey($A) ]-> [ !DsaSk($A, ~sk), !DsaPk($A, pk(~sk)), Out(pk(~sk)) ]
+
+restriction one_key:
+  "All A #i #j. DestKey(A) @i & DestKey(A) @j ==> #i = #j"
+
+// A chain of four slots, v0 = f(A, v1), v1 = f(A, v2), v2 = f(A, v3), v3 = ~t, released in the
+// order v0, v1, v2, v3. (An unbounded chain, built by a looping rule, sent Tamarin's search past
+// 8 GB on the first trace; four slots show every case: a step, a skip, a checkpoint in between.)
+rule Chain:
+  [ Fr(~t) ] --[ ChainTop($A), Top($A, ~t) ]-> [ Rel0($A, ~t) ]
+
+restriction one_chain:
+  "All A #i #j. ChainTop(A) @i & ChainTop(A) @j ==> #i = #j"
+
+// Slots 0 and 1 also go out as pq-dest checkpoints: a released token, signed with ML-DSA. (The
+// destination republishes its record every 20 min, so a checkpoint can name any released slot;
+// publishing it with the release, rather than from a rule that loops on the release state,
+// keeps the search finite.)
+rule Release0:
+  let v0 = f(A, f(A, f(A, t))) in
+  [ Rel0(A, t), !DsaSk(A, sk) ] --[ Released(A, v0), Checkpoint(A, v0) ]->
+  [ Rel1(A, t), Out(<A, v0>), Out(<<'pq-dest', A, v0>, sign(<'pq-dest', A, v0>, sk)>) ]
+
+rule Release1:
+  let v1 = f(A, f(A, t)) in
+  [ Rel1(A, t), !DsaSk(A, sk) ] --[ Released(A, v1), Checkpoint(A, v1) ]->
+  [ Rel2(A, t), Out(<A, v1>), Out(<<'pq-dest', A, v1>, sign(<'pq-dest', A, v1>, sk)>) ]
+
+rule Release2:
+  let v2 = f(A, t) in
+  [ Rel2(A, t) ] --[ Released(A, v2) ]-> [ Rel3(A, t), Out(<A, v2>) ]
+
+rule Release3:
+  [ Rel3(A, t) ] --[ Released(A, t) ]-> [ Out(<A, t>) ]
+
+/* ---------------------------------------------------------------- a node */
+
+// First contact: the first token heard, whoever sent it.
+rule Node_first:
+  [ In(<A, y>), Fr(~n) ] --[ Tofu(~n, A, y), Start(~n, A, y), NodeAt(~n, A, y) ]-> [ Node(~n, A, y) ]
+
+// First contact through a pq-dest record held by a boundary.
+rule Node_checkpoint:
+  [ In(<<'pq-dest', A, y>, sig>), !DsaPk(A, pkA), Fr(~n) ]
+  --[ Eq(verify(sig, <'pq-dest', A, y>, pkA), true), FromRecord(~n, A, y), Start(~n, A, y),
+      NodeAt(~n, A, y) ]->
+  [ Node(~n, A, y) ]
+
+// A later announce: one slot on ...
+rule Node_next:
+  [ Node(n, A, x), In(<A, y>) ] --[ Eq(x, f(A, y)), Accept(n, A, y), NodeAt(n, A, y) ]->
+  [ Node(n, A, y) ]
+
+// ... or two, after a missed announce.
+rule Node_skip:
+  [ Node(n, A, x), In(<A, y>) ]
+  --[ Eq(x, f(A, f(A, y))), Accept(n, A, y), Skipped(n), NodeAt(n, A, y) ]->
+  [ Node(n, A, y) ]
+
+restriction eq:
+  "All x y #i. Eq(x, y) @i ==> x = y"
+
+/* ---------------------------------------------------------------- lemmas */
+
+lemma executable:
+  exists-trace
+  "Ex n A y y2 #i #j. FromRecord(n, A, y) @i & Accept(n, A, y2) @j"
+
+lemma executable_skip:
+  exists-trace
+  "Ex n A y y2 #i #j. FromRecord(n, A, y) @i & Accept(n, A, y2) @j & Skipped(n) @j"
+
+// Each chain value stays unknown until the destination releases it (f is one-way).
+lemma top_secret [reuse]:
+  "All A t #i #k. Top(A, t) @i & K(t) @k ==> Ex #r. Released(A, t) @r & r < k"
+
+lemma v2_secret [reuse]:
+  "All A t #i #k. Top(A, t) @i & K(f(A, t)) @k ==> Ex #r. Released(A, f(A, t)) @r & r < k"
+
+lemma v1_secret [reuse]:
+  "All A t #i #k. Top(A, t) @i & K(f(A, f(A, t))) @k ==>
+     Ex #r. Released(A, f(A, f(A, t))) @r & r < k"
+
+// What a node holds was released, unless it started from a forged first token.
+lemma node_state [reuse, use_induction]:
+  "All n A y #i. NodeAt(n, A, y) @i ==>
+     (Ex #r. Released(A, y) @r & r < i)
+     | (Ex y0 #s. Tofu(n, A, y0) @s & not (Ex #r. Released(A, y0) @r))"
+
+// The main property: every token a node accepts was released by the destination, unless the
+// node started from a forged first token.
+lemma accepted_released [reuse, use_induction]:
+  "All n A y #i. Accept(n, A, y) @i ==>
+     (Ex #r. Released(A, y) @r & r < i)
+     | (Ex y0 #s. Tofu(n, A, y0) @s & not (Ex #r. Released(A, y0) @r))"
+
+// A node that started from a pq-dest checkpoint accepts only released tokens.
+lemma checkpoint_nodes_safe:
+  "All n A y y0 #i #s. Accept(n, A, y) @i & FromRecord(n, A, y0) @s ==>
+     Ex #r. Released(A, y) @r & r < i"
+
+// Trust on first use is the gap: a node meeting the destination first through the attacker
+// can be led anywhere.
+lemma tofu_is_the_gap:
+  exists-trace
+  "Ex n A y #i. Accept(n, A, y) @i & not (Ex #r. Released(A, y) @r)"
+
+end

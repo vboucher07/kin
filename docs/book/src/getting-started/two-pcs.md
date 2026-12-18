@@ -1,0 +1,97 @@
+# Two PCs on a LAN
+
+This chapter installs Kin on two Linux machines on the same network and sends messages and a file between them.
+
+## Install
+
+Kin needs Rust 1.85 or later. From the repository:
+
+```sh
+cargo build --release -p kin-cli
+sudo install -m 0755 target/release/kin /usr/local/bin/kin
+```
+
+`cargo install --path crates/kin-cli` also works if only your user will run `kin`.
+
+## Create an identity
+
+On both machines:
+
+```sh
+kin id new
+kin id show
+```
+
+`kin id new` writes a random seed to `~/.config/kin/identity`. `kin id show` prints the public key and the
+addresses of the built-in services. These addresses are computed from the key; nothing is registered anywhere.
+
+## Listen on machine A
+
+```sh
+kin listen --dir ./inbox
+```
+
+This binds UDP port 4243, announces the `kin.files` destination, and prints a line like:
+
+```text
+listening on 0.0.0.0:4243 as kin.files 3f9c07a1d2e44b6f8a1c0e9b7d5f21aa (2 node threads)
+```
+
+The 32 hex characters are the address that machine B will use.
+
+Kin finds peers on the LAN with UDP broadcast on port 4243 and a multicast beacon on UDP port 4244 (group
+239.255.42.43, or ff12::4243 on IPv6). If a firewall blocks these, open both ports on the LAN interface, or on
+machine B pass `--peer <machine A's IP>:4243` to each command.
+
+## Connect from machine B
+
+List the destinations this machine can hear:
+
+```sh
+kin peers
+```
+
+Give machine A's address a local name:
+
+```sh
+kin alias add server 3f9c07a1d2e44b6f8a1c0e9b7d5f21aa
+```
+
+Then:
+
+```sh
+kin ping server             # round-trip time, 5 pings
+kin ping server early       # the first ping rides in the handshake (0-RTT)
+kin msg server "hello"
+kin send server ./archive.tar.zst
+```
+
+`kin send` uses one session for files under 64 MiB and up to three parallel sessions for larger ones
+(`--sessions N` overrides this). Machine A writes the file to `./inbox/archive.tar.zst.part`, checks that the
+whole length arrived, renames it, and confirms back to machine B.
+
+## IPv6 over Kin
+
+On Linux, `kin tun` creates a TUN device and gives the node an IPv6 address in `fd00::/8` derived from its
+`kin.ip` destination. Run it on both machines:
+
+```sh
+sudo kin tun
+```
+
+In another terminal, `kin tun addr` prints the address. Ordinary programs can then reach the other machine
+through Kin, even if the LAN itself only carries IPv4:
+
+```sh
+ping -6 fd3f:9c07:...
+ssh user@fd3f:9c07:...
+```
+
+In tests, `curl` over the tunnel reached 354 to 518 MB/s depending on the machine, roughly half of what
+`kin send` reaches on the same machines: each packet costs a system call, and TCP inside the tunnel runs its own
+congestion control.
+
+## Next
+
+Each `kin` command above opened its own socket. For a machine that stays on, relays for others, or is shared by
+several users, run the daemon: see [A home network](home-network.md).

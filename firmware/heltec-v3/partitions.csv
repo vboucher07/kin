@@ -1,0 +1,9 @@
+# Heltec V3 flash layout (common/src/layout.rs is the source of truth; keep in sync).
+# Name,   Type, SubType, Offset,   Size
+rtstate,  0x40, 0x00,    0x9000,   0x2000
+ident,    0x40, 0x01,    0xB000,   0x1000
+config,   0x40, 0x02,    0xC000,   0x4000
+recovery, app,  factory, 0x10000,  0x1F0000
+slot_a,   app,  ota_0,   0x200000, 0x280000
+slot_b,   app,  ota_1,   0x480000, 0x280000
+storage,  0x40, 0x03,    0x700000, 0x100000

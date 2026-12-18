@@ -1,0 +1,30 @@
+name: Feature request
+description: A new capability or a change to existing behavior.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What you are trying to do and why Kin does not allow it today.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: What you would like Kin to do. Commands, config or API, if you have them in mind.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives
+      description: Other ways to solve it, and workarounds you use now.
+  - type: checkboxes
+    id: impact
+    attributes:
+      label: Compatibility
+      options:
+        - label: This changes the wire format or the handshake (old and new nodes would not interoperate).
+        - label: This changes a public Rust API, a CLI command or a config directive.

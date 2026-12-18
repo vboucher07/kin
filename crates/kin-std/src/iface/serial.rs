@@ -1,0 +1,282 @@
+//! Serial interface (docs/milestone-hw.md §2): a point-to-point byte link (USB-UART adapter,
+//! a board's USB CDC port) carrying [`kin_net::wire::serial`] frames. One peer, ID 0.
+//!
+//! The port is put in raw mode with `stty` (no `unsafe` termios code): `BAUD raw -echo
+//! -crtscts -ixon -ixoff min 0 time 1`, so a read returns after at most 100 ms with whatever
+//! arrived, and the reader notices the run ending. Linux only, like the rest of the driver.
+//!
+//! Threads (inside [`crate::driver::Runner::run`]'s scope): a reader that deframes and routes
+//! packets to the shards, and a writer that drains a bounded queue (a full queue drops the
+//! packet, as a full UDP buffer would). The writer sends a lone `0x00` first so the far side
+//! drops whatever half frame the line held.
+
+use std::fs::{File, OpenOptions};
+use std::io::{self, Read, Write};
+use std::net::{Ipv4Addr, SocketAddr};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
+use std::sync::{Mutex, PoisonError};
+use std::thread::Scope;
+use std::time::{Duration, Instant};
+
+use kin_net::node::PeerId;
+use kin_net::wire::serial::{self, Deframer, Event};
+
+use crate::driver::{Batch, route};
+
+/// The one peer on a serial link.
+pub(crate) const PEER: PeerId = 0;
+/// Packets queued for the writer before new ones are dropped.
+const WRITE_QUEUE: usize = 256;
+/// Largest encoded frame accepted (a 4 KiB packet plus framing).
+const MAX_FRAME: usize = serial::max_frame_len(4096);
+const POLL: Duration = Duration::from_millis(50);
+/// Bad frames are logged at most this often.
+const REPORT_EVERY: Duration = Duration::from_secs(5);
+
+/// `KIN_SERIAL_DEBUG=1`: log every frame queued, written and received (hardware bring-up).
+fn debug() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("KIN_SERIAL_DEBUG").is_some_and(|v| v != "0"))
+}
+
+/// A serial interface (see the module docs).
+#[derive(Debug)]
+pub(crate) struct SerialIface {
+    device: PathBuf,
+    port: File,
+    tx: SyncSender<Vec<u8>>,
+    rx: Mutex<Option<Receiver<Vec<u8>>>>,
+    /// Frames dropped on receive (bad CRC/COBS, too long): line quality, for logs.
+    pub(crate) bad_frames: AtomicU64,
+}
+
+/// Puts `device` in raw mode at `baud` (module docs).
+pub fn configure_port(device: &Path, baud: u32) -> io::Result<()> {
+    let out = Command::new("stty")
+        .arg("-F")
+        .arg(device)
+        .args([
+            &baud.to_string(),
+            "raw",
+            "-echo",
+            "-echoe",
+            "-echok",
+            "-crtscts",
+        ])
+        .args([
+            "-ixon", "-ixoff", "-hupcl", "clocal", "min", "0", "time", "1",
+        ])
+        .output()?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        Err(io::Error::other(format!(
+            "stty on {}: {}",
+            device.display(),
+            String::from_utf8_lossy(&out.stderr).trim()
+        )))
+    }
+}
+
+impl SerialIface {
+    /// Configures and opens the port now, so a missing device or a permission problem fails at
+    /// startup (on Arch/CachyOS serial ports belong to group `uucp`, on Debian `dialout`).
+    pub(crate) fn new(device: &Path, baud: u32) -> io::Result<Self> {
+        configure_port(device, baud)?;
+        let port = OpenOptions::new().read(true).write(true).open(device)?;
+        let (tx, rx) = mpsc::sync_channel(WRITE_QUEUE);
+        Ok(SerialIface {
+            device: device.to_path_buf(),
+            port,
+            tx,
+            rx: Mutex::new(Some(rx)),
+            bad_frames: AtomicU64::new(0),
+        })
+    }
+
+    /// Placeholder source address for received packets (the link has none).
+    pub(crate) fn src() -> SocketAddr {
+        SocketAddr::from((Ipv4Addr::UNSPECIFIED, 0))
+    }
+
+    /// Queues `data` for the peer; false if it isn't the link's peer or the queue is full.
+    pub(crate) fn send(&self, peer: PeerId, data: &[u8]) -> bool {
+        peer == PEER && self.queue(data)
+    }
+
+    pub(crate) fn send_all(&self, data: &[u8]) {
+        self.queue(data);
+    }
+
+    pub(crate) fn send_all_except(&self, data: &[u8], except: Option<PeerId>) {
+        if except != Some(PEER) {
+            self.queue(data);
+        }
+    }
+
+    fn queue(&self, data: &[u8]) -> bool {
+        let ok = self.tx.try_send(data.to_vec()).is_ok();
+        if debug() {
+            eprintln!(
+                "serial {}: queue {} B type {} -> {}",
+                self.device.display(),
+                data.len(),
+                data.first().map_or(9, |b| (b >> 3) & 7),
+                if ok { "ok" } else { "DROPPED (queue full)" }
+            );
+        }
+        ok
+    }
+
+    /// Starts the reader and writer threads.
+    pub(crate) fn start<'scope, 'env: 'scope>(
+        &'env self,
+        sc: &'scope Scope<'scope, 'env>,
+        iface: u8,
+        to_shard: &[SyncSender<Batch>],
+        stop: &'env AtomicBool,
+        thread_name: &str,
+    ) {
+        let to_shard = to_shard.to_vec();
+        std::thread::Builder::new()
+            .name(format!("{thread_name}-ser{iface}r"))
+            .spawn_scoped(sc, move || self.read_loop(iface, &to_shard, stop))
+            .expect("spawn serial reader thread");
+        let rx = self
+            .rx
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        let Some(rx) = rx else { return };
+        std::thread::Builder::new()
+            .name(format!("{thread_name}-ser{iface}w"))
+            .spawn_scoped(sc, move || self.write_loop(&rx, stop))
+            .expect("spawn serial writer thread");
+    }
+
+    fn read_loop(&self, iface: u8, to_shard: &[SyncSender<Batch>], stop: &AtomicBool) {
+        let n = to_shard.len();
+        let mut d = Box::new(Deframer::<MAX_FRAME>::new());
+        let mut chunk = [0u8; 4096];
+        let mut pending: Vec<Option<Batch>> = (0..n).map(|_| None).collect();
+        let (mut reported, mut last_report) = (0, Instant::now());
+        // The raw bytes of the frame being cut: a "frame" that is printable text is a log line
+        // from the board (MCU firmware writes `\0text\0` between frames), shown, not counted.
+        let mut raw: Vec<u8> = Vec::new();
+        while !stop.load(Ordering::Relaxed) {
+            let bad = self.bad_frames.load(Ordering::Relaxed);
+            if bad > reported && last_report.elapsed() >= REPORT_EVERY {
+                eprintln!(
+                    "serial {}: {} bad frames dropped (CRC/COBS/length), {bad} in total",
+                    self.device.display(),
+                    bad - reported
+                );
+                (reported, last_report) = (bad, Instant::now());
+            }
+            let k = match (&self.port).read(&mut chunk) {
+                Ok(k) => k,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) => {
+                    eprintln!("serial {}: read failed: {e}", self.device.display());
+                    return;
+                }
+            };
+            for &b in &chunk[..k] {
+                // The frame this zero ends; looked at only if the deframer drops it.
+                let ended = if b == 0 {
+                    std::mem::take(&mut raw)
+                } else {
+                    if raw.len() < 512 {
+                        raw.push(b);
+                    }
+                    Vec::new()
+                };
+                match d.push(b) {
+                    Some(Event::Dropped(_)) if is_log_line(&ended) => {
+                        let line = String::from_utf8_lossy(&ended);
+                        eprintln!("{}: {}", self.device.display(), line.trim_end());
+                    }
+                    Some(Event::Packet(p)) => route(p, PEER, n, |s| {
+                        if debug() {
+                            eprintln!(
+                                "serial {}: got {} B type {} -> shard {s}",
+                                self.device.display(),
+                                p.len(),
+                                (p[0] >> 3) & 7
+                            );
+                        }
+                        pending[s].get_or_insert_with(Batch::default).push(
+                            iface,
+                            Self::src(),
+                            PEER,
+                            p,
+                        )
+                    }),
+                    Some(Event::Dropped(why)) => {
+                        if debug() {
+                            let head: Vec<String> =
+                                ended.iter().take(16).map(|b| format!("{b:02x}")).collect();
+                            eprintln!(
+                                "serial {}: dropped {why:?}, {} B raw: {}",
+                                self.device.display(),
+                                ended.len(),
+                                head.join(" ")
+                            );
+                        }
+                        self.bad_frames.fetch_add(1, Ordering::Relaxed);
+                    }
+                    None => {}
+                }
+            }
+            for (s, slot) in pending.iter_mut().enumerate() {
+                if let Some(b) = slot.take()
+                    && to_shard[s].send(b).is_err()
+                {
+                    return;
+                }
+            }
+        }
+    }
+
+    fn write_loop(&self, rx: &Receiver<Vec<u8>>, stop: &AtomicBool) {
+        let mut out = vec![0u8];
+        let mut frame = vec![0u8; MAX_FRAME + 1];
+        loop {
+            match rx.recv_timeout(POLL) {
+                Ok(p) => {
+                    let mut next = Some(p);
+                    while let Some(p) = next.take() {
+                        if let Some(k) = serial::encode(&p, &mut frame) {
+                            out.extend_from_slice(&frame[..k]);
+                        }
+                        if out.len() < 4096 {
+                            next = rx.try_recv().ok();
+                        }
+                    }
+                    if let Err(e) = (&self.port).write_all(&out) {
+                        eprintln!("serial {}: write failed: {e}", self.device.display());
+                        return;
+                    }
+                    if debug() {
+                        eprintln!("serial {}: wrote {} B", self.device.display(), out.len());
+                    }
+                    out.clear();
+                }
+                Err(RecvTimeoutError::Timeout) if !stop.load(Ordering::Relaxed) => {}
+                Err(_) => return,
+            }
+        }
+    }
+}
+
+/// A frame of printable text (with tabs and line ends): a board's log line, not a packet. A COBS
+/// packet frame is all printable only by chance, and then its CRC check failed anyway.
+fn is_log_line(raw: &[u8]) -> bool {
+    raw.len() >= 4
+        && raw
+            .iter()
+            .all(|&c| (0x20..0x7F).contains(&c) || matches!(c, b'\t' | b'\n' | b'\r'))
+}

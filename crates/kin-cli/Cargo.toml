@@ -1,0 +1,25 @@
+[package]
+name = "kin-cli"
+description = "Command-line tool and daemon for Kin (`kin`)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords = ["networking", "post-quantum", "mesh", "cli", "kin"]
+categories = ["command-line-utilities", "network-programming"]
+
+[[bin]]
+name = "kin"
+path = "src/main.rs"
+
+[dependencies]
+kin-net = { workspace = true, features = ["std"] }
+kin-crypto = { workspace = true }
+kin-std = { workspace = true }
+kin-apps = { workspace = true }
+kin-web = { workspace = true }
+
+[lints]
+workspace = true

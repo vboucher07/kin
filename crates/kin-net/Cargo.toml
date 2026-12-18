@@ -1,0 +1,44 @@
+[package]
+name = "kin-net"
+description = "Kin core protocol: wire format, self-certifying identities, announces, post-quantum Noise handshake, streams, multipath, and routing (sans-I/O, no_std, forbid(unsafe_code))."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords = ["networking", "post-quantum", "mesh", "transport", "no-std"]
+categories = ["network-programming", "no-std", "cryptography"]
+
+[features]
+default = []
+alloc = []
+# Relaying sessions (label table). Endpoint-only builds leave it off.
+relay = []
+# Hybrid post-quantum key exchange (X25519 + ML-KEM-768).
+# Enabled by default on PCs (`std`); MCUs only build ML-KEM when this feature is turned on.
+pq = []
+std = ["alloc", "relay", "pq"]
+# DEV ONLY: memoized Ed25519 verification for the scale simulator (see kin-crypto). Only
+# the dev-dependency below turns it on.
+verify-memo = ["kin-crypto/verify-memo"]
+# The DHT run by boundaries: Kademlia, records, the type-5 envelope.
+# Never in endpoint builds.
+dht = ["alloc"]
+
+[dependencies]
+kin-crypto = { workspace = true }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+# The integration tests use the boxed PC configuration (`node::StdNode`, needs `alloc`). They run
+# without relaying (`cargo test -p kin-net`: the endpoint build) and with it (`--features relay`,
+# or any workspace build, since `kin-std` turns it on); `tests/mesh.rs` needs `relay`.
+# `dht` only adds the self-contained `kin_net::dht` module (unit tests, `tests/dht_sim.rs`).
+kin-net = { path = ".", features = ["alloc", "verify-memo", "dht", "pq"] }
+
+[[example]]
+name = "scale"
+required-features = ["relay"]

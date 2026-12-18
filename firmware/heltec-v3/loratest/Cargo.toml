@@ -1,0 +1,18 @@
+[package]
+name = "loratest"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "loratest"
+path = "src/main.rs"
+test = false
+bench = false
+
+[dependencies]
+sx1262 = { path = "../sx1262" }
+hv3-common = { path = "../common" }
+esp-hal = { version = "1.2.3", features = ["esp32s3", "unstable"] }
+esp-bootloader-esp-idf = { version = "0.6", features = ["esp32s3"] }
+esp-println = { version = "0.18", default-features = false, features = ["esp32s3", "uart", "critical-section"] }

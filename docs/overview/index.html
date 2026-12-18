@@ -1,0 +1,743 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kin — Protocol Overview &amp; Benchmarks</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;700;800&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* Kin public field guide & comparison page. Every chart is drawn to scale from embedded data. */
+:root {
+  --bg: #f4f7f6;
+  --surface: #ffffff;
+  --sunk: #e9efed;
+  --ink: #13201d;
+  --muted: #56645f;
+  --line: #d5dfdb;
+  --accent: #0d7560;      /* verdigris: Kin */
+  --accent-soft: #d3ece5;
+  --oxide: #b4531c;       /* oxide: comparison protocols */
+  --oxide-soft: #f6e1d3;
+  --other: #8b9894;
+  --good: #23743a;
+  --warn: #9a6408;
+  --bad: #b3261e;
+  --good-soft: #dcefe0;
+  --warn-soft: #f6ead0;
+  --bad-soft: #f7dcda;
+  --f-display: "Archivo", "Helvetica Neue", Arial, sans-serif;
+  --f-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --f-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+  --radius: 6px;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0d1412; --surface: #141e1b; --sunk: #1a2622; --ink: #e2ebe8; --muted: #93a49f; --line: #2a3833;
+    --accent: #43c3a2; --accent-soft: #173a31; --oxide: #ee8a4f; --oxide-soft: #3d2416; --other: #6f7f7a;
+    --good: #6cc684; --warn: #e2b252; --bad: #f08a80; --good-soft: #17301f; --warn-soft: #36290d; --bad-soft: #3a1a17;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0d1412; --surface: #141e1b; --sunk: #1a2622; --ink: #e2ebe8; --muted: #93a49f; --line: #2a3833;
+  --accent: #43c3a2; --accent-soft: #173a31; --oxide: #ee8a4f; --oxide-soft: #3d2416; --other: #6f7f7a;
+  --good: #6cc684; --warn: #e2b252; --bad: #f08a80; --good-soft: #17301f; --warn-soft: #36290d; --bad-soft: #3a1a17;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; min-width: 0; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.6 var(--f-body); overflow-x: clip; }
+.wrap { max-width: 1080px; margin: 0 auto; padding-inline: 16px; }
+h1, h2, h3 { font-family: var(--f-display); text-wrap: balance; line-height: 1.15; margin: 0; }
+h2 { font-size: 1.6rem; font-weight: 800; letter-spacing: -0.01em; }
+h3 { font-size: 1.08rem; font-weight: 700; }
+p { margin: 0; max-width: 68ch; }
+a { color: var(--accent); }
+code, .mono { font-family: var(--f-mono); font-size: 0.9em; }
+pre { margin: 0; padding: 12px 14px; background: var(--sunk); border: 1px solid var(--line); border-radius: 4px; overflow-x: auto; font: 400 0.82rem/1.5 var(--f-mono); }
+.muted { color: var(--muted); }
+.eyebrow { font: 500 0.72rem/1 var(--f-mono); letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); }
+.num { font-variant-numeric: tabular-nums; }
+
+/* Header & tabs */
+header.top { background: var(--surface); border-bottom: 1px solid var(--line); }
+.top .wrap { padding-block: 28px 18px; display: grid; gap: 12px; }
+.brand { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 10px 16px; }
+.brand-left { display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px 16px; }
+.brand h1 { font-size: clamp(2.1rem, 5vw, 3rem); font-weight: 800; letter-spacing: -0.03em; }
+.brand h1 span { color: var(--accent); }
+.status { font: 500 0.78rem/1 var(--f-mono); color: var(--muted); display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.pill { display: inline-flex; align-items: center; gap: 6px; padding: 4px 9px; border-radius: 99px; border: 1px solid var(--line); background: var(--sunk); color: var(--ink); font: 500 0.75rem/1.2 var(--f-mono); white-space: nowrap; }
+.pill.ok { background: var(--good-soft); border-color: transparent; color: var(--good); }
+.pill.wip { background: var(--warn-soft); border-color: transparent; color: var(--warn); }
+.pill.no { background: var(--bad-soft); border-color: transparent; color: var(--bad); }
+.pill.acc { background: var(--accent-soft); border-color: transparent; color: var(--accent); }
+.tagline { font-size: 1.05rem; color: var(--muted); max-width: 72ch; }
+.theme-btn { border: 1px solid var(--line); background: var(--sunk); color: var(--ink); border-radius: 99px; padding: 5px 11px; font: 500 0.75rem/1.2 var(--f-mono); cursor: pointer; }
+.theme-btn:hover { border-color: var(--accent); }
+
+nav.tabs { z-index: 5; background: var(--surface); border-bottom: 1px solid var(--line); }
+nav.tabs .wrap { display: flex; flex-wrap: wrap; gap: 0 2px; }
+@media (min-width: 720px) { nav.tabs { position: sticky; top: 0; } }
+nav.tabs a { flex: none; padding: 12px 14px 11px; text-decoration: none; color: var(--muted); font: 600 0.88rem/1 var(--f-body); border-bottom: 3px solid transparent; }
+nav.tabs a:hover { color: var(--ink); }
+nav.tabs a[aria-current="page"] { color: var(--accent); border-bottom-color: var(--accent); }
+nav.tabs a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+main .wrap { padding-block: 32px 64px; }
+section.panel { display: grid; gap: 38px; }
+[hidden] { display: none !important; }
+.charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr)); gap: 16px; }
+.charts > .card { align-content: start; }
+.block { display: grid; gap: 14px; }
+.block > .head { display: grid; gap: 6px; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px; }
+.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
+.grid3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; }
+.source { font: 400 0.74rem/1.4 var(--f-mono); color: var(--muted); }
+.note { font-size: 0.86rem; color: var(--muted); }
+
+/* Key figures */
+.figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+.fig { background: var(--surface); padding: 16px 18px; display: grid; gap: 4px; align-content: start; }
+.fig b { font: 800 1.85rem/1.05 var(--f-display); letter-spacing: -0.02em; color: var(--ink); font-variant-numeric: tabular-nums; }
+.fig b small { font-size: 0.55em; font-weight: 700; color: var(--muted); margin-left: 2px; }
+.fig span { font-size: 0.86rem; color: var(--muted); line-height: 1.4; }
+.fig em { font-style: normal; font: 500 0.72rem/1.3 var(--f-mono); color: var(--accent); }
+
+/* Horizontal bar charts */
+.bars { display: grid; gap: 7px; }
+.bar { display: grid; grid-template-columns: minmax(115px, 35%) 1fr minmax(68px, auto); gap: 10px; align-items: center; font-size: 0.86rem; }
+.bar .lab { line-height: 1.25; }
+.bar .lab small { display: block; color: var(--muted); font-size: 0.76rem; }
+.bar .track { height: 18px; background: var(--sunk); border-radius: 3px; position: relative; overflow: hidden; }
+.bar .fill { position: absolute; inset: 0 auto 0 0; border-radius: 3px; background: var(--other); }
+.bar.us .fill { background: var(--accent); }
+.bar.them .fill { background: var(--oxide); }
+.bar.ref .fill { background: var(--other); }
+.bar .val { font: 500 0.82rem/1 var(--f-mono); font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+.bar.us .val { color: var(--accent); }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 0.8rem; color: var(--muted); }
+.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
+.budget { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--bad); }
+
+/* Packet anatomy */
+.packet { display: flex; border: 1px solid var(--line); border-radius: 4px; overflow: hidden; min-width: 560px; }
+.packet div { padding: 8px 6px; border-right: 1px solid var(--line); font: 500 0.72rem/1.25 var(--f-mono); text-align: center; }
+.packet div:last-child { border-right: 0; }
+.packet div b { display: block; font-size: 0.8rem; }
+.packet .hdr { background: var(--sunk); }
+.packet .enc { background: var(--accent-soft); color: var(--accent); }
+.packet .tag { background: var(--oxide-soft); color: var(--oxide); }
+.scroll { overflow-x: auto; }
+
+/* Tables */
+table { border-collapse: collapse; width: 100%; font-size: 0.88rem; }
+th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font: 600 0.74rem/1.3 var(--f-mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+td.n { font-family: var(--f-mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.yes { color: var(--good); font-weight: 600; }
+.part { color: var(--warn); font-weight: 600; }
+.nope { color: var(--bad); font-weight: 600; }
+
+/* Diagrams */
+svg.dia { width: 100%; height: auto; display: block; min-width: 640px; }
+svg.dia.narrow { min-width: 340px; }
+svg.dia text { font-family: var(--f-mono); font-size: 12px; fill: var(--ink); }
+svg.dia .m { fill: var(--muted); }
+svg.dia .a { fill: var(--accent); }
+svg.dia .o { fill: var(--oxide); }
+svg.dia .box { fill: var(--surface); stroke: var(--line); stroke-width: 1.5; }
+svg.dia .boxa { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1.5; }
+svg.dia .boxo { fill: var(--oxide-soft); stroke: var(--oxide); stroke-width: 1.5; }
+svg.dia .ln { stroke: var(--muted); stroke-width: 1.5; fill: none; }
+svg.dia .lna { stroke: var(--accent); stroke-width: 2; fill: none; }
+svg.dia .dead { stroke: var(--bad); stroke-width: 2; fill: none; stroke-dasharray: 3 4; }
+
+/* Verdict tally */
+.tally { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; max-width: 520px; }
+.tally .t { border-radius: var(--radius); padding: 10px 14px; display: flex; align-items: baseline; gap: 8px; }
+.tally .t b { font: 800 2rem/1 var(--f-display); font-variant-numeric: tabular-nums; }
+.tally .t span { font-weight: 600; }
+.tally .good { background: var(--good-soft); color: var(--good); }
+.tally .even { background: var(--sunk); color: var(--ink); }
+.tally .bad { background: var(--bad-soft); color: var(--bad); }
+.factors td:first-child { font-weight: 600; min-width: 9em; }
+.factors td:nth-child(2) { color: var(--muted); }
+.grade { display: inline-block; padding: 3px 9px; border-radius: 99px; font: 600 0.8rem/1.3 var(--f-body); white-space: nowrap; }
+.grade.good { background: var(--good-soft); color: var(--good); }
+.grade.even { background: var(--sunk); color: var(--ink); }
+.grade.bad { background: var(--bad-soft); color: var(--bad); }
+
+/* Address chain & stack */
+.addr { display: grid; gap: 18px; }
+.addr-row { display: grid; gap: 8px; }
+.chain { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.chain .nd { padding: 8px 12px; border: 1.5px solid var(--line); border-radius: 5px; background: var(--surface); font: 500 0.85rem/1.25 var(--f-mono); }
+.chain .nd small { display: block; color: var(--muted); font-size: 0.75rem; }
+.chain .nd.o { background: var(--oxide-soft); border-color: var(--oxide); color: var(--oxide); }
+.chain .nd.a { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+.chain .ar { color: var(--muted); font: 500 0.85rem/1.25 var(--f-mono); }
+.chain .ar.a { color: var(--accent); }
+
+.layers { display: grid; gap: 6px; }
+.layer { display: grid; grid-template-columns: 160px 1fr; gap: 14px; align-items: center; padding: 12px 14px; border-radius: 4px; border: 1px solid var(--line); background: var(--surface); }
+.layer b { font: 700 0.92rem/1.2 var(--f-display); }
+.layer span { font-size: 0.86rem; color: var(--muted); }
+.layer.core { border-color: var(--accent); background: var(--accent-soft); }
+.layer.core span { color: var(--ink); }
+
+.feat { display: grid; gap: 8px; }
+.feat ul { margin: 0; padding-left: 18px; font-size: 0.9rem; display: grid; gap: 4px; }
+.feat li::marker { color: var(--accent); }
+
+footer { border-top: 1px solid var(--line); }
+footer .wrap { padding-block: 20px 32px; display: grid; gap: 6px; font-size: 0.82rem; color: var(--muted); }
+
+@media (max-width: 600px) {
+  .stack thead { display: none; }
+  .stack tr { display: grid; padding-block: 10px; border-bottom: 1px solid var(--line); }
+  .stack td { display: grid; grid-template-columns: 7.5em 1fr; gap: 10px; border: 0; padding: 3px 0; }
+  .stack td::before { content: attr(data-l); color: var(--muted); font-size: 0.8rem; }
+  .stack td:first-child { display: block; font-size: 1.02rem; }
+  .stack td:first-child::before { content: none; }
+  .bar { grid-template-columns: 1fr minmax(56px, auto); }
+  .bar .track { grid-column: 1 / -1; grid-row: 2; }
+  .layer { grid-template-columns: 1fr; gap: 4px; }
+  .figures { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .fig b { font-size: 1.45rem; }
+  nav.tabs a { padding: 10px 10px 9px; }
+}
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div class="wrap">
+    <div class="brand">
+      <div class="brand-left">
+        <h1><span>Kin</span></h1>
+        <div class="status">
+          <span class="pill acc">v0.1 · public release</span>
+          <span class="pill ok">0 library deps · no_std core</span>
+          <span class="pill ok">Tamarin + 40 Kani + 3 Lean proofs</span>
+          <span class="pill wip">crypto unaudited</span>
+        </div>
+      </div>
+      <button class="theme-btn" id="theme-toggle" type="button">Theme: auto</button>
+    </div>
+    <p class="tagline">A network protocol and its Rust implementation. Addresses are hashes of public keys, every session
+      is end-to-end encrypted, and relays forward without session keys. The same core runs on a 128&nbsp;KiB
+      microcontroller and on a PC, over UDP, TCP, serial, Bluetooth LE and LoRa.</p>
+  </div>
+</header>
+
+<nav class="tabs" aria-label="Sections">
+  <div class="wrap">
+    <a href="#verdict">Verdict</a>
+    <a href="#benchmarks">Benchmarks</a>
+    <a href="#compare">Compared</a>
+    <a href="#how">How it works</a>
+    <a href="#security">Security &amp; proofs</a>
+    <a href="#scale">Resilience &amp; scale</a>
+    <a href="#footprint">Hardware &amp; footprint</a>
+  </div>
+</nav>
+
+<main><div class="wrap">
+
+<!-- ============================================================ VERDICT -->
+<section class="panel" id="verdict" data-tab>
+  <div class="figures">
+    <div class="fig"><b class="num">2,222<small>MB/s</small></b><span>single AES-256-GCM session (3.7&nbsp;GB/s across 2–3 sessions on 8 cores)</span><em>tools/netcmp · local</em></div>
+    <div class="fig"><b class="num">41<small>ms</small></b><span>cold request + reply on a 40&nbsp;ms path (opt-in 0-RTT early data)</span><em>tools/netcmp · wan</em></div>
+    <div class="fig"><b class="num">186<small>Mbit/s</small></b><span>one transfer striped over two 100&nbsp;Mbit/s links (multipath)</span><em>tools/netcmp · mp</em></div>
+    <div class="fig"><b class="num">21<small>B</small></b><span>total overhead for a 1-byte sensor reading, end-to-end encrypted</span><em>docs/spec/wire.md</em></div>
+    <div class="fig"><b class="num">114<small>KiB</small></b><span>Cortex-M0+ endpoint flash (23&nbsp;KiB node RAM), no heap</span><em>tools/footprint</em></div>
+    <div class="fig"><b class="num">&lt;1<small>s</small></b><span>stall in a live 720p stream when its middle relay is killed; same session</span><em>path repair</em></div>
+    <div class="fig"><b class="num">339</b><span>max routes per backbone relay across 100,000 simulated areas</span><em>scale simulator</em></div>
+    <div class="fig"><b class="num">0</b><span>outside dependencies in kin-crypto, kin-net and kin-std</span><em>Cargo.toml</em></div>
+  </div>
+
+  <div class="block">
+    <div class="head">
+      <span class="eyebrow">Ten deciding factors</span>
+      <h2>Kin against the best alternative, factor by factor</h2>
+      <p class="muted">For each factor, Kin is compared with the strongest existing stack. Measured rows come from
+        <code>tools/netcmp</code>; the others describe the protocols and their ecosystems.</p>
+    </div>
+    <div class="tally" aria-label="Score across ten factors">
+      <div class="t good"><b id="n-good"></b><span>ahead</span></div>
+      <div class="t even"><b id="n-even"></b><span>on par</span></div>
+      <div class="t bad"><b id="n-bad"></b><span>behind</span></div>
+    </div>
+    <div class="card scroll">
+      <table class="stack factors">
+        <thead><tr><th>Factor</th><th>Why it matters</th><th>Kin</th><th>Best today</th><th>Standing</th></tr></thead>
+        <tbody id="factors"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="block">
+    <div class="head">
+      <span class="eyebrow">Design perspective</span>
+      <h2>What Kin is for, and what it is not</h2>
+    </div>
+    <div class="grid2">
+      <div class="card" style="display:grid;gap:10px">
+        <h3>What Kin does</h3>
+        <ul class="note" style="margin:0;padding-left:18px;display:grid;gap:6px">
+          <li><b>Addresses from keys:</b> the address is a hash of the peer's public keys, so no DNS or CA is
+            involved, and sessions continue when an endpoint changes IP address or network.</li>
+          <li><b>Relays without keys:</b> relays forward by 4-byte label switching without decrypting
+            payloads or holding keys.</li>
+          <li><b>No infrastructure needed:</b> LAN discovery, device pairing with an 8-digit code, NAT hole
+            punching, and links over serial, BLE and LoRa as well as IP.</li>
+          <li><b>Bad links:</b> multipath across two links or relays, per-hop ARQ on lossy radios, deadline-aware
+            dropping for live video, and adaptive timers down to 40&nbsp;bit/s.</li>
+          <li><b>Existing programs:</b> <code>kin tun</code> assigns every node a key-derived IPv6 address
+            (<code>fd00::/8</code>) on Linux so <code>ssh</code> and <code>curl</code> work unchanged.</li>
+        </ul>
+      </div>
+      <div class="card" style="display:grid;gap:10px">
+        <h3>Where other stacks are the better choice</h3>
+        <ul class="note" style="margin:0;padding-left:18px;display:grid;gap:6px">
+          <li><b>CPU per byte:</b> TCP + TLS 1.3 rides kernel and NIC offloads (64&nbsp;KB TSO/GRO
+            segments) to hit 4,626&nbsp;MB/s at under 3&nbsp;CPU-s/GB; Kin pays per ~1,400-byte UDP packet in user space
+            (3.8&nbsp;CPU-s/GB on 1&nbsp;Gbit/s).</li>
+          <li><b>Audited cryptography:</b> Kin's primitives are written for the project and unaudited. They are
+            checked with Tamarin, Kani, Lean 4 and differential tests against <code>libcrux</code>; TLS 1.3 and
+            WireGuard have several audits and years of deployment.</li>
+          <li><b>Anonymity:</b> Kin is not Tor. It encrypts destinations from the access link and
+            hides payloads from relays, but does not onion-route or pad against global timing correlation.</li>
+          <li><b>Ecosystem:</b> Kin has one implementation; IP, BGP and TLS have decades of tooling and support
+            in every operating system.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ BENCHMARKS -->
+<section class="panel" id="benchmarks" data-tab hidden>
+  <div class="block">
+    <div class="head">
+      <span class="eyebrow">Head-to-head measurements</span>
+      <h2>One machine, two network namespaces, reproducible scripts</h2>
+      <p class="muted">Measured on a Linux x86-64 host (Intel i5-12600K, 6 cores), two network namespaces joined by a
+        <code>veth</code> pair with <code>tc netem</code> shaping both ends. Every protocol runs one sender and one
+        receiver; median of 3 runs (1&nbsp;GB transfer; 20&nbsp;MB for Python Reticulum). Protocols: <code>kin send</code>,
+        <code>tools/netcmp</code> (TCP CUBIC, TLS 1.3 via <code>rustls</code>/<code>ring</code>, QUIC via
+        <code>quinn</code> 0.11), Linux kernel WireGuard carrying TCP, and Reticulum <code>rns</code> 1.6.2.</p>
+    </div>
+
+    <div class="charts">
+      <div class="card" style="display:grid;gap:12px">
+        <h3>Unthrottled single transfer (CPU race, 1500 B MTU)</h3>
+        <div class="bars" data-bars='{"max": 11000, "unit": "MB/s", "dec": 0, "rows": [["Plain TCP", "no encryption, CUBIC", 10672.5, "ref"], ["TCP + TLS 1.3", "AES-128-GCM", 4625.7, "them"], ["TCP + TLS 1.3", "ChaCha20", 2170.2, "them"], ["Kin", "Noise IK, AES-256-GCM, BBR", 2222.2, "us"], ["QUIC", "AES-128-GCM, CUBIC", 1208.5, "them"], ["QUIC", "AES-128-GCM, BBR", 1012.7, "them"], ["QUIC", "ChaCha20, CUBIC", 804.5, "them"], ["WireGuard", "kernel, TCP inside", 695.9, "them"], ["Kin (MCU cipher)", "ChaCha20-Poly1305, BBR", 689.7, "us"], ["Reticulum", "Python rns 1.6.2", 9.5, "them"]]}'></div>
+        <p class="note">Both ends and the kernel share 6 cores. With AES-256-GCM, Kin is ~2× faster than QUIC and ~3×
+          faster than WireGuard, while behind kernel-offloaded TLS 1.3 (64&nbsp;KB segments). Jumbo frames (9,000&nbsp;B)
+          lift one session to 2,439&nbsp;MB/s; multi-session <code>kin send --sessions 3</code> reaches <b>3,728&nbsp;MB/s</b>
+          on an 8-core host.</p>
+        <p class="source">Reproduce: <code>tools/netcmp/bench.sh profile local</code> · <code>tools/netcmp/results.json</code></p>
+      </div>
+
+      <div class="card" style="display:grid;gap:12px">
+        <h3>Gigabit link (1 Gbit/s, 0.25 ms RTT)</h3>
+        <div class="bars" data-bars='{"max": 125, "unit": "MB/s", "dec": 1, "rows": [["Plain TCP", "no encryption, CUBIC", 119.5, "ref"], ["TCP + TLS 1.3", "AES-128-GCM", 119.3, "them"], ["TCP + TLS 1.3", "ChaCha20", 119.3, "them"], ["Kin", "Noise IK, BBR", 118.5, "us"], ["QUIC", "AES-128-GCM, CUBIC", 118.3, "them"], ["QUIC", "AES-128-GCM, BBR", 116.1, "them"], ["WireGuard", "kernel, TCP inside", 114.4, "them"], ["Reticulum", "Python rns 1.6.2", 9.1, "them"]]}'></div>
+        <p class="note">Kin fills 99% of plain TCP's line rate on gigabit Ethernet (116.4&nbsp;MB/s through 1 relay,
+          112.3&nbsp;MB/s through 3 relays). Host CPU cost for 1&nbsp;GB (both ends + kernel): Kin <b>3.8&nbsp;CPU-s/GB</b>,
+          WireGuard ~10, TCP/TLS/QUIC under 3 (±1&nbsp;s measurement noise).</p>
+        <p class="source">Reproduce: <code>tools/netcmp/bench.sh profile lan</code> · <code>python3 tools/netcmp/drive.py cpu lan</code></p>
+      </div>
+
+      <div class="card" style="display:grid;gap:12px">
+        <h3>Internet path with random loss (100 Mbit/s, 40 ms RTT)</h3>
+        <div class="bars" data-bars='{"max": 12.5, "unit": "MB/s", "dec": 2, "rows": [["Kin", "1% loss (BBR)", 10.60, "us"], ["Kin", "5% loss (BBR)", 8.33, "us"], ["Kin", "10% loss (BBR)", 6.33, "us"], ["QUIC, BBR", "1% loss", 10.65, "them"], ["QUIC, BBR", "5% loss", 8.46, "them"], ["QUIC, BBR", "10% loss", 5.47, "them"], ["QUIC, CUBIC", "1% loss", 1.59, "them"], ["QUIC, CUBIC", "5% loss", 0.47, "them"], ["QUIC, CUBIC", "10% loss", 0.33, "them"], ["TCP + TLS 1.3", "1% loss (CUBIC)", 0.59, "them"], ["TCP + TLS 1.3", "5% loss (CUBIC)", 0.18, "them"], ["WireGuard", "1% loss (CUBIC)", 0.37, "them"], ["Reticulum", "1% loss", 0.09, "them"]]}'></div>
+        <p class="note">Congestion control dominates here. Kin's BBR matches QUIC-BBR at 1% and 5% loss and leads at
+          10% (6.33 vs 5.47&nbsp;MB/s). Under heavy packet reordering/jitter (0–20&nbsp;ms per packet on 1&nbsp;Gbit/s),
+          Kin sustains <b>102&nbsp;MB/s</b> vs QUIC-BBR's 2.2&nbsp;MB/s and TCP's 4&nbsp;MB/s.</p>
+        <p class="source">Reproduce: <code>tools/netcmp/compare.sh wan5 10000000 6 ...</code> · <code>profile wan1 / wan5 / wan10 / jitter</code></p>
+      </div>
+
+      <div class="card" style="display:grid;gap:12px">
+        <h3>Cold request → reply on a 40 ms path (time to first byte)</h3>
+        <div class="bars" data-bars='{"max": 170, "unit": "ms", "dec": 0, "rows": [["Kin (0-RTT early)", "1 RTT, first contact", 41, "us"], ["Kin (standard)", "1 RTT handshake + 1 RTT data", 81, "us"], ["QUIC (new conn)", "1 RTT handshake + 1 RTT data", 82, "them"], ["Plain TCP", "1 RTT SYN + 1 RTT data", 80, "ref"], ["TCP + TLS 1.3", "2 RTT handshake + 1 RTT data", 121, "them"], ["Reticulum", "2 RTT link + 1 RTT data", 160, "them"]]}'></div>
+        <p class="note">Because a Kin address already identifies the responder's key, opt-in 0-RTT early data
+          (<code>kin ping ADDR early</code>) completes a cold request and reply in <b>41&nbsp;ms</b> even to a peer
+          never contacted before. TLS 1.3 and QUIC can only send 0-RTT data on resumed connections.</p>
+        <p class="source">Reproduce: <code>tools/netcmp/bench.sh profile wan</code> · <code>bench.sh rr</code></p>
+      </div>
+
+      <div class="card" style="display:grid;gap:12px">
+        <h3>Wire bytes for cold connect + 64 B request/reply + close</h3>
+        <div class="bars" data-bars='{"max": 11500, "unit": "B", "dec": 0, "rows": [["Plain TCP", "14 packets", 1073, "ref"], ["Kin", "13 packets (incl. discovery)", 1389, "us"], ["Reticulum", "10 packets", 1598, "them"], ["WireGuard", "16 packets", 2301, "them"], ["TCP + TLS 1.3", "18 packets (self-signed cert)", 2662, "them"], ["QUIC", "20 packets (1200 B Initial pad)", 10950, "them"]]}'></div>
+        <p class="note">Ethernet frames counted in both directions (minimum of 5 runs). A real WebPKI TLS certificate
+          chain adds another 2–4&nbsp;KB. QUIC pads its Initial packets to 1,200&nbsp;B and probes path MTU.</p>
+        <p class="source">Reproduce: <code>python3 tools/netcmp/drive.py wire</code></p>
+      </div>
+
+      <div class="card" style="display:grid;gap:12px">
+        <h3>Multipath &amp; lossy multi-hop radio</h3>
+        <div class="bars" data-bars='{"max": 200, "unit": "Mbit/s", "dec": 0, "rows": [["Kin, 2 × 100M links", "multipath (5 & 10 ms)", 186, "us"], ["Kin, 1 × 100M link", "single path baseline", 92, "ref"], ["QUIC-BBR, same 2 links", "no multipath in quinn", 94, "them"], ["Kin, 2 disjoint relays", "simulator, 100M each (1.82×)", 158, "us"], ["Kin, 1 relay baseline", "simulator, 100M", 87, "ref"]]}'></div>
+        <p class="note">Across <b>three lossy radio hops (10% loss each)</b> in the simulator, enabling per-hop ARQ
+          (<code>arq=on</code>) lifts throughput from <b>0.18× to 0.78×</b> of one hop's capacity (and from stalled to
+          <b>0.62×</b> at 20% loss per hop). On a <b>1&nbsp;Mbit/s, 100&nbsp;ms, 2%-loss</b> link, Kin moves
+          110.6&nbsp;kB/s (QUIC 114.5, TLS 95.6, WireGuard 79.4, Reticulum 19.0).</p>
+        <p class="source">Reproduce: <code>tools/netcmp/bench.sh profile mp</code> · <code>cargo test -p kin-net --test hop_exp</code></p>
+      </div>
+    </div>
+
+    <div class="card" style="display:grid;gap:10px">
+      <h3>Reproduce every benchmark yourself</h3>
+      <p class="note">All scripts live in <code>tools/netcmp/</code> (standalone Cargo workspace, Linux root for
+        <code>ip netns</code> and <code>tc netem</code>):</p>
+<pre>cargo build --release -p kin-cli &amp;&amp; (cd tools/netcmp &amp;&amp; cargo build --release)
+sudo tools/netcmp/bench.sh setup target/release/kin tools/netcmp/target/release/netcmp
+sudo tools/netcmp/bench.sh profile wan5
+sudo tools/netcmp/bench.sh run kin 100000000
+sudo tools/netcmp/compare.sh wan5 10000000 6 target/release/kin quic-bbr tls-aes</pre>
+      <p class="note"><b>Caveats:</b> All protocols run on one host, so <code>local</code> is a CPU race. Reticulum
+        runs in Python (measuring that implementation, not a protocol limit). Linux TCP and <code>quinn</code> keep
+        their default CUBIC congestion control unless noted; TCP with BBR narrows the loss gap, though without
+        multipath, hop ARQ, or jitter resilience.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ COMPARED -->
+<section class="panel" id="compare" data-tab hidden>
+  <div class="block">
+    <div class="head">
+      <span class="eyebrow">Feature matrix</span>
+      <h2>Kin vs TCP+TLS, QUIC, WireGuard, Reticulum, Tor, and LoRaWAN</h2>
+    </div>
+    <div class="card scroll">
+      <table>
+        <thead>
+          <tr><th>Property</th><th>Kin</th><th>TCP + TLS 1.3</th><th>QUIC</th><th>WireGuard</th><th>Reticulum</th><th>Tor</th><th>LoRaWAN</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>Self-certifying address (no DNS/CA)</td><td class="yes">yes</td><td class="nope">no</td><td class="nope">no</td><td class="part">keys, IP-routed</td><td class="yes">yes</td><td class="yes">.onion</td><td class="nope">DevEUI + server</td></tr>
+          <tr><td>Works with zero internet / ISP</td><td class="yes">yes</td><td class="nope">no</td><td class="nope">no</td><td class="part">needs IP</td><td class="yes">yes</td><td class="nope">needs internet</td><td class="part">gateway + server</td></tr>
+          <tr><td>Multi-hop relays built in</td><td class="yes">label switching</td><td class="nope">no</td><td class="nope">no</td><td class="nope">static peers</td><td class="yes">yes</td><td class="yes">3-hop onion</td><td class="nope">star to server</td></tr>
+          <tr><td>End-to-end encrypted through relays</td><td class="yes">always</td><td class="yes">yes</td><td class="yes">yes</td><td class="yes">yes</td><td class="yes">yes</td><td class="part">exit sees clear unless TLS</td><td class="nope">network server decrypts MAC</td></tr>
+          <tr><td>Post-quantum key exchange &amp; auth</td><td class="yes">X25519 + ML-KEM-768</td><td class="part">ML-KEM hybrid (kex)</td><td class="part">ML-KEM hybrid (kex)</td><td class="part">PSK / Rosenpass</td><td class="nope">classical</td><td class="nope">classical</td><td class="nope">AES-128 PSK</td></tr>
+          <tr><td>Strong metadata anonymity</td><td class="nope">no (first-hop dest hidden only)</td><td class="nope">no (ECH partial)</td><td class="nope">no</td><td class="nope">no</td><td class="nope">no</td><td class="yes">yes (core goal)</td><td class="nope">no</td></tr>
+          <tr><td>Streams &amp; per-frame deadlines</td><td class="yes">both</td><td class="nope">1 stream</td><td class="part">streams, app deadlines</td><td class="nope">IP tunnel</td><td class="part">channels</td><td class="nope">TCP streams</td><td class="nope">small frames</td></tr>
+          <tr><td>Multipath &amp; dead-relay repair</td><td class="yes">both</td><td class="nope">no</td><td class="part">migration only</td><td class="part">roaming only</td><td class="part">path rediscovery</td><td class="nope">circuit rebuild</td><td class="nope">no</td></tr>
+          <tr><td>Fits 32 KiB RAM MCU</td><td class="yes">~23 KiB RAM</td><td class="part">tight</td><td class="nope">rare</td><td class="part">few ports</td><td class="nope">Python host</td><td class="nope">no</td><td class="yes">yes</td></tr>
+          <tr><td>Per-packet overhead (IP / raw)</td><td class="n">31 B / 21 B</td><td class="n">54 B / —</td><td class="n">35 B / —</td><td class="n">40 B + inner IP</td><td class="n">~80 B</td><td class="n">514 B cells</td><td class="n">— / 13 B</td></tr>
+          <tr><td>Unmodified TCP/IP apps</td><td class="yes">IPv6 TUN + SOCKS</td><td class="yes">native</td><td class="part">HTTP/3 + proxies</td><td class="yes">native L3</td><td class="nope">app-specific</td><td class="yes">SOCKS</td><td class="nope">no</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="block">
+    <div class="head">
+      <span class="eyebrow">Wire efficiency</span>
+      <h2>Bytes spent on headers, security, and setup</h2>
+    </div>
+    <div class="grid2">
+      <div class="card" style="display:grid;gap:12px">
+        <h3>Per-packet overhead on IP networks</h3>
+        <div class="bars" data-bars='{"max":60,"unit":"B","dec":0,"rows":[
+          ["Kin (PC)","UDP 8 + 23 (hdr 7 + tag 16)",31,"us"],
+          ["QUIC","UDP 8 + 8-byte conn ID",35,"them"],
+          ["WireGuard","UDP 8 + 32 (+ inner IP/TCP)",40,"them"],
+          ["TCP + TLS 1.3","TCP 32 + TLS record 22",54,"them"]]}'></div>
+        <p class="note">Kin uses the compressed packet number directly as the AEAD nonce — zero nonce bytes on the wire.</p>
+      </div>
+      <div class="card" style="display:grid;gap:12px">
+        <h3>1-byte sensor reading (raw radio, no IP)</h3>
+        <div class="bars" data-bars='{"max":85,"unit":"B","dec":0,"rows":[
+          ["LoRaWAN","4-byte MIC, server decrypts",13,"them"],
+          ["Kin (sensor)","end to end, 16-byte AEAD tag",21,"us"],
+          ["Reticulum","header + Fernet-style token",80,"them"]]}'></div>
+        <p class="note">For 8 bytes more than LoRaWAN, Kin delivers full 128-bit end-to-end authentication with zero
+          trusted network server.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ HOW IT WORKS -->
+<section class="panel" id="how" data-tab hidden>
+  <div class="block">
+    <div class="head">
+      <span class="eyebrow">Core idea</span>
+      <h2>Address by <em>who</em>, not <em>where</em></h2>
+    </div>
+    <div class="card addr" role="img" aria-label="Internet IP addressing versus Kin key addressing">
+      <div class="addr-row"><p class="muted">The ordinary internet: the address says <b>where</b></p>
+        <div class="chain"><span class="nd">your app</span><span class="ar">→</span><span class="nd o">DNS</span><span class="ar">→</span><span class="nd o">CA / TLS</span><span class="ar">→</span><span class="nd o">ISP / NAT</span><span class="ar">→</span><span class="nd">203.0.113.7<small>breaks when it moves</small></span></div>
+      </div>
+      <div class="addr-row"><p class="muted">Kin: the address says <b>who</b></p>
+        <div class="chain"><span class="nd">your app</span><span class="ar a">→ any link, any relay, always encrypted →</span><span class="nd a">3f9c…e21a<small>= BLAKE2s(Ed25519 ‖ PQ keys ‖ app)</small></span></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="block">
+    <div class="head">
+      <span class="eyebrow">Architecture</span>
+      <h2>Sans-I/O core shared by every platform</h2>
+      <p class="muted"><code>kin-net</code> never opens a socket or reads a clock. Callers feed bytes and time, and
+        drain packets and events — so the exact same code runs on a Cortex-M0+, a Linux server, and an N-node simulator.</p>
+    </div>
+    <div class="layers">
+      <div class="layer"><b>Apps &amp; CLI</b><span><code>kin</code> CLI, <code>kintv</code> video player, <code>kin-web</code> (<code>kin://</code>), <code>kin-apps</code> (files, forward, SOCKS5, live pipe, RWP, zones)</span></div>
+      <div class="layer"><b>Endpoint / Daemon</b><span>Blocking <code>Endpoint</code> · <code>Connection</code> · <code>Stream</code>; one system daemon per machine via Unix socket; Linux IPv6 TUN (<code>kin tun</code>)</span></div>
+      <div class="layer"><b>kin-std</b><span>OS glue: UDP (GSO/GRO, <code>sendmmsg</code>, LAN discovery, keyed MAC), TCP, serial (COBS+CRC16), BLE L2CAP, multi-core driver</span></div>
+      <div class="layer core"><b>kin-net (core)</b><span><code>no_std</code>, <code>#![forbid(unsafe_code)]</code>, 0 deps: wire format, v2 addresses, announces, Noise IK + hybrid PQ, streams, BBR/NewReno, multipath, hop ARQ, label switching, areas, DHT, signed paths</span></div>
+      <div class="layer"><b>kin-crypto</b><span>0 deps, <code>no_std</code>: BLAKE2s, SHA-2/3, ChaCha20-Poly1305, AES-256-GCM (portable + AES-NI/VAES/ARMv8), X25519, Ed25519, CPace, ML-KEM-768, ML-DSA-44/65, LMS/HSS</span></div>
+    </div>
+  </div>
+
+  <div class="block">
+    <div class="head">
+      <span class="eyebrow">Wire anatomy</span>
+      <h2>Data packets &amp; zero-key label switching</h2>
+    </div>
+    <div class="card" style="display:grid;gap:16px">
+      <div><div class="eyebrow" style="margin-bottom:6px">Sensor reading, 1-byte link ID: 21 B overhead + 1 B payload</div><div class="scroll"><div class="packet" id="pk-sensor"></div></div></div>
+      <div><div class="eyebrow" style="margin-bottom:6px">PC bulk packet, 4-byte link ID, up to 1,400 B (or 8,900 B jumbo)</div><div class="scroll"><div class="packet" id="pk-pc"></div></div></div>
+      <div class="legend"><span><i style="background:var(--sunk)"></i>header (clear, authenticated)</span><span><i style="background:var(--accent-soft)"></i>encrypted frames (STREAM, ACK, DATAGRAM, DEADLINE…)</span><span><i style="background:var(--oxide-soft)"></i>16-byte AEAD tag</span></div>
+    </div>
+    <div class="card scroll">
+      <svg class="dia" viewBox="0 0 900 185" role="img" aria-label="Label switching through two relays">
+        <rect class="boxa" x="10" y="55" width="135" height="60" rx="5"/><text x="77" y="81" text-anchor="middle" class="a">endpoint A</text><text x="77" y="98" text-anchor="middle" class="m">holds keys</text>
+        <rect class="box" x="265" y="55" width="135" height="60" rx="5"/><text x="332" y="81" text-anchor="middle">relay 1</text><text x="332" y="98" text-anchor="middle" class="m">no keys</text>
+        <rect class="box" x="505" y="55" width="135" height="60" rx="5"/><text x="572" y="81" text-anchor="middle">relay 2</text><text x="572" y="98" text-anchor="middle" class="m">no keys</text>
+        <rect class="boxa" x="755" y="55" width="135" height="60" rx="5"/><text x="822" y="81" text-anchor="middle" class="a">endpoint B</text><text x="822" y="98" text-anchor="middle" class="m">holds keys</text>
+        <path class="lna" d="M145 85 H265 M400 85 H505 M640 85 H755"/>
+        <text x="205" y="75" text-anchor="middle" class="a">label 7a21</text>
+        <text x="452" y="75" text-anchor="middle" class="a">label 03c9</text>
+        <text x="697" y="75" text-anchor="middle" class="a">label 51e0</text>
+        <text x="332" y="140" text-anchor="middle" class="m">7a21 → relay 2, 03c9</text>
+        <text x="572" y="140" text-anchor="middle" class="m">03c9 → B, 51e0</text>
+        <text x="450" y="172" text-anchor="middle" class="m">encrypted payload passes through untouched — one table lookup per hop</text>
+        <text x="450" y="28" text-anchor="middle" class="m">routing by link speed &amp; cost; minimum-rate admission keeps video off radio links</text>
+      </svg>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ SECURITY -->
+<section class="panel" id="security" data-tab hidden>
+  <div class="block">
+    <div class="head">
+      <span class="eyebrow">Post-quantum &amp; formal verification</span>
+      <h2>Post-quantum protection and verification</h2>
+      <p class="muted">Kin's cryptography and core are written for the project. They are checked with formal tools and
+        compared against verified implementations. There has been no third-party audit.</p>
+    </div>
+    <div class="grid2">
+      <div class="card feat">
+        <h3>Post-quantum end to end</h3>
+        <ul>
+          <li><b>Version-2 addresses:</b> 16-byte hash committing to Ed25519, ML-KEM-768, ML-DSA-65, and service name.</li>
+          <li><b>Hybrid Noise IK (suites 5/7 default on PCs):</b> X25519 + ML-KEM-768 key exchange <em>and</em> ML-KEM
+            initiator authentication, suite byte bound into transcript against downgrade.</li>
+          <li><b>Hash-chain announces (+32&nbsp;B):</b> BLAKE2s chain tokens stop a quantum Ed25519 forger from
+            advancing announce sequences while still fitting in one 255-byte LoRa frame.</li>
+          <li><b>Hybrid records &amp; firmware:</b> Ed25519 + ML-DSA-65 on area certificates and DHT records; Ed25519 +
+            LMS/HSS on signed firmware manifests.</li>
+        </ul>
+      </div>
+      <div class="card feat">
+        <h3>Bugs found by the proofs</h3>
+        <ul>
+          <li><b>Tamarin caught a forgeable re-route key:</b> the original path-repair MAC derived its key from the
+            public handshake hash <code>h</code>. Tamarin found the redirect attack in 6&nbsp;s; fixed to derive from
+            the secret chaining key <code>ck</code>, now proved across all traces.</li>
+          <li><b>Kani caught malleable firmware manifests:</b> format-1 manifests allowed nonzero reserved bytes under
+            one valid signature. Fixed to reject nonzero reserved bytes in both formats.</li>
+          <li><b>Tamarin confirmed CPace neutral-element check:</b> all 6 pairing lemmas depend on rejecting
+            <code>K == 0</code>; verified with the check in place.</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="card scroll">
+      <table>
+        <thead><tr><th>Verification layer</th><th>Tool</th><th>Scope</th><th>What is proved</th></tr></thead>
+        <tbody>
+          <tr><td><b>Symbolic handshake &amp; pairing</b></td><td>Tamarin Prover</td><td><code>docs/model/</code> (4 theories)</td><td>Session-key secrecy &amp; forward secrecy, mutual agreement, no KCI on message 2, initiator identity hiding, re-route authenticity, hybrid PQ security against a quantum discrete-log attacker, CPace pairing, hash-chain announces</td></tr>
+          <tr><td><b>Wire decoders</b></td><td>Kani (CBMC)</td><td>40 harnesses in <code>kin-net</code></td><td>Zero panics, zero OOB slices, zero arithmetic overflow, and encode/decode round-trip for <em>every</em> input up to each bound</td></tr>
+          <tr><td><b>Core arithmetic</b></td><td>Lean 4 via Charon / Aeneas</td><td><code>docs/proofs/lean/</code> (3 files)</td><td>Unbounded proofs (no <code>sorry</code>) of <code>ReplayWindow</code>, RFC 9000 A.3 <code>decode_packet_number</code>, and 16-bit wrapping hop-ARQ <code>SeqWindow</code></td></tr>
+          <tr><td><b>Crypto cross-checks</b></td><td><code>tools/xcheck</code></td><td><code>libcrux</code> / HACL* + RFC/Wycheproof/ACVP</td><td>Byte-for-byte differential tests &amp; 10-min fuzz runs for AES-256-GCM, SHA-2/3, ML-KEM-768, ML-DSA-44/65, LMS/HSS</td></tr>
+          <tr><td><b>Spec interoperability</b></td><td><code>docs/spec/check.py</code></td><td>44 checked test vectors</td><td>Independent pure-Python stdlib implementation reproduces vectors from the spec text alone</td></tr>
+          <tr><td><b>Parser fuzzing</b></td><td><code>cargo-fuzz</code></td><td>9 targets in <code>fuzz/</code></td><td>Coverage-guided fuzzing of packets, frames, transport, a whole node, config files, DHT messages, pairing, records and global names</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ SCALE & RESILIENCE -->
+<section class="panel" id="scale" data-tab hidden>
+  <div class="block">
+    <div class="head">
+      <span class="eyebrow">Fault recovery &amp; slow links</span>
+      <h2>Surviving dead relays, roaming, and 40 bit/s links</h2>
+    </div>
+    <div class="grid2">
+      <div class="card feat">
+        <h3>Live failover &amp; stress hardening</h3>
+        <ul>
+          <li><b>About 2&nbsp;s</b> to detect a dead path (immediately when a TCP or BLE link drops); the session then
+            moves to another relay, and a live 720p stream stalls for under a second.</li>
+          <li><b>10-minute relay-kill soak</b> (a relay killed every 20–40&nbsp;s): 96% of 720p60 video frames
+            delivered on time.</li>
+          <li><b>45 stress scenarios</b> covering hostile bytes, handshake/announce/path-request floods, 40% loss,
+            bit-flip scans, 24-hour simulated uptime, and 300 abusive TCP peers.</li>
+          <li><b>40&nbsp;bit/s links (5&nbsp;B/s):</b> connects in 50&nbsp;s, delivers a reading per minute, keeps idle
+            overhead at <b>0.12&nbsp;bit/s</b> (&lt; 1%), and detects a dead relay in 1.7&nbsp;h (vs 3&nbsp;h timeout).</li>
+        </ul>
+      </div>
+      <div class="card feat">
+        <h3>Areas, DHT &amp; 100,000-area scale</h3>
+        <ul>
+          <li><b>Areas + Kademlia DHT (5,000 nodes, 100 areas):</b> <b>112×</b> less announce traffic per node;
+            100/100 cross-area connects even with 20% Sybil DHT nodes; 20/20 sessions repaired when a boundary dies.</li>
+          <li><b>Hierarchical location numbers (<code>region.provider.area</code>):</b> zero wire-format break,
+            longest-prefix backbone routing; unconfigured meshes stay flat.</li>
+          <li><b>SCION-style signed path segments (100,000 simulated areas):</b> max <b>139</b> (Tier-1) and
+            <b>339</b> (Tier-2/3) routes per backbone relay, <b>0</b> leaked prefixes, <b>800/800</b> forged &amp;
+            out-of-policy decoys rejected, <b>100/100</b> connects (p95 570&nbsp;ms).</li>
+          <li><b>IPv6 over Kin (<code>kin tun</code>):</b> unmodified <code>curl</code> at 354–518&nbsp;MB/s and
+            <code>ssh</code> at 250&nbsp;MB/s across IPv4-only links.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ FOOTPRINT -->
+<section class="panel" id="footprint" data-tab hidden>
+  <div class="block">
+    <div class="head">
+      <span class="eyebrow">Embedded &amp; hardware</span>
+      <h2>One stack from 128 KiB MCUs to LoRa boards</h2>
+      <p class="muted">Size-optimised Cortex-M0+ (<code>thumbv6m-none-eabi</code>) endpoint probe vs the 128&nbsp;KiB
+        flash / 32&nbsp;KiB RAM budget (red line). Real board firmware runs on RP2040, Heltec WiFi LoRa 32 V3
+        (ESP32-S3 + SX1262), and Seeed XIAO ESP32-C6.</p>
+    </div>
+    <div class="grid2">
+      <div class="card" style="display:grid;gap:12px">
+        <h3>Cortex-M0+ endpoint flash (budget: 128 KiB)</h3>
+        <div class="bars" data-bars='{"max":140,"unit":"KiB","dec":1,"budget":128,"rows":[
+          ["Core + Noise IK","initial stack",61.6,"ref"],
+          ["+ Streams, BBR, deadlines","",68.7,"ref"],
+          ["+ Multi-hop routing","",78.4,"ref"],
+          ["+ Path repair & trace","",90.5,"us"],
+          ["+ Areas, hop ARQ, PQ wire","current full endpoint",113.8,"us"]]}'></div>
+      </div>
+      <div class="card" style="display:grid;gap:12px">
+        <h3>Cortex-M0+ endpoint RAM (budget: 32 KiB)</h3>
+        <div class="bars" data-bars='{"max":35,"unit":"KiB","dec":1,"budget":32,"rows":[
+          ["Core + Noise IK","",16.0,"ref"],
+          ["+ Streams, BBR, deadlines","",16.8,"ref"],
+          ["+ Multi-hop routing","",18.6,"ref"],
+          ["+ Path repair & trace","",19.1,"us"],
+          ["+ Areas, hop ARQ, PQ wire","current full endpoint",22.9,"us"]]}'></div>
+      </div>
+    </div>
+
+    <div class="card scroll">
+      <table>
+        <thead><tr><th>Board</th><th>Architecture</th><th>Interfaces</th><th>Measured highlights</th></tr></thead>
+        <tbody>
+          <tr><td><b>RP2040 (Pico)</b></td><td>Cortex-M0+ (<code>thumbv6m</code>)</td><td>USB CDC + 2 × UART (921,600)</td><td>3-board UART relay chain transfers files at ~80&nbsp;kB/s; ~6&nbsp;ms RTT across 3 relays</td></tr>
+          <tr><td><b>Heltec WiFi LoRa 32 V3</b></td><td>ESP32-S3 (240&nbsp;MHz) + SX1262</td><td>USB, LoRa, Wi-Fi, BLE L2CAP</td><td><code>kinboot</code> A/B rollback OTA; hybrid Ed25519+LMS verify <b>113&nbsp;ms</b>; hybrid Ed25519+ML-DSA-65 <code>pq-dest</code> verify <b>158&nbsp;ms</b>; announce chain step <b>45&nbsp;µs</b>; 42.7&nbsp;KiB boot stack headroom</td></tr>
+          <tr><td><b>Seeed XIAO ESP32-C6</b></td><td>RISC-V (<code>riscv32imac</code>, stable Rust)</td><td>USB-Serial-JTAG + Wi-Fi UDP</td><td>LAN discovery + USB ↔ Wi-Fi relaying with zero custom compiler toolchain</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+</div></main>
+
+<footer><div class="wrap">
+  <span><b>Kin</b> — dual-licensed MIT OR Apache-2.0. Inspired by Reticulum and Noise; an independent protocol and codebase (not wire-compatible with Reticulum).</span>
+  <span>Documentation: <code>docs/book/</code> · Specification: <code>docs/spec/</code> · Benchmarks: <code>tools/netcmp/</code> · Formal proofs: <code>docs/model/</code>, <code>docs/proofs/</code>.</span>
+</div></footer>
+
+<script>
+(() => {
+  const $ = (s, r = document) => r.querySelector(s);
+  const fmt = (v, dec) => v.toLocaleString("en-US", { minimumFractionDigits: dec, maximumFractionDigits: dec });
+
+  function bars(el, cfg) {
+    el.innerHTML = cfg.rows.map(([lab, sub, v, kind]) => {
+      const w = Math.max(0.8, Math.min(100, (v / cfg.max) * 100));
+      const val = fmt(v, cfg.dec) + (cfg.suffix || (cfg.unit ? " " + cfg.unit : ""));
+      const budget = cfg.budget ? `<span class="budget" style="left:calc(${(cfg.budget / cfg.max) * 100}% - 1px)"></span>` : "";
+      return `<div class="bar ${kind}"><div class="lab">${lab}${sub ? `<small>${sub}</small>` : ""}</div>` +
+        `<div class="track"><div class="fill" style="width:${w}%"></div>${budget}</div><div class="val">${val}</div></div>`;
+    }).join("");
+  }
+  document.querySelectorAll("[data-bars]").forEach(el => bars(el, JSON.parse(el.dataset.bars)));
+
+  function packet(el, fields) {
+    el.innerHTML = fields.map(([name, bytes, kind]) =>
+      `<div class="${kind}" style="flex:${bytes} 1 0"><b>${bytes}</b>${name}</div>`).join("");
+  }
+  packet($("#pk-sensor"), [["type", 1, "hdr"], ["link", 1, "hdr"], ["PN", 1, "hdr"], ["frame", 2, "enc"], ["data", 1, "enc"], ["tag", 16, "tag"]]);
+  packet($("#pk-pc"), [["type", 1, "hdr"], ["link ID", 4, "hdr"], ["PN", 2, "hdr"], ["encrypted frames: STREAM / ACK / DATAGRAM (up to 1,377 B)", 120, "enc"], ["tag", 16, "tag"]]);
+
+  const factors = [
+    ["Security", "A flaw here undoes everything else", "Post-quantum end to end (X25519 + ML-KEM-768, Ed25519 + ML-DSA, LMS firmware, hash-chain announces); Tamarin + 40 Kani + 3 Lean 4 proofs + libcrux differential fuzzing — but written for the project and unaudited", "TLS 1.3 and WireGuard: formal proofs, multiple audits, years of real-world attack", "bad"],
+    ["Speed on real links", "What users feel", "Fills 1 Gbit/s (118.5 MB/s) on one link; stripes one transfer across two 100 Mbit/s links at 23.2 MB/s (186 Mbit/s) via multipath", "TCP, TLS, QUIC and WireGuard fill one link (114–119.5 MB/s), but a single transfer uses one link only", "good"],
+    ["Cost per byte", "CPU, battery, server density", "3.8 CPU-s/GB on 1 Gbit/s; 2,222 MB/s single AES-256-GCM session (690 ChaCha20); 3.7 GB/s across 2–3 sessions on 8 cores", "TLS 1.3 (AES): under 3 CPU-s/GB and 4,626 MB/s, aided by kernel & NIC offloads", "bad"],
+    ["Time to first byte", "Pages, APIs, reconnects", "Opt-in 0-RTT early data on first contact: cold request + reply in 41 ms on a 40 ms path", "QUIC ~82 ms, TCP + TLS 1.3 ~121 ms on first contact (0-RTT only on resumed sessions)", "good"],
+    ["Lossy & jittery links", "Wi-Fi, cellular, radio", "10.6 MB/s (1%), 8.3 (5%), 6.3 (10%); 102 MB/s under heavy jitter; 0.78× over 3 × 10%-loss hops with arq=on", "QUIC-BBR: 10.6 / 8.5 / 5.5 MB/s, 2.2 MB/s under jitter; default CUBIC stays under 1.6 MB/s", "good"],
+    ["Works without infrastructure", "Outages, off-grid, home", "No DNS, CA, ISP, or server: LAN discovery, relays, NAT hole punching, 8-digit CPace pairing, serial/BLE/LoRa", "Reticulum also works off-grid (~10× slower in Python); IP stacks require DNS/CA/ISP", "good"],
+    ["Mobility & failure", "Roaming & dying relays", "Survives IP changes and switches away from dead relays without a new handshake (~2 s to detect; a live video stream stalls under 1 s)", "QUIC migration & WireGuard roaming survive endpoint IP changes, not dead relays", "good"],
+    ["Small devices & slow links", "Sensors, battery, LoRa", "Endpoint build ~114 KiB flash / ~23 KiB node RAM on Cortex-M0+; 21 B overhead for 1 B reading; works down to 40 bit/s", "LoRaWAN uses 13 B (4-byte MIC, server decrypts); TLS/QUIC rarely fit 32 KiB RAM", "good"],
+    ["Scale", "Growing to many networks", "Optional hierarchical location numbers (region.provider.area) + SCION-style signed paths: 100,000 simulated areas, ≤ 339 routes/relay, 0 forged paths used (simulator only so far)", "IP + BGP: ~1M routes cover billions of hosts worldwide, though route hijacks still occur", "even"],
+    ["Ecosystem & operations", "Tooling, OSes, operators", "Standalone spec + 44 vectors + independent Python verifier + kin dump + kin tun IPv6 (curl 354–518 MB/s, ssh), but one implementation", "IP stacks: every OS, NIC offloads, decades of tools and trained operators", "bad"]
+  ];
+  const gradeName = { good: "ahead", even: "on par", bad: "behind" };
+  const esc = t => t.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+  $("#factors").innerHTML = factors.map(([f, w, k, b, g]) =>
+    `<tr><td data-l="Factor">${esc(f)}</td><td data-l="Why">${esc(w)}</td><td data-l="Kin">${esc(k)}</td>` +
+    `<td data-l="Best today">${esc(b)}</td><td data-l="Standing"><span class="grade ${g}">${gradeName[g]}</span></td></tr>`
+  ).join("");
+  $("#n-good").textContent = factors.filter(r => r[4] === "good").length;
+  $("#n-even").textContent = factors.filter(r => r[4] === "even").length;
+  $("#n-bad").textContent = factors.filter(r => r[4] === "bad").length;
+
+  // Tabs synced with URL hash
+  const tabs = [...document.querySelectorAll("nav.tabs a")];
+  const panels = [...document.querySelectorAll("section[data-tab]")];
+  function show(id) {
+    const target = panels.some(p => p.id === id) ? id : panels[0].id;
+    panels.forEach(p => { p.hidden = p.id !== target; });
+    tabs.forEach(a => {
+      if (a.getAttribute("href") === "#" + target) a.setAttribute("aria-current", "page");
+      else a.removeAttribute("aria-current");
+    });
+  }
+  window.addEventListener("hashchange", () => show(location.hash.slice(1)));
+  show(location.hash.slice(1));
+
+  // Theme toggle
+  const modes = ["auto", "light", "dark"];
+  let idx = 0;
+  const btn = $("#theme-toggle");
+  btn.addEventListener("click", () => {
+    idx = (idx + 1) % modes.length;
+    const m = modes[idx];
+    if (m === "auto") document.documentElement.removeAttribute("data-theme");
+    else document.documentElement.setAttribute("data-theme", m);
+    btn.textContent = "Theme: " + m;
+  });
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,46 @@
+# ESP32-C6 node: own workspace, not part of the kin workspace (other
+# target, HAL crates). RISC-V, so the stable toolchain builds it (no esp fork).
+[workspace]
+
+[package]
+name = "kin-esp32c6"
+description = "kin node firmware for ESP32-C6 boards: USB-Serial-JTAG link and Wi-Fi."
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "node"
+path = "src/main.rs"
+test = false
+bench = false
+
+[dependencies]
+esp-hal = { version = "1.2.3", features = ["esp32c6", "unstable"] }
+esp-bootloader-esp-idf = { version = "0.6", features = ["esp32c6"] }
+esp-rtos = { version = "0.4", features = ["esp32c6", "embassy", "esp-radio", "esp-alloc"] }
+esp-storage = { version = "0.10", features = ["esp32c6", "embedded-storage"] }
+esp-radio = { version = "1.0.0-beta.1", features = ["esp32c6", "wifi", "unstable"] }
+esp-alloc = { version = "0.11", features = ["esp32c6"] }
+embedded-storage = "0.3"
+embedded-io-async = "0.7"
+embassy-executor = { version = "0.10" }
+embassy-time = "0.5"
+embassy-futures = "0.1"
+embassy-sync = "0.8"
+embassy-net = { version = "0.9", features = ["udp", "dhcpv4", "proto-ipv4", "medium-ethernet", "multicast"] }
+static_cell = "2"
+critical-section = "1"
+kin-net = { path = "../../crates/kin-net", features = ["relay"] }
+kin-crypto = { path = "../../crates/kin-crypto" }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+debug = 2
+panic = "abort"
+
+[profile.dev]
+opt-level = 1
+panic = "abort"

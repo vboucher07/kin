@@ -1,0 +1,18 @@
+[package]
+name = "kinboot"
+description = "Second-stage bootloader for the Heltec V3: A/B slots, trial boots, rollback, recovery, OLED status."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "kinboot"
+path = "src/main.rs"
+test = false
+bench = false
+
+[dependencies]
+hv3-common = { path = "../common" }
+kin-crypto = { path = "../../../crates/kin-crypto" }
+# Register definitions only (no runtime): watchdogs, cache bus gates, GPIO.
+esp32s3 = { version = "0.36", default-features = false }

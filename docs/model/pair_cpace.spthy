@@ -1,0 +1,140 @@
+theory kin_pair_cpace
+begin
+
+/*
+ * Pairing as built in crates/kin-std/src/pair.rs on CPace
+ * (crates/kin-crypto/src/cpace.rs, draft-irtf-cfrg-cpace):
+ *
+ *  H -> D: sid, Ya = g^ya             g = H2C("CPace255", code, CI, sid)
+ *  D -> H: sid, Yb = g^yb             ISK = H("CPace255_ISK", sid, g^(ya yb), Ya, ADa, Yb, ADb)
+ *  H -> D: sid, MAC(ISK/"confirm home", sid, Ya, Yb)       D checks it before answering
+ *  D -> H: sid, MAC(ISK/"confirm device", sid, Ya, Yb)
+ *  H -> D: sid, AEAD(ISK/"data home", ad = sid; network key, H's identity, port)
+ *  D -> H: sid, AEAD(ISK/"data device", ad = sid; D's identity)
+ *
+ * The device D shows its code; someone types it on the home node H. The code is modelled as a
+ * fresh secret: Tamarin has no notion of a guessable 8-digit value, so these lemmas say what
+ * holds when the attacker doesn't have the code. What CPace adds over that, one online guess per
+ * run and no offline dictionary attack on a recorded run, is CPace's own proof (the draft's
+ * security analysis), and the device's limit of MAX_TRIES = 3 wrong confirmations per code is
+ * what keeps online guessing at 3 in 10^8. Reveal_code covers a code that was seen.
+ *
+ * The hash-to-curve generator is modelled as h(<'CPace255', code, sid>) raised to the secret
+ * scalars. The abort on an all-zero K is the restriction not_neutral: without it the
+ * attacker sends the neutral element as its share and knows K (every lemma fails in seconds).
+ */
+
+builtins: diffie-hellman, hashing
+
+functions: kdf/2, mac/2, aead/3, adec/3
+equations: adec(k, ad, aead(k, ad, m)) = m
+
+// A device with a pairing code, single use.
+rule Device_code:
+  [ Fr(~code), Fr(~idD) ]
+  --[ Code($D, ~code) ]->
+  [ !Code($D, ~code), Dev($D, ~code, ~idD) ]
+
+// Someone reads the code off device D and types it on home node H.
+rule Type_code:
+  [ !Code($D, code) ] --[ Typed($H, $D, code) ]-> [ Typing($H, $D, code) ]
+
+// The code was seen by the attacker (shoulder surfing, a photo of the label).
+rule Reveal_code:
+  [ !Code($D, code) ] --[ RevealCode($D) ]-> [ Out(code) ]
+
+rule H_1:
+  let g = h(<'CPace255', code, ~sid>)
+      Ya = g^~ya
+  in
+  [ Typing($H, $D, code), Fr(~sid), Fr(~ya) ]
+  --[ HStart($H, $D, ~sid) ]->
+  [ H_1($H, $D, code, ~sid, ~ya), Out(<~sid, Ya>) ]
+
+rule D_1:
+  let g = h(<'CPace255', code, sid>)
+      Yb = g^~yb
+      isk = h(<'CPace255_ISK', sid, Ya^~yb, Ya, 'home', Yb, 'device'>)
+  in
+  [ Dev($D, code, idD), In(<sid, Ya>), Fr(~yb) ]
+  --[ DRunning($D, sid), DStart($D, code), NotNeutral(Ya^~yb) ]->
+  [ D_1($D, code, idD, sid, Ya, Yb, isk), Out(<sid, Yb>) ]
+
+rule H_2:
+  let g = h(<'CPace255', code, sid>)
+      Ya = g^~ya
+      isk = h(<'CPace255_ISK', sid, Yb^~ya, Ya, 'home', Yb, 'device'>)
+  in
+  [ H_1($H, $D, code, sid, ~ya), In(<sid, Yb>) ]
+  --[ HRunning($H, $D, <sid, Ya, Yb, isk>), NotNeutral(Yb^~ya) ]->
+  [ H_2($H, $D, sid, Ya, Yb, isk), Out(<sid, mac(kdf(isk, 'confirm home'), <sid, Ya, Yb>)>) ]
+
+rule D_2:
+  [ D_1($D, code, idD, sid, Ya, Yb, isk), In(<sid, mac(kdf(isk, 'confirm home'), <sid, Ya, Yb>)>) ]
+  --[ DCommit($D, <sid, Ya, Yb, isk>), DRunning2($D, <sid, Ya, Yb, isk>) ]->
+  [ D_2($D, idD, sid, isk), Out(<sid, mac(kdf(isk, 'confirm device'), <sid, Ya, Yb>)>) ]
+
+// H confirms the device and sends it the network key and its own identity.
+rule H_3:
+  [ H_2($H, $D, sid, Ya, Yb, isk), In(<sid, mac(kdf(isk, 'confirm device'), <sid, Ya, Yb>)>),
+    Fr(~netkey) ]
+  --[ HCommit($H, $D, <sid, Ya, Yb, isk>), NetKeySent($H, $D, ~netkey), SecretIsk($H, $D, isk) ]->
+  [ H_3($H, $D, sid, isk), Out(<sid, aead(kdf(isk, 'data home'), sid, <~netkey, $H>)>) ]
+
+rule D_3:
+  [ D_2($D, idD, sid, isk), In(<sid, aead(kdf(isk, 'data home'), sid, <netkey, home>)>) ]
+  --[ NetKeyRecv($D, home, netkey), IdSent($D, idD) ]->
+  [ Out(<sid, aead(kdf(isk, 'data device'), sid, idD)>) ]
+
+rule H_4:
+  [ H_3($H, $D, sid, isk), In(<sid, aead(kdf(isk, 'data device'), sid, idD)>) ]
+  --[ Paired($H, $D, idD) ]->
+  []
+
+// Both sides abort when K is the neutral element (cpace.rs `secret`: an all-zero K, which is
+// what a small-order or zero share gives).
+restriction not_neutral:
+  "All x #i. NotNeutral(x) @i ==> not (x = DH_neutral)"
+
+// A code is single use: the device runs CPace once with it.
+restriction code_single_use:
+  "All D c #i #j. DStart(D, c) @i & DStart(D, c) @j ==> #i = #j"
+
+/* ---------------------------------------------------------------- lemmas */
+
+lemma executable:
+  exists-trace
+  "Ex H D id #i. Paired(H, D, id) @i & not (Ex D2 #r. RevealCode(D2) @r)"
+
+// The network key reaches only the device whose code was typed, unless that code was seen
+// before the run; seeing it afterwards gives nothing (forward secrecy: the ISK comes from the
+// ephemeral scalars, the code only picks the generator).
+lemma network_key_secrecy:
+  "All H D k #i #j. NetKeySent(H, D, k) @i & K(k) @j ==> Ex #r. RevealCode(D) @r & r < i"
+
+// The ISK, on the home node's side, likewise.
+lemma isk_secrecy:
+  "All H D k #i #j. SecretIsk(H, D, k) @i & K(k) @j ==> Ex #r. RevealCode(D) @r & r < i"
+
+// H pairs only with the device whose code was typed and agrees with it on the run, once.
+lemma home_injective_agreement:
+  "All H D t #i. HCommit(H, D, t) @i ==>
+     (Ex #j. DRunning2(D, t) @j & j < i
+        & not (Ex H2 D2 #i2. HCommit(H2, D2, t) @i2 & not (#i2 = #i)))
+     | (Ex #r. RevealCode(D) @r & r < i)"
+
+// D accepts only a home node that has its code, and agrees with it on the run.
+lemma device_agreement:
+  "All D t #i. DCommit(D, t) @i ==>
+     (Ex H #j. HRunning(H, D, t) @j & j < i) | (Ex #r. RevealCode(D) @r & r < i)"
+
+// The device's identity and the home's identity reach their partner unchanged.
+lemma network_key_authentic:
+  "All D H k #i. NetKeyRecv(D, H, k) @i ==>
+     (Ex #j. NetKeySent(H, D, k) @j & j < i) | (Ex #r. RevealCode(D) @r & r < i)"
+
+lemma device_identity_authentic:
+  "All H D id #i. Paired(H, D, id) @i ==>
+     (Ex #j. IdSent(D, id) @j & j < i) | (Ex #r. RevealCode(D) @r & r < i)"
+
+end

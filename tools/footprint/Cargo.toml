@@ -1,0 +1,30 @@
+# Standalone (not a member of the kin workspace): a bare-metal image that drives the whole
+# public `Node` API so `measure.sh` can report the core's flash and RAM footprint.
+[package]
+name = "footprint"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[features]
+# Build against the end-of-M1 API (no messages, urgency, resets, `send_datagram_with`).
+m1 = []
+# Build against the end-of-M2 API (no interfaces, path requests, remove_destination, min rate).
+m2 = []
+# Build against the end-of-M3.5 API (no M4 path calls: public address, hole punching).
+m3 = []
+# An MCU relay (M3): the core's `relay` feature, relaying on, 4-byte link IDs, `relay_packet`.
+relay = ["kin-net/relay"]
+
+[dependencies]
+kin-net = { path = "../../crates/kin-net" }
+
+[profile.min-size]
+inherits = "release"
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+debug = 0

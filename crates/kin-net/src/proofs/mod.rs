@@ -1,0 +1,12 @@
+//! Kani proof harnesses for the decoders that read bytes from the network
+//! (`docs/proofs/README.md`). Built only by `cargo kani`; each harness states its input bound.
+
+mod area;
+#[cfg(feature = "dht")]
+mod dht;
+mod frame;
+mod fw;
+mod packet;
+#[cfg(feature = "alloc")]
+mod pqrec;
+mod varint;

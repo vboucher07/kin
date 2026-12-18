@@ -1,0 +1,26 @@
+[package]
+name = "kin-crypto"
+description = "Zero-dependency no_std cryptographic primitives for Kin: BLAKE2s, SHA-2, SHA-3/SHAKE, ChaCha20-Poly1305, AES-256-GCM, X25519, Ed25519, ML-KEM-768, ML-DSA-44/65, LMS/HSS."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords = ["cryptography", "post-quantum", "ml-kem", "ml-dsa", "no-std"]
+categories = ["cryptography", "no-std"]
+
+[features]
+# Runtime CPU feature detection (AVX2 ChaCha20 and AES-256-GCM hardware backends on x86_64 and
+# aarch64). Without it, hardware backends are used only when enabled at compile time
+# (`-C target-feature=...` / `target-cpu=native`).
+std = []
+# DEV ONLY (the scale simulator): memoize Ed25519 verification process-wide, so a simulated
+# network checks each distinct signature once. Never enabled by `kin` or any release build
+# (`scripts/check-no-verify-memo.sh`). Needs std.
+verify-memo = ["std"]
+
+[dependencies]
+
+[lints]
+workspace = true

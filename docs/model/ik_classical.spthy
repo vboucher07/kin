@@ -1,0 +1,271 @@
+theory kin_ik_classical
+begin
+
+/*
+ * Kin handshake, classical suites 0 and 2: Noise_IK_25519_ChaChaPoly_BLAKE2s as built in
+ * crates/kin-net/src/noise.rs, with early data, the reverse label,
+ * and re-route / path repair (crates/kin-net/src/node.rs, on_reroute).
+ *
+ *   prologue = "kin/0" ‖ suite ‖ name_hash ‖ dest          (h0 = H(name, prologue, rs))
+ *   -> e, es, s, ss, payload          payload = transport params (+ EARLY_DATA)
+ *   <- e, ee, se, payload
+ *   Split: k_IR, k_RI from ck; re-route key = HKDF(h or ck, "kin reroute")
+ *
+ * Suites 0 and 2 differ only in the data cipher, so they share one model; the suite is a
+ * public value bound into the prologue and into every agreement below.
+ *
+ * Flags: -D=REROUTE_OLD models the re-route key as it was before this model was written
+ * (derived from the handshake hash h, which is public) and shows the forged re-route.
+ */
+
+builtins: diffie-hellman, hashing
+
+functions: kdf1/2, kdf2/2, aead/3, adec/3, mac/2
+equations: adec(k, ad, aead(k, ad, m)) = m
+
+// The key re-routes are authenticated with. As built (node.rs reroute_key, noise.rs path_key):
+// from the chaining key ck, a secret. Before this model: from the final handshake hash h, which
+// is public (-D=REROUTE_OLD). (The code derives it in two steps, ck -> path_key -> reroute key;
+// one hash stands for both here.)
+#ifdef REROUTE_OLD
+macros: rkey(hh, ck) = kdf1(hh, 'kin reroute')
+#else
+macros: rkey(hh, ck) = kdf1(ck, 'kin path')
+#endif
+
+/* ---------------------------------------------------------------- keys */
+
+// An identity: its X25519 static key. Its public key is announced (Out).
+rule Register:
+  [ Fr(~s) ]
+  --[ Register($A), Key($A, 'g'^~s) ]->
+  [ !Ltk($A, ~s), !Pk($A, 'g'^~s), Out(<$A, 'g'^~s>) ]
+
+// An initiator-only identity whose public key is never published: used to state identity hiding.
+rule Register_anon:
+  [ Fr(~s) ]
+  --[ Register($A), Key($A, 'g'^~s), Anon($A, 'g'^~s) ]->
+  [ !Ltk($A, ~s) ]
+
+// Theft of an identity's key file (the seed), at any time.
+rule Reveal_ltk:
+  [ !Ltk($A, s) ] --[ RevealLtk($A) ]-> [ Out(s) ]
+
+restriction one_key_per_name:
+  "All A #i #j. Register(A) @i & Register(A) @j ==> #i = #j"
+
+/* ---------------------------------------------------------------- handshake */
+
+// Initiator: message 1. The reverse label and the hop/rate fields are clear text that relays
+// rewrite, so they are an attacker-chosen $label here and bound to nothing.
+rule I_1:
+  let
+    pro = <'kin/0', $suite, $app, $R>
+    h0  = h(<'Noise_IK', pro, rs>)
+    ck0 = h('Noise_IK')
+    E   = 'g'^~e
+    h1  = h(<h0, E>)
+    ck1 = kdf1(ck0, rs^~e)            // es
+    k1  = kdf2(ck0, rs^~e)
+    cs  = aead(k1, h1, 'g'^~s)        // enc(s)
+    h2  = h(<h1, cs>)
+    ck2 = kdf1(ck1, rs^~s)            // ss
+    k2  = kdf2(ck1, rs^~s)
+    cp  = aead(k2, h2, <'params', ~early>)   // payload, with early data
+    h3  = h(<h2, cp>)
+  in
+  [ !Ltk($I, ~s), !Pk($R, rs), Fr(~e), Fr(~early) ]
+  --[ IStart($I, $R), IRunning1($I, $R, <$suite, $app, E>),
+      EarlySent($I, $R, E, ~early), SecretEarly($I, $R, ~early) ]->
+  [ I_1($I, $R, ~s, ~e, rs, $suite, $app, ck2, h3),
+    Out(<$label, $suite, $app, $R, E, cs, cp>) ]
+
+// Responder: reads message 1, writes message 2 (it answers at once).
+rule R_1:
+  let
+    pro = <'kin/0', suite, app, $R>
+    rs  = 'g'^~sr
+    h0  = h(<'Noise_IK', pro, rs>)
+    ck0 = h('Noise_IK')
+    h1  = h(<h0, E>)
+    ck1 = kdf1(ck0, E^~sr)
+    k1  = kdf2(ck0, E^~sr)
+    cs  = aead(k1, h1, S)
+    h2  = h(<h1, cs>)
+    ck2 = kdf1(ck1, S^~sr)
+    k2  = kdf2(ck1, S^~sr)
+    cp  = aead(k2, h2, <'params', early>)
+    h3  = h(<h2, cp>)
+    ER  = 'g'^~er
+    h4  = h(<h3, ER>)
+    ck3 = kdf1(ck2, E^~er)            // ee
+    ck4 = kdf1(ck3, S^~er)            // se
+    k4  = kdf2(ck3, S^~er)
+    cr  = aead(k4, h4, 'params')
+    h5  = h(<h4, cr>)
+    kIR = kdf1(ck4, 'split')
+    kRI = kdf2(ck4, 'split')
+  in
+  [ !Ltk($R, ~sr), In(<label, suite, app, $R, E, cs, cp>), Fr(~er) ]
+  --[ RRecv1($R, S, <suite, app, E>),
+      EarlyRecv($R, S, E, early), EarlyAccept($R, E),
+      RRunning($R, S, <suite, app, E, ER, kIR, kRI>),
+      RKey($R, S, kRI), RRerouteKey($R, S, rkey(h5, ck4)) ]->
+  [ R_1($R, S, suite, app, E, ER, kIR, kRI, rkey(h5, ck4)),
+    Out(<label, ER, cr>) ]
+
+// Initiator: reads message 2 (the clear-text label is checked against its own link ID, which
+// the attacker can always echo), derives the transport keys and sends the first data packet.
+rule I_2:
+  let
+    E   = 'g'^~e
+    h4  = h(<h3, ER>)
+    ck3 = kdf1(ck2, ER^~e)
+    ck4 = kdf1(ck3, ER^~s)
+    k4  = kdf2(ck3, ER^~s)
+    cr  = aead(k4, h4, 'params')
+    h5  = h(<h4, cr>)
+    kIR = kdf1(ck4, 'split')
+    kRI = kdf2(ck4, 'split')
+  in
+  [ I_1($I, $R, ~s, ~e, rs, suite, app, ck2, h3), In(<label, ER, cr>) ]
+  --[ ICommit($I, $R, <suite, app, E, ER, kIR, kRI>),
+      IRunning($I, $R, <suite, app, E, ER, kIR, kRI>),
+      IKey($I, $R, kIR), SecretKey($I, $R, kIR), IRerouteKey($I, $R, rkey(h5, ck4)) ]->
+  [ !ISess($I, $R, kIR, kRI, rkey(h5, ck4)),
+    Out(aead(kIR, 'n0', 'data')) ]
+
+// Responder: the first data packet confirms the initiator (classical IK: only the holder of the
+// initiator's static key can derive kIR, through se).
+rule R_2:
+  [ R_1($R, S, suite, app, E, ER, kIR, kRI, rk), In(aead(kIR, 'n0', 'data')) ]
+  --[ RCommit($R, S, <suite, app, E, ER, kIR, kRI>) ]->
+  [ !RSess($R, S, kIR, kRI, rk) ]
+
+/* ---------------------------------------------------------------- re-route (M4 path repair) */
+
+// The initiator moves the session to a new path: [header with reverse label][token][ctr][MAC].
+// The reverse label is rewritten by every relay, so it is not under the MAC; the MAC covers
+// kind, destination and the counter. One re-route per counter value: ~ctr stands for "a new
+// counter, larger than the last" (the responder's ctr > last check is the restriction below).
+// An established session is a persistent fact here: re-routes read it and leave it (the
+// counter restriction below keeps each re-route once); a looping state made Tamarin's search
+// run out of memory.
+rule I_reroute:
+  [ !ISess($I, $R, kIR, kRI, rk), Fr(~ctr) ]
+  --[ RerouteSent($I, $R, kIR, ~ctr) ]->
+  [ Out(<$newlabel, ~ctr, mac(rk, <'init', $R, ~ctr>)>) ]
+
+rule R_reroute:
+  [ !RSess($R, S, kIR, kRI, rk), In(<label, ctr, mac(rk, <'init', $R, ctr>)>) ]
+  --[ RerouteAccepted($R, S, kIR, ctr) ]->
+  [ ]
+
+// The responder takes a re-route only with a counter above the last one it took.
+restriction reroute_counter_increases:
+  "All R S k c #i #j. RerouteAccepted(R, S, k, c) @i & RerouteAccepted(R, S, k, c) @j ==> #i = #j"
+
+// The replay filter (Node::early_ok): early data from one initiation ephemeral is delivered
+// at most once per responder (the 10 s hold-off after a restart and the ±10 s window are what
+// make this true across restarts; the model takes it as given).
+restriction early_replay_filter:
+  "All R E #i #j. EarlyAccept(R, E) @i & EarlyAccept(R, E) @j ==> #i = #j"
+
+/* ---------------------------------------------------------------- lemmas */
+
+lemma executable:
+  exists-trace
+  "Ex I R S k c d #i #j #k. RCommit(R, S, k) @i & IStart(I, R) @j & RerouteAccepted(R, S, c, d) @k
+     & not (Ex A #r. RevealLtk(A) @r)"
+
+// Session keys are secret, and stay secret if both static keys are stolen after the
+// initiator finished (forward secrecy). Only theft of the responder's key before that lets
+// an attacker in (it can then play the responder).
+lemma initiator_key_secrecy_fs:
+  "All I R k #i #j. IKey(I, R, k) @i & K(k) @j ==> Ex #r. RevealLtk(R) @r & r < i"
+
+// The responder accepts any initiator's static key (IK), the attacker's own included, so these
+// speak of sessions whose peer key S belongs to an honest identity I.
+// The responder's keys, from the moment it answers: secret unless the initiator's key was
+// stolen before (then the attacker could have been the initiator), or the responder's own key
+// was stolen before and the initiator's at any time. The latter is IK's message 1: with the
+// responder's key, es and ss are computable, so an attacker can send message 1 in any
+// initiator's name (key-compromise impersonation, see early_data_kci); the keys still need se,
+// the initiator's key, which it gets only by stealing that later. Theft of the responder's key
+// alone, or of both after the session, gives nothing.
+lemma responder_key_secrecy_fs:
+  "All R S I k #i #j #a. RKey(R, S, k) @i & K(k) @j & Key(I, S) @a ==>
+     (Ex #r. RevealLtk(I) @r & r < i)
+     | (Ex #r1 #r2. RevealLtk(R) @r1 & r1 < i & RevealLtk(I) @r2)"
+
+// Mutual authentication. The initiator, on message 2, agrees with the responder on the suite,
+// the app, both ephemerals and both keys, once per run, unless the responder's key was stolen
+// before.
+lemma initiator_injective_agreement:
+  "All I R t #i. ICommit(I, R, t) @i ==>
+     (Ex S #j. RRunning(R, S, t) @j & j < i & not (Ex I2 R2 #i2. ICommit(I2, R2, t) @i2 & not (#i2 = #i)))
+     | (Ex #r. RevealLtk(R) @r & r < i)"
+
+// The responder, on the first data packet, agrees with the initiator unless the initiator's
+// key was stolen before. Theft of the responder's own key is not in the exception: this is
+// "no key-compromise impersonation of the responder".
+lemma responder_injective_agreement_no_kci:
+  "All R S I t #i #a. RCommit(R, S, t) @i & Key(I, S) @a ==>
+     (Ex #j. IRunning(I, R, t) @j & j < i
+        & not (Ex R2 S2 #i2. RCommit(R2, S2, t) @i2 & not (#i2 = #i)))
+     | (Ex #r. RevealLtk(I) @r & r < i)"
+
+// Identity hiding: an initiator whose key was never published stays unknown unless its own
+// key or the key of a responder it called is stolen (at any time: a recorded message 1 opens
+// with es, so this part is not forward-secret against the responder's key).
+lemma initiator_identity_hiding:
+  "All I P #a #k. Anon(I, P) @a & K(P) @k ==>
+     (Ex #r. RevealLtk(I) @r) | (Ex R #s #r. IStart(I, R) @s & RevealLtk(R) @r)"
+
+// Early data: secret unless the responder's key is stolen, at any time ...
+lemma early_data_secrecy:
+  "All I R d #i #j. SecretEarly(I, R, d) @i & K(d) @j ==> Ex #r. RevealLtk(R) @r"
+
+// ... and that "at any time" is real: early data is not forward-secret against the responder's key.
+lemma early_data_not_forward_secret:
+  exists-trace
+  "Ex I R d #i #j #r. SecretEarly(I, R, d) @i & K(d) @j & RevealLtk(R) @r & i < r
+     & not (Ex #r2. RevealLtk(I) @r2) & not (Ex #r2. RevealLtk(R) @r2 & r2 < i)"
+
+// Early data comes from the initiator it names, unless either static key was stolen first (with
+// the responder's: early_data_kci). Delivered once per responder: that is the replay filter,
+// taken as given (restriction early_replay_filter); a second responder can receive the same
+// early data only if the attacker re-encrypts it, which needs a key covered above.
+lemma early_data_authentic:
+  "All R S I E d #i #a. EarlyRecv(R, S, E, d) @i & Key(I, S) @a ==>
+     (Ex #j. EarlySent(I, R, E, d) @j & j < i)
+     | (Ex #r. RevealLtk(I) @r & r < i) | (Ex #r. RevealLtk(R) @r & r < i)"
+
+// Early data is open to key-compromise impersonation: with only the responder's key, an
+// attacker delivers early data in the name of an initiator that never sent it.
+lemma early_data_kci:
+  exists-trace
+  "Ex I R S E d #i #a. EarlyRecv(R, S, E, d) @i & Key(I, S) @a
+     & not (Ex #j. EarlySent(I, R, E, d) @j)
+     & not (Ex #r. RevealLtk(I) @r)"
+
+// The re-route key is secret like the transport keys: on the initiator's side unless the
+// responder's key was stolen before, on the responder's side as its transport keys (KCI case included).
+// With -D=REROUTE_OLD this fails: anyone who saw the handshake computes the key.
+lemma reroute_key_secrecy_initiator [reuse]:
+  "All I R k #i #j. IRerouteKey(I, R, k) @i & K(k) @j ==> Ex #r. RevealLtk(R) @r & r < i"
+
+lemma reroute_key_secrecy_responder [reuse]:
+  "All R S I k #i #j #a. RRerouteKey(R, S, k) @i & K(k) @j & Key(I, S) @a ==>
+     (Ex #r. RevealLtk(I) @r & r < i)
+     | (Ex #r1 #r2. RevealLtk(R) @r1 & r1 < i & RevealLtk(I) @r2)"
+
+// Re-route: the responder moves a session only on a re-route the initiator sent for it, unless
+// a static key was stolen before the session was set up.
+lemma reroute_authentic:
+  "All R S I k c #i #a. RerouteAccepted(R, S, k, c) @i & Key(I, S) @a ==>
+     (Ex #j. RerouteSent(I, R, k, c) @j & j < i)
+     | (Ex #r. RevealLtk(I) @r & r < i)
+     | (Ex #r1 #r2. RevealLtk(R) @r1 & r1 < i & RevealLtk(I) @r2)"
+
+end

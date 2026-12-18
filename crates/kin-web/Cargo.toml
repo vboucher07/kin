@@ -1,0 +1,20 @@
+[package]
+name = "kin-web"
+description = "Network client layer for Kin apps: kin.web and kin.http clients and kin:// name resolution over a Kin Endpoint."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords = ["networking", "kin", "web", "http", "dns"]
+categories = ["network-programming", "web-programming::http-client"]
+
+[dependencies]
+kin-net = { workspace = true, features = ["std", "dht"] }
+kin-crypto = { workspace = true }
+kin-std = { workspace = true }
+kin-apps = { workspace = true }
+
+[lints]
+workspace = true

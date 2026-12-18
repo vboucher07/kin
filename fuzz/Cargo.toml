@@ -1,0 +1,86 @@
+# Fuzz targets for every parser that reads untrusted bytes (docs/roadmap-additions.md §2).
+# Outside the workspace so normal builds don't need nightly: run with `cargo +nightly fuzz run <target>`
+# from projects/kin (see README.md). Dev-only: libfuzzer-sys never reaches the core crates.
+[package]
+name = "kin-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+kin-net = { path = "../crates/kin-net", features = ["std", "dht"] }
+kin-std = { path = "../crates/kin-std" }
+kin-apps = { path = "../crates/kin-apps" }
+
+# Its own workspace: not a member of the kin one.
+[workspace]
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "packet"
+path = "fuzz_targets/packet.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "frames"
+path = "fuzz_targets/frames.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "transport"
+path = "fuzz_targets/transport.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "node"
+path = "fuzz_targets/node.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "config"
+path = "fuzz_targets/config.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pair"
+path = "fuzz_targets/pair.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "dht"
+path = "fuzz_targets/dht.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "records"
+path = "fuzz_targets/records.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "names"
+path = "fuzz_targets/names.rs"
+test = false
+doc = false
+bench = false

@@ -1,0 +1,13 @@
+[build]
+target = "xtensa-esp32s3-none-elf"
+
+[unstable]
+build-std = ["core", "alloc"]
+build-std-features = ["compiler-builtins-mem"]
+
+[env]
+# Log level for esp-println in `node` (off/error/warn/info/debug/trace).
+ESP_LOG = "info"
+# Half the data cache (it only caches flash rodata: no PSRAM on the Heltec V3) frees 32 KiB at
+# 0x3FCF0000 for the radio heap (Wi-Fi + BLE).
+ESP_HAL_CONFIG_DATA_CACHE_SIZE = "32KB"

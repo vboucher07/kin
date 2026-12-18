@@ -1,0 +1,86 @@
+# Command line (`kin`)
+
+A `kin` command uses the user daemon (`$XDG_RUNTIME_DIR/kin/daemon.sock`) or the system daemon
+(`/run/kin/daemon.sock`) if one answers. Otherwise, or with `--no-daemon`, it opens its own UDP socket.
+
+## Global options
+
+```text
+kin [GLOBAL OPTIONS] <COMMAND> [ARGS...]
+```
+
+| Option | Description |
+|---|---|
+| `--identity PATH` | Identity seed file (overrides `$KIN_IDENTITY`, config file, and default `~/.config/kin/identity`). |
+| `--config PATH` | Load interfaces and settings from a `daemon.conf` file (replaces `--port`'s single UDP socket). |
+| `--port P` | UDP port for unicast and broadcast when not using `--config` (default `4243`). |
+| `--peer IP:PORT` | Also unicast announces to this peer (repeatable), for networks that block broadcast/multicast. |
+| `--threads N` | `1` = single-threaded; `N ≥ 2` = 1 receive thread + `N - 1` node threads. |
+| `--no-gso` | Disable Linux UDP GSO send batching. |
+| `--gso-loopback` | Restrict UDP GSO to loopback peers only. |
+| `--socket PATH` | Override daemon Unix socket path. |
+| `--no-daemon` | Always bind interfaces directly instead of talking to a running daemon. |
+| `--global` | Mark destinations hosted by this command as global (published in the DHT by the area boundary). |
+
+## Identity, discovery & messaging
+
+| Command | Description |
+|---|---|
+| `kin id new` | Generate a new 32-byte identity seed file (mode `0600`). |
+| `kin id show` | Display public keys, post-quantum ID, and derived destination addresses (plus the daemon's if distinct). |
+| `kin peers [--wait SECS]` | Wait (default 6 s) and list heard destinations, hops, link rates, and costs. |
+| `kin alias list \| add\|set <NAME> <ADDR> \| rm <NAME>` | Manage `~/.config/kin/aliases`. |
+| `kin listen [--name kin.files] [--dir DIR]` | Listen for messages, pings, and file transfers (written to `DIR`). |
+| `kin msg <ADDR\|ALIAS> <TEXT>` | Send an authenticated, encrypted text message and wait for ack. |
+| `kin send <ADDR\|ALIAS> <FILE> [--sessions N]` | Transfer a file with end-to-end verification. Uses 1 session under 64 MiB, or up to 3 parallel sessions above. |
+| `kin ping <ADDR\|ALIAS> [early] [--count N]` | Measure RTT (default 5 pings). `early` tests 0-RTT early data in the first handshake packet. |
+| `kin trace <ADDR\|ALIAS>` | Show every relay hop along the path: link rate, routing cost, queue delay, and per-hop RTT. |
+
+## Daemon, pairing & network keys
+
+| Command | Description |
+|---|---|
+| `kin daemon [--system] [--socket PATH] [--socket-mode OCTAL] [--pairable [--pair-code-file PATH]]` | Run the persistent routing daemon. `--system` reads `/etc/kin/daemon.conf`, uses `/var/lib/kin/identity`, and listens on `/run/kin/daemon.sock`. `--pairable` prints an 8-digit CPace pairing code when a configured `key-file` is missing. |
+| `kin pair <CODE> [--device IP:PORT] [--wait SECS]` | Enroll a `--pairable` device on the LAN using its 8-digit code. |
+| `kin status [--interval SECS]` | Show the daemon's interfaces, path table, and active relayed sessions with live rates. |
+| `kin netkey new <FILE>` | Generate a 32-byte random network key (for `key-file=` or `dht-key`). |
+
+## IPv6 TUN, forwarding & media
+
+| Command | Description |
+|---|---|
+| `kin tun [--dev kin0] [--mtu 1280] [--idle 120] [--no-setup] [--no-dns] [--dns-port N]` | Run the Linux IPv6 TUN bridge (`fd00::/8`, default MTU 1,280 B, max 1,347 B, optional local DNS for global names). |
+| `kin tun addr [ADDRESS]` | Print this node's (or a given destination's) Kin `fd00::/8` IPv6 address. |
+| `kin serve-forward [--allow-file PATH]` | Serve `kin.forward` (default-deny `~/.config/kin/forward_allow`). |
+| `kin forward [--aliases PATH] (-L\|-U [bind:]lport:<addr\|alias>:host:port)...` | Forward local TCP (`-L`) or UDP (`-U`) ports through a peer's `kin.forward`. |
+| `kin socks [--listen 127.0.0.1:1080] [--aliases PATH]` | Local SOCKS5 proxy for `<addr\|alias>.kin` names only. |
+| `kin serve-files --dir DIR [--allow-file PATH]` | Serve a directory over `kintv.files` for the `kintv` media player (default-deny `~/.config/kin/files_allow`). |
+| `kin pipe send <ADDR\|ALIAS> [--deadline MS] [--keyframe-deadline MS] [--bulk FILE] [--min-rate RATE] [--reconnect]` | Read MPEG-TS video from stdin and transmit with per-frame deadlines. |
+| `kin pipe recv [--name kin.pipe] [--reconnect]` | Receive live MPEG-TS frames and write to stdout. |
+
+## Web, sites & global names
+
+| Command | Description |
+|---|---|
+| `kin serve-http --to HOST:PORT [--allow-file PATH] [--open]` | Expose a local HTTP app at `kin://<node>/` over `kin.http`. |
+| `kin serve-web --dir DIR [--allow-file PATH] [--open] [--site RECORD] [--zone ZONEDIR]` | Serve compiled RWP pages over `kin.web`. |
+| `kin fetch <kin://node/path> [--out FILE] [--aliases PATH] [--watch] [--event NAME[=VALUE]]...` | Fetch from `kin.web` (falling back to `kin.http`), or subscribe live with `--watch`. |
+| `kin web build <SRC> [--out DIR]` / `kin web show <FILE.rwp>` | Compile `.rwt` pages and themes to RWP, or inspect an RWP document. |
+| `kin web dashboard [--open] [--allow-file PATH]` | Serve a live reactive node-status page (`kin fetch --watch kin://<node>/`). |
+| `kin site new\|sign\|show\|txt ...` | Manage site keys, signed site records, key rotations, and `_kin` DNS TXT formatting. |
+| `kin zone ...` | Manage global name registries, grants, handovers, recovery/cancellation requests, zone logs, and root lists (`init`, `grant`, `handover`, `submit`, `tick [--every SECS]`, `list`, `scripts`, `handover-sign`, `recover-sign`, `cancel-sign`, `root`, `root-sign`, `root-show`, `install-root`, `key`). |
+| `kin zone claim-sign <NAME> --key KEYFILE (--dns \| --number [--code CODE])` / `kin zone send <FILE>` | Claim a name by proving control of the same DNS name (`_kin` TXT record) or phone number (a code the registry texts), and send claims, recoveries or cancels to their zone. |
+| `kin zone watch <ZONE> [LABEL...]` / `kin zone heads` | Read a zone's whole log and check it against its signed head (a monitor); list the zone heads kept and any forks seen. |
+| `kin resolve <NAME> [--service S]` | Resolve a global name through its signed grants and logs. |
+| `kin dial <DIGITS> [--home tel.ca] [--names-only]` | Map a phone number to its global names and resolve `call` endpoints. |
+| `kin emergency` | Resolve the local area's advertised emergency service. |
+
+## Areas, DHT, firmware & diagnostics
+
+| Command | Description |
+|---|---|
+| `kin area new <KEYFILE>` / `area cert <KEYFILE> <NODEKEY> [--days N] [--out FILE]` / `area pq ...` / `area show [CERTFILE]` | Create area keys, classical and hybrid post-quantum boundary certificates, and inspect area configuration. |
+| `kin dht status` / `dht lookup <ADDR> [--wait SECS]` / `dht get-site <SITE-ID>` | Inspect a boundary's Kademlia DHT state and resolve global destinations or sites. |
+| `kin fw config\|sign\|push\|info\|screen\|reboot\|recovery ...` | Configure microcontroller boards, sign hybrid Ed25519 + LMS `.knfw` images, push OTA updates, view telemetry/OLED screen, and trigger reboots. |
+| `kin dump <FILE.pcap> [--udp-port P] [--label-len N] [--hex] [--max N]` | Decode clear-text Kin headers, announces, handshakes, and labels from a pcap capture. |
+| `kin bench [--conns N] [--size MiB] [--threads N] [--client-threads N] [--relay]` | In-process loopback throughput benchmark. |

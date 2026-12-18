@@ -1,0 +1,4 @@
+/target
+/docs/book/book
+/docs/proofs/lean/.lake
+*.llbc

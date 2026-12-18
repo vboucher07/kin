@@ -1,0 +1,36 @@
+# Standalone (not a member of the kin workspace: another target and third-party HAL crates).
+# A Kin node on an RP2040 board: the board's USB port is a serial
+# interface (USB CDC, /dev/ttyACM*) to a PC running `kin` with an `iface ... serial` line.
+[package]
+name = "kin-rp2040"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+kin-net = { path = "../../crates/kin-net", features = ["relay"] }
+kin-crypto = { path = "../../crates/kin-crypto" }
+embassy-rp = { version = "0.10", features = ["rp2040", "time-driver", "critical-section-impl", "unstable-pac"] }
+embassy-executor = { version = "0.10", features = ["platform-cortex-m", "executor-thread"] }
+embassy-time = "0.5"
+embassy-usb = "0.6"
+embassy-sync = "0.8"
+embassy-futures = "0.1"
+cortex-m-rt = "0.7"
+static_cell = "2"
+cortex-m = "0.7"
+embedded-io-async = "0.7"
+portable-atomic = { version = "1", features = ["critical-section"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+debug = 2
+panic = "abort"
+
+[profile.dev]
+opt-level = 1
+panic = "abort"

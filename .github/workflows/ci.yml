@@ -1,0 +1,96 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  fmt:
+    name: Formatting
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - name: cargo fmt --check (workspace, fuzz, tools)
+        run: |
+          cargo fmt --all --check
+          for d in fuzz tools/xcheck tools/netcmp tools/footprint; do (cd "$d" && cargo fmt --check); done
+
+  rust:
+    name: Test, clippy & no_std builds
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+          targets: thumbv6m-none-eabi,thumbv7em-none-eabihf
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Workspace tests (release)
+        run: cargo test --workspace --release
+      - name: Workspace clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Endpoint-only core tests (no relay)
+        run: cargo test -p kin-net
+      - name: Endpoint-only core clippy
+        run: cargo clippy -p kin-net --all-targets -- -D warnings
+
+      - name: Embedded no_std builds (Cortex-M0+ & Cortex-M4F)
+        run: |
+          cargo build -p kin-crypto -p kin-net --target thumbv6m-none-eabi
+          cargo build -p kin-crypto -p kin-net --target thumbv7em-none-eabihf
+
+      - name: Protocol spec test vectors (independent Python verifier)
+        run: python3 -I docs/spec/check.py
+
+      - name: Verify test-only crypto memo is not linked in release builds
+        run: scripts/check-no-verify-memo.sh
+
+  msrv:
+    name: Minimum Rust version (1.89)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@1.89
+      - uses: Swatinem/rust-cache@v2
+      - name: Check the published crates
+        run: cargo check --workspace --exclude kintv --all-targets
+
+  docs:
+    name: Build mdBook documentation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install mdBook
+        uses: peaceiris/actions-mdbook@v2
+        with:
+          mdbook-version: "0.4.44"
+      - name: Build book
+        run: mdbook build docs/book
+
+  # The single required status check for branch protection: passes only when every job above passed.
+  ci-ok:
+    name: CI passed
+    if: always()
+    needs: [fmt, rust, msrv, docs]
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          [ "${{ needs.fmt.result }}" = success ] && [ "${{ needs.rust.result }}" = success ] \
+            && [ "${{ needs.msrv.result }}" = success ] && [ "${{ needs.docs.result }}" = success ]

@@ -1,0 +1,76 @@
+# Every node type, field and style property at least once.
+page "Everything"
+  theme "default"
+  lang "en"
+  style card
+    padding m
+    padding-block s
+    padding-inline 12
+    radius m
+    background surface
+    border-width 1
+    border-color border
+    when narrow
+      padding s
+    when wide
+      padding l
+  style title
+    font heading
+    size h1
+    weight 700
+    color accent
+    text-align center
+  section header
+    heading 1 "Everything" style=title
+    p "Text with *emphasis*, **strong**, `code`, ~~strike~~ and a [link](/next).\nAfter a break."
+  section main id=main
+    stack horizontal gap=m align=center justify=between wrap=yes
+      p "left" grow=1
+      p "right" opacity=60
+    grid columns="200 1fr 25%" rows="auto" gap=s min-width=320 max-width=1200 width=100% height=auto min-height=10 max-height=900
+      stack style=card span=2
+        p "card"
+      p "cell"
+    quote "A quote."
+    code lang="rust"
+      | fn main() {
+      |     println!("hi");
+      | }
+    list
+      item "one"
+      item
+        p "two"
+    list ordered
+      item "first"
+    table
+      row
+        cell "Name" header
+        cell "Size" header
+      row
+        cell "a.mkv" colspan=1 rowspan=1
+        cell "1 GB"
+    separator
+    image "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" alt="By hash" natural-width=640 natural-height=480
+    image "/live/cam.jpg" alt="By path"
+    video "/videos/a.mkv" poster="fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210" caption="A video"
+    audio "/music/b.flac"
+    p "Elsewhere: [another site](rtr://example.com/x) and [the web](https://example.org)."
+    p
+      link "rtr://example.com/" "pinned link" site=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    form action="/settings"
+      field text name=title label="Title" value="x" placeholder="Name it" required
+      field number name=count label="Count"
+      field choice name=size label="Size"
+        option "s" "Small"
+        option "l" "Large"
+      field toggle name=alerts label="Alerts" checked
+      field date name=day label="Day" disabled
+      field file name=upload label="File"
+      field password name=pw label="Password"
+      field multiline name=notes label="Notes"
+      button "Save" kind=submit name=save value=1
+      button "Preview" kind=action name=preview
+    slot id=clock
+    canvas id=chart width=400 height=200
+  section footer
+    p "Footer"
