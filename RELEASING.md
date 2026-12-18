@@ -30,9 +30,10 @@ gh workflow run release.yml --ref main
 ```
 
 (Or trigger **Actions → Release → Run workflow** on `main` in the GitHub UI.) Manual runs always execute in
-dry-run mode: they run CI, build every binary and firmware image and upload them as workflow artifacts, and
-verify all six crates in dependency order with `cargo publish --dry-run --workspace`, while skipping the tag
-and changelog checks, GitHub release creation, and real crates.io publishing.
+dry-run mode: they build every binary and firmware image and upload them as workflow artifacts, and verify
+all six crates in dependency order with `cargo publish --dry-run --workspace`, while skipping the tag and
+changelog checks, GitHub release creation, and real crates.io publishing. Full CI is skipped by default on
+dry runs (since CI already runs on `main`; pass `-f run_ci=true` to include it).
 
 ## Steps
 

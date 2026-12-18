@@ -5,9 +5,11 @@ name: Release
 # section as its notes, attaches `kin` binaries and firmware images, and publishes the crates to
 # crates.io.
 #
-# Manual runs (`workflow_dispatch`) are always a dry run: they run CI, every binary and firmware
-# build (uploading them as workflow artifacts), and `cargo publish --dry-run` for all crates in
+# Manual runs (`workflow_dispatch`) are always a dry run: they run every binary and firmware
+# build (uploading them as workflow artifacts) and `cargo publish --dry-run` for all crates in
 # dependency order, without creating a GitHub release, checking a tag, or publishing to crates.io.
+# Full CI is skipped on dry runs by default (pass `run_ci=true` to include it) since CI already
+# runs on `main`.
 on:
   push:
     tags: ["v[0-9]+.[0-9]+.[0-9]+*"]
@@ -17,6 +19,10 @@ on:
         description: "Dry run only (builds all artifacts and runs cargo publish --dry-run; publishes nothing)"
         type: boolean
         default: true
+      run_ci:
+        description: "Also run full CI before the dry-run release builds"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -56,6 +62,7 @@ jobs:
 
   ci:
     needs: check
+    if: needs.check.outputs.dry_run != 'true' || inputs.run_ci
     uses: ./.github/workflows/ci.yml
 
   github-release:
@@ -81,7 +88,7 @@ jobs:
   binaries:
     name: Binary (${{ matrix.target }})
     needs: [check, ci, github-release]
-    if: ${{ always() && needs.check.result == 'success' && needs.ci.result == 'success' && (needs.github-release.result == 'success' || (needs.check.outputs.dry_run == 'true' && needs.github-release.result == 'skipped')) }}
+    if: ${{ always() && needs.check.result == 'success' && (needs.ci.result == 'success' || (needs.check.outputs.dry_run == 'true' && needs.ci.result == 'skipped')) && (needs.github-release.result == 'success' || (needs.check.outputs.dry_run == 'true' && needs.github-release.result == 'skipped')) }}
     strategy:
       fail-fast: false
       matrix:
@@ -159,7 +166,7 @@ jobs:
   binary-freebsd:
     name: Binary (x86_64-unknown-freebsd)
     needs: [check, ci, github-release]
-    if: ${{ always() && needs.check.result == 'success' && needs.ci.result == 'success' && (needs.github-release.result == 'success' || (needs.check.outputs.dry_run == 'true' && needs.github-release.result == 'skipped')) }}
+    if: ${{ always() && needs.check.result == 'success' && (needs.ci.result == 'success' || (needs.check.outputs.dry_run == 'true' && needs.ci.result == 'skipped')) && (needs.github-release.result == 'success' || (needs.check.outputs.dry_run == 'true' && needs.github-release.result == 'skipped')) }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -212,7 +219,7 @@ jobs:
   binary-windows:
     name: Binary (x86_64-pc-windows-msvc)
     needs: [check, ci, github-release]
-    if: ${{ always() && needs.check.result == 'success' && needs.ci.result == 'success' && (needs.github-release.result == 'success' || (needs.check.outputs.dry_run == 'true' && needs.github-release.result == 'skipped')) }}
+    if: ${{ always() && needs.check.result == 'success' && (needs.ci.result == 'success' || (needs.check.outputs.dry_run == 'true' && needs.ci.result == 'skipped')) && (needs.github-release.result == 'success' || (needs.check.outputs.dry_run == 'true' && needs.github-release.result == 'skipped')) }}
     runs-on: windows-latest
     permissions:
       contents: write
@@ -257,7 +264,7 @@ jobs:
   firmware:
     name: Firmware (${{ matrix.board }})
     needs: [check, ci, github-release]
-    if: ${{ always() && needs.check.result == 'success' && needs.ci.result == 'success' && (needs.github-release.result == 'success' || (needs.check.outputs.dry_run == 'true' && needs.github-release.result == 'skipped')) }}
+    if: ${{ always() && needs.check.result == 'success' && (needs.ci.result == 'success' || (needs.check.outputs.dry_run == 'true' && needs.ci.result == 'skipped')) && (needs.github-release.result == 'success' || (needs.check.outputs.dry_run == 'true' && needs.github-release.result == 'skipped')) }}
     strategy:
       fail-fast: false
       matrix:
@@ -351,7 +358,7 @@ jobs:
   publish:
     name: Publish to crates.io
     needs: [check, ci, github-release]
-    if: ${{ always() && needs.check.result == 'success' && needs.ci.result == 'success' && (needs.github-release.result == 'success' || (needs.check.outputs.dry_run == 'true' && needs.github-release.result == 'skipped')) }}
+    if: ${{ always() && needs.check.result == 'success' && (needs.ci.result == 'success' || (needs.check.outputs.dry_run == 'true' && needs.ci.result == 'skipped')) && (needs.github-release.result == 'success' || (needs.check.outputs.dry_run == 'true' && needs.github-release.result == 'skipped')) }}
     runs-on: ubuntu-latest
     permissions:
       id-token: write
