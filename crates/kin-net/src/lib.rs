@@ -44,19 +44,35 @@ pub mod rng;
 pub mod time;
 pub mod wire;
 
+// Internal: used by other Kin crates and tests, not part of the stable API.
+#[doc(hidden)]
 pub mod announce;
 pub mod area;
+// Internal: used by other Kin crates and tests, not part of the stable API.
+#[doc(hidden)]
 pub mod chain;
+// Internal: used by other Kin crates and tests, not part of the stable API.
+#[doc(hidden)]
 #[cfg(feature = "dht")]
 pub mod dht;
 pub mod fw;
 pub mod identity;
 pub mod node;
+// Internal: used by other Kin crates and tests, not part of the stable API.
+#[doc(hidden)]
 pub mod noise;
+// Internal: used by other Kin crates and tests, not part of the stable API.
+#[doc(hidden)]
 pub mod path_seg;
+// Internal: used by other Kin crates and tests, not part of the stable API.
+#[doc(hidden)]
 #[cfg(feature = "alloc")]
 pub mod pqrec;
+// Internal: used by other Kin crates and tests, not part of the stable API.
+#[doc(hidden)]
 pub mod relay;
+// Internal: used by other Kin crates and tests, not part of the stable API.
+#[doc(hidden)]
 pub mod session;
 pub mod stream;
 mod zero_opt;

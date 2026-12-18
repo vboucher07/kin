@@ -127,7 +127,7 @@ impl Fe {
     }
 
     /// Encodes the canonical representative in `[0, p)` as 32 little-endian bytes (top bit 0).
-    pub fn to_bytes(&self) -> [u8; 32] {
+    pub fn to_bytes(self) -> [u8; 32] {
         // Reduced limbs mean value < (2^51 + 2^18)·(1 + 2^51 + ... + 2^204) < 2^255 + 2^223 < 2p.
         let mut l = weak_reduce(self.0).0;
 

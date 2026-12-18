@@ -30,6 +30,8 @@
 #[cfg(any(test, feature = "std"))]
 extern crate std;
 
+// Internal: used by other Kin crates and tests, not part of the stable API.
+#[doc(hidden)]
 pub mod util;
 
 pub mod blake2s;
@@ -45,11 +47,13 @@ pub mod chacha20;
 pub mod poly1305;
 
 pub mod ed25519;
-pub mod field25519;
+pub(crate) mod field25519;
 pub mod hash_chain;
 pub mod lms;
 pub mod ml_dsa;
 pub mod ml_kem;
+// Internal: used by other Kin crates and tests, not part of the stable API.
+#[doc(hidden)]
 #[cfg(feature = "verify-memo")]
 pub mod verify_memo;
 pub mod x25519;

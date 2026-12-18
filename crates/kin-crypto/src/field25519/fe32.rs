@@ -86,7 +86,7 @@ impl Fe {
         clippy::wrong_self_convention,
         reason = "same signature as the exported 64-bit backend"
     )]
-    pub fn to_bytes(&self) -> [u8; 32] {
+    pub fn to_bytes(self) -> [u8; 32] {
         // After carrying, |value| is a little over 2^254 at most, so value ∈ (-p, p).
         let mut h = carry(self.0.map(i64::from)).0;
 
