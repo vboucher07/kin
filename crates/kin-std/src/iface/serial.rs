@@ -55,21 +55,31 @@ pub(crate) struct SerialIface {
 
 /// Puts `device` in raw mode at `baud` (module docs).
 pub fn configure_port(device: &Path, baud: u32) -> io::Result<()> {
-    let out = Command::new("stty")
-        .arg("-F")
-        .arg(device)
-        .args([
-            &baud.to_string(),
-            "raw",
-            "-echo",
-            "-echoe",
-            "-echok",
-            "-crtscts",
-        ])
-        .args([
-            "-ixon", "-ixoff", "-hupcl", "clocal", "min", "0", "time", "1",
-        ])
-        .output()?;
+    let baud_str = baud.to_string();
+    let mut cmd = Command::new("stty");
+    #[cfg(target_os = "macos")]
+    {
+        cmd.arg("-f").arg(device);
+        // macOS `stty` only accepts standard POSIX speeds up to 230400; higher speeds are applied
+        // via `IOSSIOSPEED` after opening the port.
+        if baud <= 230_400 {
+            cmd.arg(&baud_str);
+        }
+        cmd.args([
+            "raw", "-echo", "-echoe", "-echok", "-ixon", "-ixoff", "-hupcl", "clocal", "min", "0",
+            "time", "1",
+        ]);
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        cmd.arg("-F")
+            .arg(device)
+            .args([&baud_str, "raw", "-echo", "-echoe", "-echok", "-crtscts"])
+            .args([
+                "-ixon", "-ixoff", "-hupcl", "clocal", "min", "0", "time", "1",
+            ]);
+    }
+    let out = cmd.output()?;
     if out.status.success() {
         Ok(())
     } else {
@@ -87,6 +97,10 @@ impl SerialIface {
     pub(crate) fn new(device: &Path, baud: u32) -> io::Result<Self> {
         configure_port(device, baud)?;
         let port = OpenOptions::new().read(true).write(true).open(device)?;
+        #[cfg(target_os = "macos")]
+        if baud > 230_400 {
+            crate::sys::macos::set_serial_baud(&port, baud)?;
+        }
         let (tx, rx) = mpsc::sync_channel(WRITE_QUEUE);
         Ok(SerialIface {
             device: device.to_path_buf(),

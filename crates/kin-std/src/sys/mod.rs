@@ -43,6 +43,8 @@ use std::time::Duration;
     )
 ))]
 mod linux;
+#[cfg(target_os = "macos")]
+pub(crate) mod macos;
 mod portable;
 
 /// Makes a dead TCP connection fail within seconds instead of the kernel's ~15 minutes, so a
@@ -73,16 +75,25 @@ pub(crate) fn tcp_liveness(
         let secs = |d: Duration| u32::try_from(d.as_secs()).unwrap_or(u32::MAX).max(1);
         linux::tcp_liveness(s, ms, secs(idle), secs(interval), count)
     }
-    #[cfg(not(all(
-        target_os = "linux",
-        any(
-            target_pointer_width = "64",
-            all(
-                target_pointer_width = "32",
-                target_endian = "little",
-                target_env = "musl"
+    #[cfg(target_os = "macos")]
+    {
+        let ms = u32::try_from(user_timeout.as_millis()).unwrap_or(u32::MAX);
+        let secs = |d: Duration| u32::try_from(d.as_secs()).unwrap_or(u32::MAX).max(1);
+        macos::tcp_liveness(s, ms, secs(idle), secs(interval), count)
+    }
+    #[cfg(not(any(
+        all(
+            target_os = "linux",
+            any(
+                target_pointer_width = "64",
+                all(
+                    target_pointer_width = "32",
+                    target_endian = "little",
+                    target_env = "musl"
+                )
             )
-        )
+        ),
+        target_os = "macos"
     )))]
     {
         let _ = (s, user_timeout, idle, interval, count);
@@ -91,7 +102,7 @@ pub(crate) fn tcp_liveness(
 }
 
 /// A UDP socket on `addr` that other sockets can bind too (`SO_REUSEADDR` + `SO_REUSEPORT` on
-/// Linux), for the LAN discovery port; a plain bind elsewhere.
+/// Linux and macOS), for the LAN discovery port; a plain bind elsewhere.
 pub(crate) fn udp_bind_shared(addr: SocketAddr) -> io::Result<UdpSocket> {
     #[cfg(all(
         target_os = "linux",
@@ -107,16 +118,23 @@ pub(crate) fn udp_bind_shared(addr: SocketAddr) -> io::Result<UdpSocket> {
     {
         linux::udp_bind_shared(addr)
     }
-    #[cfg(not(all(
-        target_os = "linux",
-        any(
-            target_pointer_width = "64",
-            all(
-                target_pointer_width = "32",
-                target_endian = "little",
-                target_env = "musl"
+    #[cfg(target_os = "macos")]
+    {
+        macos::udp_bind_shared(addr)
+    }
+    #[cfg(not(any(
+        all(
+            target_os = "linux",
+            any(
+                target_pointer_width = "64",
+                all(
+                    target_pointer_width = "32",
+                    target_endian = "little",
+                    target_env = "musl"
+                )
             )
-        )
+        ),
+        target_os = "macos"
     )))]
     {
         UdpSocket::bind(addr)
@@ -169,7 +187,7 @@ pub(crate) fn l2cap_connect(
     }
 }
 
-/// Opens a Linux TUN device (`IFF_TUN | IFF_NO_PI`, docs/milestone-5.5.md §8).
+/// Opens a TUN device (`IFF_TUN | IFF_NO_PI` on Linux, `utun` on macOS).
 /// Returns the open device file and its kernel-assigned interface name.
 pub(crate) fn tun_open(name: &str) -> io::Result<(std::fs::File, String)> {
     #[cfg(all(
@@ -186,22 +204,29 @@ pub(crate) fn tun_open(name: &str) -> io::Result<(std::fs::File, String)> {
     {
         linux::tun_open(name)
     }
-    #[cfg(not(all(
-        target_os = "linux",
-        any(
-            target_pointer_width = "64",
-            all(
-                target_pointer_width = "32",
-                target_endian = "little",
-                target_env = "musl"
+    #[cfg(target_os = "macos")]
+    {
+        macos::tun_open(name)
+    }
+    #[cfg(not(any(
+        all(
+            target_os = "linux",
+            any(
+                target_pointer_width = "64",
+                all(
+                    target_pointer_width = "32",
+                    target_endian = "little",
+                    target_env = "musl"
+                )
             )
-        )
+        ),
+        target_os = "macos"
     )))]
     {
         let _ = name;
         Err(io::Error::new(
             io::ErrorKind::Unsupported,
-            "TUN interfaces are only supported on Linux",
+            "TUN interfaces are only supported on Linux and macOS",
         ))
     }
 }
@@ -410,16 +435,24 @@ impl BatchSocket {
         linux::set_buffer_size(&self.socket, recv, bytes).map(Some)
     }
 
-    #[cfg(not(all(
-        target_os = "linux",
-        any(
-            target_pointer_width = "64",
-            all(
-                target_pointer_width = "32",
-                target_endian = "little",
-                target_env = "musl"
+    #[cfg(target_os = "macos")]
+    fn set_buffer_size(&self, recv: bool, bytes: usize) -> io::Result<Option<usize>> {
+        macos::set_buffer_size(&self.socket, recv, bytes).map(Some)
+    }
+
+    #[cfg(not(any(
+        all(
+            target_os = "linux",
+            any(
+                target_pointer_width = "64",
+                all(
+                    target_pointer_width = "32",
+                    target_endian = "little",
+                    target_env = "musl"
+                )
             )
-        )
+        ),
+        target_os = "macos"
     )))]
     fn set_buffer_size(&self, _recv: bool, _bytes: usize) -> io::Result<Option<usize>> {
         Ok(None)
@@ -519,6 +552,7 @@ impl BatchSocket {
                 "GRO is enabled: receive slots must be at least GRO_SLOT_SIZE bytes",
             ));
         }
+        #[allow(unused_mut)]
         let mut dontwait = timeout == Some(Duration::ZERO);
         #[cfg(all(
             target_os = "linux",
@@ -829,9 +863,8 @@ impl PollFd {
     }
 }
 
-/// Waits up to `timeout` until one of `fds` is ready (`ppoll`), sets their `ready` flags and
-/// returns how many are; 0 on timeout or `EINTR`. Linux only for now (`Unsupported`
-/// elsewhere); used by the local daemon.
+/// Waits up to `timeout` until one of `fds` is ready (`ppoll` on Linux, `poll` on macOS),
+/// sets their `ready` flags and returns how many are; 0 on timeout or `EINTR`.
 #[cfg(unix)]
 pub fn poll(fds: &mut [PollFd], timeout: Duration) -> io::Result<usize> {
     #[cfg(all(
@@ -848,16 +881,23 @@ pub fn poll(fds: &mut [PollFd], timeout: Duration) -> io::Result<usize> {
     {
         linux::poll(fds, timeout)
     }
-    #[cfg(not(all(
-        target_os = "linux",
-        any(
-            target_pointer_width = "64",
-            all(
-                target_pointer_width = "32",
-                target_endian = "little",
-                target_env = "musl"
+    #[cfg(target_os = "macos")]
+    {
+        macos::poll(fds, timeout)
+    }
+    #[cfg(not(any(
+        all(
+            target_os = "linux",
+            any(
+                target_pointer_width = "64",
+                all(
+                    target_pointer_width = "32",
+                    target_endian = "little",
+                    target_env = "musl"
+                )
             )
-        )
+        ),
+        target_os = "macos"
     )))]
     {
         let _ = (fds, timeout);

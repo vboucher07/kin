@@ -191,14 +191,37 @@ jobs:
           ! readelf -l "target/${{ matrix.target }}/release/kin" | grep -q INTERP
           "${{ matrix.qemu }}" "target/${{ matrix.target }}/release/kin" --version
 
+  macos:
+    name: macOS (aarch64 & x86_64)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: macos
+      - name: Workspace tests (release, aarch64-apple-darwin)
+        run: cargo test --workspace --exclude kintv --release --locked
+      - name: Workspace clippy (aarch64-apple-darwin)
+        run: cargo clippy --workspace --exclude kintv --all-targets --locked -- -D warnings
+      - name: Build x86_64-apple-darwin binary and check tests
+        run: |
+          cargo build --release --locked -p kin-cli --target x86_64-apple-darwin
+          cargo check --workspace --exclude kintv --all-targets --locked --target x86_64-apple-darwin
+          file target/x86_64-apple-darwin/release/kin | grep -q 'x86_64'
+
   # The single required status check for branch protection: passes only when every job above passed.
   ci-ok:
     name: CI passed
     if: always()
-    needs: [fmt, rust, msrv, docs, firmware, cross]
+    needs: [fmt, rust, msrv, docs, firmware, cross, macos]
     runs-on: ubuntu-latest
     steps:
       - run: |
           [ "${{ needs.fmt.result }}" = success ] && [ "${{ needs.rust.result }}" = success ] \
             && [ "${{ needs.msrv.result }}" = success ] && [ "${{ needs.docs.result }}" = success ] \
-            && [ "${{ needs.firmware.result }}" = success ] && [ "${{ needs.cross.result }}" = success ]
+            && [ "${{ needs.firmware.result }}" = success ] && [ "${{ needs.cross.result }}" = success ] \
+            && [ "${{ needs.macos.result }}" = success ]

@@ -183,18 +183,25 @@ fn server_on_udp_and_tcp() {
 
 #[test]
 fn two_udp_sockets() {
-    // 127.0.0.2 is loopback too on Linux.
+    // Linux routes all of 127.0.0.0/8 on loopback; macOS only configures 127.0.0.1 by default,
+    // so use a second ephemeral port on 127.0.0.1 there.
+    let ip2 = if cfg!(target_os = "linux") {
+        [127, 0, 0, 2]
+    } else {
+        [127, 0, 0, 1]
+    };
     let c1 = bind(6, 1, vec![udp("u", [127, 0, 0, 1], Vec::new())]);
-    let c2 = bind(7, 1, vec![udp("u", [127, 0, 0, 2], Vec::new())]);
+    let c2 = bind(7, 1, vec![udp("u", ip2, Vec::new())]);
     let srv = bind(
         8,
         1,
         vec![
             udp("a", [127, 0, 0, 1], vec![local(&c1, 0)]),
-            udp("b", [127, 0, 0, 2], vec![local(&c2, 0)]),
+            udp("b", ip2, vec![local(&c2, 0)]),
         ],
     );
     let (a, b) = (local(&srv, 0), local(&srv, 1));
+    assert_ne!(a, b);
     let dest = srv.add_destination(APP).unwrap();
     srv.announce_every(&dest, b"", Duration::from_millis(100))
         .unwrap();

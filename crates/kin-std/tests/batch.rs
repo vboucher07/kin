@@ -253,20 +253,22 @@ fn error_mid_batch_is_reported_not_lost() {
         let tx = sock(cfg);
         let rx = sock(cfg);
         let good = rx.local_addr().unwrap();
-        let port0: SocketAddr = "127.0.0.1:0".parse().unwrap(); // EINVAL
+        let port0: SocketAddr = "127.0.0.1:0".parse().unwrap(); // EINVAL on Linux
         let v6: SocketAddr = "[::1]:9".parse().unwrap(); // EAFNOSUPPORT on an IPv4 socket
+        // BSD/macOS allow UDP sendto port 0, so use an IPv6 destination on an IPv4 socket there.
+        let bad_first = if cfg!(target_os = "linux") { port0 } else { v6 };
         let ps: Vec<_> = (0..9).map(|i| payload(i, 800)).collect();
-        let dests = [good, good, good, port0, port0, good, v6, good, good];
+        let dests = [good, good, good, bad_first, bad_first, good, v6, good, good];
         let txs: Vec<_> = ps
             .iter()
             .zip(dests)
             .map(|(p, d)| Transmit::new(d, p))
             .collect();
         assert_eq!(tx.send_batch(&txs).unwrap(), 3, "{cfg:?}");
-        assert_eq!(
-            tx.send_batch(&txs[3..]).unwrap_err().kind(),
-            io::ErrorKind::InvalidInput
-        );
+        let err = tx.send_batch(&txs[3..]).unwrap_err();
+        if cfg!(target_os = "linux") {
+            assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+        }
         let errors = send_all(&tx, &txs[3..]);
         let idx: Vec<_> = errors.iter().map(|e| e.0 + 3).collect();
         assert_eq!(idx, [3, 4, 6], "{cfg:?}");

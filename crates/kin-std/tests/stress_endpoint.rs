@@ -56,6 +56,7 @@ fn pattern(tag: u64, len: usize) -> Vec<u8> {
 
 fn fds() -> usize {
     std::fs::read_dir("/proc/self/fd")
+        .or_else(|_| std::fs::read_dir("/dev/fd"))
         .map(|d| d.count())
         .unwrap_or(0)
 }
