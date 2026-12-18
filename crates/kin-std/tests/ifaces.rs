@@ -831,7 +831,10 @@ fn hole_punch_moves_the_session_off_the_relay() {
     });
     let t0 = std::time::Instant::now();
     let conn = client.connect(&dest.address, T).unwrap();
-    assert_eq!(conn.info().unwrap().remote, Some(at));
+    // The session starts through the relay; on a fast machine the punch may already have moved it.
+    // The client only knows the relay's address, so the server's address here also means it punched.
+    let first = conn.info().unwrap().remote;
+    assert!(first == Some(at) || first == Some(srv_at), "{first:?}");
     let mut s = conn.open_stream().unwrap();
     let mut b = [0u8; 1];
     let end = t0 + T;
