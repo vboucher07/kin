@@ -24,7 +24,61 @@
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{self, BufWriter, Read, Write};
+#[cfg(unix)]
 use std::os::unix::fs::FileExt;
+#[cfg(windows)]
+use std::os::windows::fs::FileExt;
+
+#[allow(unused_mut)]
+fn read_exact_at(file: &File, mut buf: &mut [u8], mut offset: u64) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        file.read_exact_at(buf, offset)
+    }
+    #[cfg(windows)]
+    {
+        while !buf.is_empty() {
+            match file.seek_read(buf, offset) {
+                Ok(0) => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::UnexpectedEof,
+                        "failed to fill whole buffer",
+                    ));
+                }
+                Ok(n) => {
+                    buf = &mut buf[n..];
+                    offset += n as u64;
+                }
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(())
+    }
+}
+
+#[allow(unused_mut)]
+fn write_all_at(file: &File, mut buf: &[u8], mut offset: u64) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        file.write_all_at(buf, offset)
+    }
+    #[cfg(windows)]
+    {
+        while !buf.is_empty() {
+            match file.seek_write(buf, offset) {
+                Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
+                Ok(n) => {
+                    buf = &buf[n..];
+                    offset += n as u64;
+                }
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(())
+    }
+}
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -201,8 +255,7 @@ fn send_v1(c: &Connection, file: &File, size: u64, header: &[u8], sent: &AtomicU
     let mut off = 0u64;
     while off < size {
         let want = ((size - off) as usize).min(buf.len());
-        file.read_exact_at(&mut buf[..want], off)
-            .map_err(|e| format!("read: {e}"))?;
+        read_exact_at(file, &mut buf[..want], off).map_err(|e| format!("read: {e}"))?;
         s.write_all(&buf[..want]).map_err(stream_err)?;
         off += want as u64;
         sent.fetch_add(want as u64, Ordering::Relaxed);
@@ -235,8 +288,7 @@ fn send_v2(
         let mut off = i * chunk;
         while off < end {
             let want = ((end - off) as usize).min(buf.len());
-            file.read_exact_at(&mut buf[..want], off)
-                .map_err(|e| format!("read: {e}"))?;
+            read_exact_at(file, &mut buf[..want], off).map_err(|e| format!("read: {e}"))?;
             s.write_all(&buf[..want]).map_err(stream_err)?;
             off += want as u64;
             sent.fetch_add(want as u64, Ordering::Relaxed);
@@ -568,10 +620,7 @@ impl Part {
                 continue;
             }
             let take = (self.left as usize).min(b.len());
-            self.t
-                .file
-                .write_all_at(&b[..take], self.at)
-                .map_err(|e| format!("write: {e}"))?;
+            write_all_at(&self.t.file, &b[..take], self.at).map_err(|e| format!("write: {e}"))?;
             self.at += take as u64;
             self.left -= take as u64;
             b = &b[take..];

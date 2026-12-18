@@ -7,6 +7,7 @@
 //! period.
 
 use std::collections::{HashMap, VecDeque};
+#[cfg(unix)]
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::net::Ipv6Addr;
@@ -82,19 +83,31 @@ pub fn parse_ipv6_addrs(pkt: &[u8]) -> Option<(Ipv6Addr, Ipv6Addr)> {
     Some((Ipv6Addr::from(src), Ipv6Addr::from(dst)))
 }
 
-/// A Linux TUN interface (`IFF_TUN | IFF_NO_PI`), carrying one raw IP packet per read/write.
+/// A TUN interface (`IFF_TUN | IFF_NO_PI` on Linux, `utun` on macOS, `/dev/tun` on FreeBSD,
+/// Wintun on Windows), carrying one raw IPv6 packet per read/write.
 #[derive(Debug)]
 pub struct TunDevice {
+    #[cfg(unix)]
     file: File,
+    #[cfg(windows)]
+    dev: sys::windows::WintunDevice,
     name: String,
 }
 
 impl TunDevice {
     /// Opens (or attaches to) a TUN device named `name` (empty string lets the kernel pick
-    /// one). Needs `CAP_NET_ADMIN` / root on Linux.
+    /// one). Needs `CAP_NET_ADMIN` / root on Unix or Administrator + `wintun.dll` on Windows.
     pub fn open(name: &str) -> io::Result<Self> {
-        let (file, name) = sys::tun_open(name)?;
-        Ok(Self { file, name })
+        #[cfg(unix)]
+        {
+            let (file, name) = sys::tun_open(name)?;
+            Ok(Self { file, name })
+        }
+        #[cfg(windows)]
+        {
+            let (dev, name) = sys::windows::WintunDevice::open(name)?;
+            Ok(Self { dev, name })
+        }
     }
 
     /// The kernel interface name (e.g. `"kin0"`).
@@ -102,19 +115,71 @@ impl TunDevice {
         &self.name
     }
 
-    /// Clones the underlying file descriptor so one thread can read while others write.
+    /// Clones the underlying handle so one thread can read while others write.
     pub fn try_clone(&self) -> io::Result<Self> {
-        Ok(Self {
-            file: self.file.try_clone()?,
-            name: self.name.clone(),
-        })
+        #[cfg(unix)]
+        {
+            Ok(Self {
+                file: self.file.try_clone()?,
+                name: self.name.clone(),
+            })
+        }
+        #[cfg(windows)]
+        {
+            Ok(Self {
+                dev: self.dev.clone(),
+                name: self.name.clone(),
+            })
+        }
     }
 
     /// Configures the TUN device with MTU `mtu`, brings the link up, and assigns `<ip>/8` so
     /// the kernel routes `fd00::/8` into this TUN.
     pub fn configure(&self, ip: Ipv6Addr, mtu: u16) -> io::Result<()> {
         let mtu_str = mtu.to_string();
-        #[cfg(target_os = "macos")]
+        #[cfg(windows)]
+        {
+            let mtu_arg = format!("mtu={mtu_str}");
+            let addr_arg = format!("{ip}/8");
+            run_cmd(
+                "netsh",
+                &[
+                    "interface",
+                    "ipv6",
+                    "set",
+                    "subinterface",
+                    &self.name,
+                    &mtu_arg,
+                    "store=active",
+                ],
+            )?;
+            let _ = run_cmd(
+                "netsh",
+                &[
+                    "interface",
+                    "ipv6",
+                    "add",
+                    "address",
+                    &self.name,
+                    &addr_arg,
+                    "store=active",
+                ],
+            );
+            let _ = run_cmd(
+                "netsh",
+                &[
+                    "interface",
+                    "ipv6",
+                    "add",
+                    "route",
+                    "fd00::/8",
+                    &self.name,
+                    "store=active",
+                ],
+            );
+            Ok(())
+        }
+        #[cfg(any(target_os = "macos", target_os = "freebsd"))]
         {
             let ip_str = ip.to_string();
             run_cmd(
@@ -150,7 +215,7 @@ impl TunDevice {
             }
             Ok(())
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(all(unix, not(any(target_os = "macos", target_os = "freebsd"))))]
         {
             run_cmd(
                 "ip",
@@ -178,25 +243,42 @@ fn run_cmd(prog: &str, args: &[&str]) -> io::Result<()> {
     }
 }
 
+#[cfg(any(target_os = "macos", target_os = "freebsd"))]
+const BSD_TUN_AF_INET6: [u8; 4] = {
+    #[cfg(target_os = "macos")]
+    {
+        sys::macos::UTUN_AF_INET6
+    }
+    #[cfg(target_os = "freebsd")]
+    {
+        sys::freebsd::TUN_AF_INET6
+    }
+};
+
 impl Read for TunDevice {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        #[cfg(target_os = "macos")]
+        #[cfg(windows)]
         {
-            // macOS utun prepends a 4-byte big-endian address-family header (`AF_INET6`).
+            self.dev.read(buf)
+        }
+        #[cfg(any(target_os = "macos", target_os = "freebsd"))]
+        {
+            // macOS `utun` and FreeBSD `tun` (with `TUNSIFHEAD`) prepend a 4-byte big-endian
+            // address-family header (`AF_INET6`).
             let mut raw = [0u8; 2052];
             let limit = buf.len().saturating_add(4).min(raw.len());
             let n = self.file.read(&mut raw[..limit])?;
             if n == 0 {
                 return Ok(0);
             }
-            if n < 4 || raw[..4] != sys::macos::UTUN_AF_INET6 {
+            if n < 4 || raw[..4] != BSD_TUN_AF_INET6 {
                 return Err(io::Error::from(io::ErrorKind::WouldBlock));
             }
             let pay = n - 4;
             buf[..pay].copy_from_slice(&raw[4..n]);
             Ok(pay)
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(all(unix, not(any(target_os = "macos", target_os = "freebsd"))))]
         {
             self.file.read(buf)
         }
@@ -205,28 +287,39 @@ impl Read for TunDevice {
 
 impl Write for TunDevice {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        #[cfg(target_os = "macos")]
+        #[cfg(windows)]
+        {
+            self.dev.write(buf)
+        }
+        #[cfg(any(target_os = "macos", target_os = "freebsd"))]
         {
             let mut raw = [0u8; 2052];
             if buf.len() + 4 > raw.len() {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidInput,
-                    "IPv6 packet exceeds utun write buffer",
+                    "IPv6 packet exceeds TUN write buffer",
                 ));
             }
-            raw[..4].copy_from_slice(&sys::macos::UTUN_AF_INET6);
+            raw[..4].copy_from_slice(&BSD_TUN_AF_INET6);
             raw[4..4 + buf.len()].copy_from_slice(buf);
             let n = self.file.write(&raw[..4 + buf.len()])?;
             Ok(n.saturating_sub(4))
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(all(unix, not(any(target_os = "macos", target_os = "freebsd"))))]
         {
             self.file.write(buf)
         }
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        self.file.flush()
+        #[cfg(windows)]
+        {
+            self.dev.flush()
+        }
+        #[cfg(unix)]
+        {
+            self.file.flush()
+        }
     }
 }
 

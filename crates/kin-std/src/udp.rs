@@ -26,6 +26,8 @@ impl UdpInterface {
     /// Binds to `addr` and enables broadcast.
     pub fn bind(addr: SocketAddr) -> io::Result<Self> {
         let socket = UdpSocket::bind(addr)?;
+        #[cfg(windows)]
+        crate::sys::windows::disable_udp_connreset(&socket);
         socket.set_broadcast(true)?;
         Ok(Self {
             socket,

@@ -180,8 +180,10 @@ fn timeouts_and_try() {
     ss.read_exact(&mut got).unwrap();
     assert_eq!(&got, b"ping");
     // The fd exists and clear_ready doesn't block.
+    #[cfg(unix)]
     assert!(conn.ready_fd().unwrap() >= 0);
     conn.clear_ready();
+    #[cfg(unix)]
     assert!(srv.ready_fd().unwrap() >= 0);
     srv.clear_ready();
 }

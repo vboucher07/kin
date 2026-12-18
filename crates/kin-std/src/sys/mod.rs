@@ -31,6 +31,8 @@ use std::net::{SocketAddr, UdpSocket};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
+#[cfg(target_os = "freebsd")]
+pub(crate) mod freebsd;
 #[cfg(all(
     target_os = "linux",
     any(
@@ -46,6 +48,20 @@ mod linux;
 #[cfg(target_os = "macos")]
 pub(crate) mod macos;
 mod portable;
+#[cfg(windows)]
+pub(crate) mod windows;
+
+/// Platform handle accepted by [`poll`] (`RawFd` on Unix, `RawSocket` on Windows).
+#[cfg(unix)]
+pub type PollHandle = std::os::fd::RawFd;
+/// Platform handle accepted by [`poll`] (`RawFd` on Unix, `RawSocket` on Windows).
+#[cfg(windows)]
+pub type PollHandle = std::os::windows::io::RawSocket;
+
+#[cfg(unix)]
+pub(crate) const INVALID_POLL_HANDLE: PollHandle = -1;
+#[cfg(windows)]
+pub(crate) const INVALID_POLL_HANDLE: PollHandle = u64::MAX;
 
 /// Makes a dead TCP connection fail within seconds instead of the kernel's ~15 minutes, so a
 /// TCP interface reconnects while sessions over it can still repair (docs/milestone-4.md §1):
@@ -81,6 +97,18 @@ pub(crate) fn tcp_liveness(
         let secs = |d: Duration| u32::try_from(d.as_secs()).unwrap_or(u32::MAX).max(1);
         macos::tcp_liveness(s, ms, secs(idle), secs(interval), count)
     }
+    #[cfg(target_os = "freebsd")]
+    {
+        let ms = u32::try_from(user_timeout.as_millis()).unwrap_or(u32::MAX);
+        let secs = |d: Duration| u32::try_from(d.as_secs()).unwrap_or(u32::MAX).max(1);
+        freebsd::tcp_liveness(s, ms, secs(idle), secs(interval), count)
+    }
+    #[cfg(windows)]
+    {
+        let ms = u32::try_from(user_timeout.as_millis()).unwrap_or(u32::MAX);
+        let secs = |d: Duration| u32::try_from(d.as_secs()).unwrap_or(u32::MAX).max(1);
+        windows::tcp_liveness(s, ms, secs(idle), secs(interval), count)
+    }
     #[cfg(not(any(
         all(
             target_os = "linux",
@@ -93,7 +121,9 @@ pub(crate) fn tcp_liveness(
                 )
             )
         ),
-        target_os = "macos"
+        target_os = "macos",
+        target_os = "freebsd",
+        windows
     )))]
     {
         let _ = (s, user_timeout, idle, interval, count);
@@ -122,6 +152,14 @@ pub(crate) fn udp_bind_shared(addr: SocketAddr) -> io::Result<UdpSocket> {
     {
         macos::udp_bind_shared(addr)
     }
+    #[cfg(target_os = "freebsd")]
+    {
+        freebsd::udp_bind_shared(addr)
+    }
+    #[cfg(windows)]
+    {
+        windows::udp_bind_shared(addr)
+    }
     #[cfg(not(any(
         all(
             target_os = "linux",
@@ -134,7 +172,9 @@ pub(crate) fn udp_bind_shared(addr: SocketAddr) -> io::Result<UdpSocket> {
                 )
             )
         ),
-        target_os = "macos"
+        target_os = "macos",
+        target_os = "freebsd",
+        windows
     )))]
     {
         UdpSocket::bind(addr)
@@ -187,8 +227,9 @@ pub(crate) fn l2cap_connect(
     }
 }
 
-/// Opens a TUN device (`IFF_TUN | IFF_NO_PI` on Linux, `utun` on macOS).
+/// Opens a TUN device (`IFF_TUN | IFF_NO_PI` on Linux, `utun` on macOS, `/dev/tun` on FreeBSD).
 /// Returns the open device file and its kernel-assigned interface name.
+#[cfg(unix)]
 pub(crate) fn tun_open(name: &str) -> io::Result<(std::fs::File, String)> {
     #[cfg(all(
         target_os = "linux",
@@ -208,6 +249,10 @@ pub(crate) fn tun_open(name: &str) -> io::Result<(std::fs::File, String)> {
     {
         macos::tun_open(name)
     }
+    #[cfg(target_os = "freebsd")]
+    {
+        freebsd::tun_open(name)
+    }
     #[cfg(not(any(
         all(
             target_os = "linux",
@@ -220,13 +265,14 @@ pub(crate) fn tun_open(name: &str) -> io::Result<(std::fs::File, String)> {
                 )
             )
         ),
-        target_os = "macos"
+        target_os = "macos",
+        target_os = "freebsd"
     )))]
     {
         let _ = name;
         Err(io::Error::new(
             io::ErrorKind::Unsupported,
-            "TUN interfaces are only supported on Linux and macOS",
+            "TUN interfaces are only supported on Linux, macOS, and FreeBSD",
         ))
     }
 }
@@ -363,6 +409,8 @@ impl BatchSocket {
 
     /// Wraps `socket`, using the features allowed by `config` that the kernel supports.
     pub fn with_config(socket: UdpSocket, config: Config) -> Self {
+        #[cfg(windows)]
+        windows::disable_udp_connreset(&socket);
         let caps = probe(&socket, config);
         Self {
             socket,
@@ -440,6 +488,16 @@ impl BatchSocket {
         macos::set_buffer_size(&self.socket, recv, bytes).map(Some)
     }
 
+    #[cfg(target_os = "freebsd")]
+    fn set_buffer_size(&self, recv: bool, bytes: usize) -> io::Result<Option<usize>> {
+        freebsd::set_buffer_size(&self.socket, recv, bytes).map(Some)
+    }
+
+    #[cfg(windows)]
+    fn set_buffer_size(&self, recv: bool, bytes: usize) -> io::Result<Option<usize>> {
+        windows::set_buffer_size(&self.socket, recv, bytes).map(Some)
+    }
+
     #[cfg(not(any(
         all(
             target_os = "linux",
@@ -452,7 +510,9 @@ impl BatchSocket {
                 )
             )
         ),
-        target_os = "macos"
+        target_os = "macos",
+        target_os = "freebsd",
+        windows
     )))]
     fn set_buffer_size(&self, _recv: bool, _bytes: usize) -> io::Result<Option<usize>> {
         Ok(None)
@@ -586,6 +646,20 @@ impl BatchSocket {
                     io::ErrorKind::WouldBlock
                         | io::ErrorKind::TimedOut
                         | io::ErrorKind::Interrupted
+                ) =>
+            {
+                Ok(bufs.len())
+            }
+            #[cfg(windows)]
+            Err(e) if e.raw_os_error() == Some(windows::WSAEMSGSIZE) => {
+                bufs.truncated += 1;
+                Ok(bufs.len())
+            }
+            #[cfg(windows)]
+            Err(e)
+                if matches!(
+                    e.raw_os_error(),
+                    Some(windows::WSAECONNRESET | windows::WSAENETRESET)
                 ) =>
             {
                 Ok(bufs.len())
@@ -836,12 +910,33 @@ impl std::os::fd::AsRawFd for Signal {
     }
 }
 
-/// One fd for [`poll`]: what to wait for, and (after the call) whether it is ready.
-#[cfg(unix)]
+#[cfg(windows)]
+impl std::os::windows::io::AsRawSocket for Signal {
+    fn as_raw_socket(&self) -> std::os::windows::io::RawSocket {
+        match &self.inner {
+            SignalInner::Pair { rx, .. } => rx.as_raw_socket(),
+        }
+    }
+}
+
+impl Signal {
+    pub(crate) fn poll_handle(&self) -> PollHandle {
+        #[cfg(unix)]
+        {
+            std::os::fd::AsRawFd::as_raw_fd(self)
+        }
+        #[cfg(windows)]
+        {
+            std::os::windows::io::AsRawSocket::as_raw_socket(self)
+        }
+    }
+}
+
+/// One handle for [`poll`]: what to wait for, and (after the call) whether it is ready.
 #[derive(Debug, Clone, Copy)]
 pub struct PollFd {
-    /// The file descriptor.
-    pub fd: std::os::fd::RawFd,
+    /// The file descriptor (Unix) or socket handle (Windows).
+    pub fd: PollHandle,
     /// Wait until it is readable.
     pub read: bool,
     /// Wait until it is writable.
@@ -850,10 +945,9 @@ pub struct PollFd {
     pub ready: bool,
 }
 
-#[cfg(unix)]
 impl PollFd {
     /// Waits for `fd` to become readable (and writable, if `write`).
-    pub fn new(fd: std::os::fd::RawFd, read: bool, write: bool) -> Self {
+    pub fn new(fd: PollHandle, read: bool, write: bool) -> Self {
         PollFd {
             fd,
             read,
@@ -863,9 +957,9 @@ impl PollFd {
     }
 }
 
-/// Waits up to `timeout` until one of `fds` is ready (`ppoll` on Linux, `poll` on macOS),
-/// sets their `ready` flags and returns how many are; 0 on timeout or `EINTR`.
-#[cfg(unix)]
+/// Waits up to `timeout` until one of `fds` is ready (`ppoll` on Linux, `poll` on macOS/FreeBSD,
+/// `WSAPoll` on Windows), sets their `ready` flags and returns how many are; 0 on timeout or
+/// `EINTR`.
 pub fn poll(fds: &mut [PollFd], timeout: Duration) -> io::Result<usize> {
     #[cfg(all(
         target_os = "linux",
@@ -885,6 +979,14 @@ pub fn poll(fds: &mut [PollFd], timeout: Duration) -> io::Result<usize> {
     {
         macos::poll(fds, timeout)
     }
+    #[cfg(target_os = "freebsd")]
+    {
+        freebsd::poll(fds, timeout)
+    }
+    #[cfg(windows)]
+    {
+        windows::poll(fds, timeout)
+    }
     #[cfg(not(any(
         all(
             target_os = "linux",
@@ -897,7 +999,9 @@ pub fn poll(fds: &mut [PollFd], timeout: Duration) -> io::Result<usize> {
                 )
             )
         ),
-        target_os = "macos"
+        target_os = "macos",
+        target_os = "freebsd",
+        windows
     )))]
     {
         let _ = (fds, timeout);

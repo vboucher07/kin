@@ -380,7 +380,7 @@ mod tests {
     use super::*;
     use crate::web::page::{f, ty};
     use crate::web::wire::Field;
-    use std::os::unix::net::UnixStream;
+    use std::net::{TcpListener, TcpStream};
 
     fn text(id: &str, t: &str) -> Node {
         Node::new(ty::PARAGRAPH)
@@ -474,7 +474,10 @@ mod tests {
     #[test]
     fn subscription_end_to_end() {
         let live = Live::new(Counter(0));
-        let (server, client) = UnixStream::pair().unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let client = TcpStream::connect(addr).unwrap();
+        let (server, _) = listener.accept().unwrap();
         let mut rclient = client.try_clone().unwrap();
         let rd = server.try_clone().unwrap();
         let l = live.clone();

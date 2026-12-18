@@ -1,7 +1,8 @@
-//! Persistent identity seed file (32 bytes, mode 0600).
+//! Persistent identity seed file (32 bytes, owner-only permissions).
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
+#[cfg(unix)]
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
@@ -12,10 +13,16 @@ use crate::rng::OsRng;
 /// Seed length in bytes.
 pub const SEED_LEN: usize = 32;
 
-/// `$XDG_CONFIG_HOME/retirust/identity`, else `$HOME/.config/retirust/identity`.
-/// Returns `None` if neither variable is set to a non-empty value.
+/// Default identity path: `$XDG_CONFIG_HOME/kin/identity` or `$HOME/.config/kin/identity` on
+/// Unix; `%APPDATA%\kin\identity` (or `%LOCALAPPDATA%` / `%USERPROFILE%`) on Windows.
 pub fn default_path() -> Option<PathBuf> {
     let non_empty = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty());
+    #[cfg(windows)]
+    let base = non_empty("APPDATA")
+        .or_else(|| non_empty("LOCALAPPDATA"))
+        .or_else(|| non_empty("USERPROFILE"))
+        .map(PathBuf::from)?;
+    #[cfg(not(windows))]
     let base = match non_empty("XDG_CONFIG_HOME") {
         Some(x) => PathBuf::from(x),
         None => PathBuf::from(non_empty("HOME")?).join(".config"),
@@ -23,11 +30,11 @@ pub fn default_path() -> Option<PathBuf> {
     Some(base.join("kin").join("identity"))
 }
 
-/// Loads the seed at `path`, creating a fresh random one (atomically, mode 0600) if the file does
-/// not exist. Parent directories are created.
+/// Loads the seed at `path`, creating a fresh random one (atomically, owner-only) if the file
+/// does not exist. Parent directories are created.
 ///
 /// Errors (`InvalidData`/`PermissionDenied`) if an existing file is not exactly 32 bytes or is
-/// accessible by group/others.
+/// accessible by other users.
 pub fn load_or_create(path: &Path) -> io::Result<[u8; SEED_LEN]> {
     match load(path) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
@@ -46,11 +53,13 @@ pub fn load_or_create(path: &Path) -> io::Result<[u8; SEED_LEN]> {
     let tmp = path.with_file_name(tmp_name);
     let _ = fs::remove_file(&tmp);
     let written = (|| {
-        let mut f = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&tmp)?;
+        let mut opts = OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        opts.mode(0o600);
+        let mut f = opts.open(&tmp)?;
+        #[cfg(windows)]
+        crate::sys::windows::restrict_file_to_owner(&tmp)?;
         f.write_all(&seed)?;
         f.sync_all()
     })();
@@ -63,20 +72,62 @@ pub fn load_or_create(path: &Path) -> io::Result<[u8; SEED_LEN]> {
     }
 }
 
+/// Restricts `path` so only the current user can access it (mode `0600` on Unix; protected
+/// owner-only DACL on Windows).
+pub fn restrict_private(path: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        fs::set_permissions(path, fs::Permissions::from_mode(0o600))
+    }
+    #[cfg(windows)]
+    {
+        crate::sys::windows::restrict_file_to_owner(path)
+    }
+}
+
+/// Checks that `path` is not accessible to other users (mode `& 0o077 == 0` on Unix; owner-only
+/// DACL on Windows).
+pub fn check_private(path: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        let mode = fs::metadata(path)?.permissions().mode();
+        if mode & 0o077 != 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!(
+                    "{}: file mode {:o} is accessible by group/others; chmod 600",
+                    path.display(),
+                    mode & 0o777
+                ),
+            ));
+        }
+        Ok(())
+    }
+    #[cfg(windows)]
+    {
+        crate::sys::windows::check_file_owner_only(path)
+    }
+}
+
 /// Loads an existing seed, enforcing permissions and size.
 fn load(path: &Path) -> io::Result<[u8; SEED_LEN]> {
     let mut f = File::open(path)?;
-    let mode = f.metadata()?.permissions().mode();
-    if mode & 0o077 != 0 {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            format!(
-                "{}: identity file mode {:o} is accessible by group/others; chmod 600",
-                path.display(),
-                mode & 0o777
-            ),
-        ));
+    #[cfg(unix)]
+    {
+        let mode = f.metadata()?.permissions().mode();
+        if mode & 0o077 != 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!(
+                    "{}: identity file mode {:o} is accessible by group/others; chmod 600",
+                    path.display(),
+                    mode & 0o777
+                ),
+            ));
+        }
     }
+    #[cfg(windows)]
+    crate::sys::windows::check_file_owner_only(path)?;
     let mut data = Vec::new();
     (&mut f).take(SEED_LEN as u64 + 1).read_to_end(&mut data)?;
     <[u8; SEED_LEN]>::try_from(data.as_slice()).map_err(|_| {

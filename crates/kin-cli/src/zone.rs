@@ -1293,65 +1293,69 @@ mod tests {
             "{out:?}"
         );
         // A number: the registry sends a code through the operator's hook; the claimant signs
-        // it back.
-        let ztel = tmp.join("zone-tel");
-        run(&["init", &s(&ztel), "tel.ca", "--key", &s(&ca_key)]).unwrap();
-        let hook = ztel.join("send-code");
-        std::fs::write(
-            &hook,
-            format!("#!/bin/sh\necho \"$3\" > {}\n", s(&tmp.join("code"))),
-        )
-        .unwrap();
+        // it back (uses a POSIX `/bin/sh` hook script).
+        #[cfg(unix)]
         {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let ztel = tmp.join("zone-tel");
+            run(&["init", &s(&ztel), "tel.ca", "--key", &s(&ca_key)]).unwrap();
+            let hook = ztel.join("send-code");
+            std::fs::write(
+                &hook,
+                format!("#!/bin/sh\necho \"$3\" > {}\n", s(&tmp.join("code"))),
+            )
+            .unwrap();
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+            let nf = tmp.join("number.kin");
+            run(&[
+                "claim-sign",
+                "5145551234.tel.ca",
+                "--key",
+                &s(&claimant),
+                "--number",
+                "--out",
+                &s(&nf),
+            ])
+            .unwrap();
+            run(&["submit", &s(&ztel), &s(&nf), "--key", &s(&ca_key)]).unwrap();
+            let code = std::fs::read_to_string(tmp.join("code"))
+                .unwrap()
+                .trim()
+                .to_string();
+            run(&[
+                "claim-sign",
+                "5145551234.tel.ca",
+                "--key",
+                &s(&claimant),
+                "--number",
+                "--code",
+                "000000",
+                "--out",
+                &s(&nf),
+            ])
+            .unwrap();
+            assert!(
+                run(&["submit", &s(&ztel), &s(&nf), "--key", &s(&ca_key)]).is_err()
+                    || code == "000000"
+            );
+            run(&[
+                "claim-sign",
+                "5145551234.tel.ca",
+                "--key",
+                &s(&claimant),
+                "--number",
+                "--code",
+                &code,
+                "--out",
+                &s(&nf),
+            ])
+            .unwrap();
+            run(&["submit", &s(&ztel), &s(&nf), "--key", &s(&ca_key)]).unwrap();
+            let reg = ZoneDir(ztel.clone()).load(ca_pk).unwrap();
+            assert_eq!(reg.get("5145551234").unwrap().holder, cpk);
         }
-        let nf = tmp.join("number.kin");
-        run(&[
-            "claim-sign",
-            "5145551234.tel.ca",
-            "--key",
-            &s(&claimant),
-            "--number",
-            "--out",
-            &s(&nf),
-        ])
-        .unwrap();
-        run(&["submit", &s(&ztel), &s(&nf), "--key", &s(&ca_key)]).unwrap();
-        let code = std::fs::read_to_string(tmp.join("code"))
-            .unwrap()
-            .trim()
-            .to_string();
-        run(&[
-            "claim-sign",
-            "5145551234.tel.ca",
-            "--key",
-            &s(&claimant),
-            "--number",
-            "--code",
-            "000000",
-            "--out",
-            &s(&nf),
-        ])
-        .unwrap();
-        assert!(
-            run(&["submit", &s(&ztel), &s(&nf), "--key", &s(&ca_key)]).is_err() || code == "000000"
-        );
-        run(&[
-            "claim-sign",
-            "5145551234.tel.ca",
-            "--key",
-            &s(&claimant),
-            "--number",
-            "--code",
-            &code,
-            "--out",
-            &s(&nf),
-        ])
-        .unwrap();
-        run(&["submit", &s(&ztel), &s(&nf), "--key", &s(&ca_key)]).unwrap();
-        let reg = ZoneDir(ztel.clone()).load(ca_pk).unwrap();
-        assert_eq!(reg.get("5145551234").unwrap().holder, cpk);
 
         // Gossip (§5.5): the log grew (the claim), so the next fresh grant comes with a larger
         // head, joined to the kept one by a consistency proof through the boundary.

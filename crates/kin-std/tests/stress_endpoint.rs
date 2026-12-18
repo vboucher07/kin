@@ -575,8 +575,7 @@ fn e6_tcp_interface_abuse() {
 #[test]
 fn e7_daemon_many_and_stuck_clients() {
     let _serial = serial();
-    use kin_std::daemon::{Daemon, DaemonConfig};
-    use std::os::unix::net::UnixStream;
+    use kin_std::daemon::{Daemon, DaemonConfig, LocalStream as UnixStream};
     let path = std::env::temp_dir()
         .join(format!("kin-stress-{}", std::process::id()))
         .join("d.sock");

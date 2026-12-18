@@ -2,10 +2,11 @@
 //! in-process endpoint) doing connect/accept, streams and datagrams; cleanup when a client
 //! disconnects; socket permissions; garbage on the socket; backpressure from a slow reader.
 
+use kin_std::daemon::{LocalListener, LocalStream as UnixStream};
 use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr};
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
-use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -243,10 +244,15 @@ fn disconnect_releases_everything() {
 #[test]
 fn socket_is_private() {
     let d = start(bind(7, Vec::new()));
-    let mode = std::fs::metadata(d.path()).unwrap().permissions().mode();
-    assert_eq!(mode & 0o777, 0o600);
-    let dir = std::fs::metadata(d.path().parent().unwrap()).unwrap();
-    assert_eq!(dir.permissions().mode() & 0o777, 0o700);
+    #[cfg(unix)]
+    {
+        let mode = std::fs::metadata(d.path()).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        let dir = std::fs::metadata(d.path().parent().unwrap()).unwrap();
+        assert_eq!(dir.permissions().mode() & 0o777, 0o700);
+    }
+    #[cfg(windows)]
+    kin_std::identity_file::check_private(d.path()).unwrap();
     // A second daemon on the same path is refused; a stale socket is replaced.
     let path = d.path().to_path_buf();
     let e = Daemon::start(bind(8, Vec::new()), DaemonConfig::new(&path)).unwrap_err();
@@ -254,7 +260,7 @@ fn socket_is_private() {
     let dir = path.parent().unwrap().to_path_buf();
     d.stop().unwrap();
     assert!(!path.exists());
-    let _stale = std::os::unix::net::UnixListener::bind(&path).unwrap();
+    let _stale = LocalListener::bind(&path).unwrap();
     drop(_stale);
     let d = Daemon::start(bind(9, Vec::new()), DaemonConfig::new(&path)).unwrap();
     assert!(Endpoint::connect_daemon(&path).is_ok());
@@ -866,10 +872,9 @@ fn raw_protocol_limits_and_versions() {
 /// falls back to version 1 instead of failing.
 #[test]
 fn falls_back_to_version_1() {
-    use std::os::unix::net::UnixListener;
     let path = sock_path();
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    let l = UnixListener::bind(&path).unwrap();
+    let l = LocalListener::bind(&path).unwrap();
     let h = thread::spawn(move || {
         let mut versions = Vec::new();
         for _ in 0..2 {
@@ -991,17 +996,23 @@ fn system_config_group_and_directory_modes() {
     let mut cfg = DaemonConfig::new(sock_path());
     cfg.mode = 0o660;
     cfg.dir_mode = 0o755;
-    // Our own primary group: allowed without privileges.
-    let gid = std::fs::metadata("/proc/self").map(|m| {
-        use std::os::unix::fs::MetadataExt;
-        m.gid()
-    });
-    cfg.group = gid.ok();
+    #[cfg(unix)]
+    {
+        // Our own primary group: allowed without privileges.
+        let gid = std::fs::metadata("/proc/self").map(|m| {
+            use std::os::unix::fs::MetadataExt;
+            m.gid()
+        });
+        cfg.group = gid.ok();
+    }
     let d = Daemon::start(bind(14, Vec::new()), cfg).unwrap();
-    let m = std::fs::metadata(d.path()).unwrap();
-    assert_eq!(m.permissions().mode() & 0o777, 0o660);
-    let dir = std::fs::metadata(d.path().parent().unwrap()).unwrap();
-    assert_eq!(dir.permissions().mode() & 0o777, 0o755);
+    #[cfg(unix)]
+    {
+        let m = std::fs::metadata(d.path()).unwrap();
+        assert_eq!(m.permissions().mode() & 0o777, 0o660);
+        let dir = std::fs::metadata(d.path().parent().unwrap()).unwrap();
+        assert_eq!(dir.permissions().mode() & 0o777, 0o755);
+    }
     let sys = DaemonConfig::system();
     assert_eq!(sys.socket, PathBuf::from(kin_std::daemon::SYSTEM_SOCKET));
     assert_eq!((sys.mode, sys.dir_mode), (0o660, 0o755));

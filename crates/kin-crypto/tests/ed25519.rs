@@ -24,8 +24,6 @@ fn rfc8032_cases() -> Vec<RfcCase> {
         "/tests/vectors/ed25519/rfc8032.txt"
     ))
     .unwrap();
-    let start = text.find("\n7.1.  Test Vectors for Ed25519\n").unwrap();
-    let end = text.find("\n7.2.  Test Vectors for Ed25519ctx\n").unwrap();
     let mut cases = Vec::new();
     let mut field = 0usize; // 0 none, 1 secret, 2 public, 3 message, 4 signature
     let mut buf: [String; 5] = Default::default();
@@ -42,7 +40,19 @@ fn rfc8032_cases() -> Vec<RfcCase> {
         }
         *buf = Default::default();
     };
-    for line in text[start..end].lines() {
+    let mut found_start = false;
+    let mut found_end = false;
+    for line in text.lines() {
+        if !found_start {
+            if line == "7.1.  Test Vectors for Ed25519" {
+                found_start = true;
+            }
+            continue;
+        }
+        if line == "7.2.  Test Vectors for Ed25519ctx" {
+            found_end = true;
+            break;
+        }
         let l = line.trim();
         if let Some(n) = l.strip_prefix("-----TEST ") {
             flush(&name, &mut buf, &mut cases);
@@ -62,6 +72,7 @@ fn rfc8032_cases() -> Vec<RfcCase> {
             buf[field].push_str(l);
         }
     }
+    assert!(found_start && found_end, "RFC 8032 §7.1/§7.2 markers");
     flush(&name, &mut buf, &mut cases);
     cases
 }

@@ -225,15 +225,54 @@ jobs:
           cargo check --workspace --exclude kintv --all-targets --locked --target x86_64-apple-darwin
           file target/x86_64-apple-darwin/release/kin | grep -q 'x86_64'
 
+  freebsd:
+    name: FreeBSD (x86_64)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Test and clippy in FreeBSD VM
+        uses: vmactions/freebsd-vm@v1
+        with:
+          release: "14.2"
+          usesh: true
+          mem: 4G
+          cpu: 4
+          prepare: |
+            pkg install -y curl
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+              | sh -s -- -y --profile minimal --component clippy
+          run: |
+            set -eu
+            . "$HOME/.cargo/env"
+            cargo test --workspace --exclude kintv --release --locked
+            cargo clippy --workspace --exclude kintv --all-targets --locked -- -D warnings
+
+  windows:
+    name: Windows (x86_64)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: windows
+      - name: Workspace tests (release)
+        run: cargo test --workspace --exclude kintv --release --locked
+      - name: Workspace clippy
+        run: cargo clippy --workspace --exclude kintv --all-targets --locked -- -D warnings
+
   # The single required status check for branch protection: passes only when every job above passed.
   ci-ok:
     name: CI passed
     if: always()
-    needs: [fmt, rust, msrv, docs, firmware, cross, macos]
+    needs: [fmt, rust, msrv, docs, firmware, cross, macos, freebsd, windows]
     runs-on: ubuntu-latest
     steps:
       - run: |
           [ "${{ needs.fmt.result }}" = success ] && [ "${{ needs.rust.result }}" = success ] \
             && [ "${{ needs.msrv.result }}" = success ] && [ "${{ needs.docs.result }}" = success ] \
             && [ "${{ needs.firmware.result }}" = success ] && [ "${{ needs.cross.result }}" = success ] \
-            && [ "${{ needs.macos.result }}" = success ]
+            && [ "${{ needs.macos.result }}" = success ] && [ "${{ needs.freebsd.result }}" = success ] \
+            && [ "${{ needs.windows.result }}" = success ]

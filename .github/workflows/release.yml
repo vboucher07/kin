@@ -118,6 +118,74 @@ jobs:
           fi
           gh release upload "$GITHUB_REF_NAME" "$name.tar.gz" "$name.tar.gz.sha256"
 
+  binary-freebsd:
+    name: Binary (x86_64-unknown-freebsd)
+    needs: [check, github-release]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build kin in FreeBSD VM
+        uses: vmactions/freebsd-vm@v1
+        with:
+          release: "14.2"
+          usesh: true
+          mem: 4G
+          cpu: 4
+          copyback: true
+          prepare: |
+            pkg install -y curl
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+              | sh -s -- -y --profile minimal
+          run: |
+            set -eu
+            . "$HOME/.cargo/env"
+            cargo build --release --locked -p kin-cli
+            strip target/release/kin
+      - name: Package and upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          set -euo pipefail
+          name="kin-$VERSION-x86_64-unknown-freebsd"
+          mkdir "$name"
+          cp target/release/kin "$name/"
+          cp README.md CHANGELOG.md LICENSE-MIT LICENSE-APACHE "$name/"
+          tar -czf "$name.tar.gz" "$name"
+          sha256sum "$name.tar.gz" > "$name.tar.gz.sha256"
+          gh release upload "$GITHUB_REF_NAME" "$name.tar.gz" "$name.tar.gz.sha256"
+
+  binary-windows:
+    name: Binary (x86_64-pc-windows-msvc)
+    needs: [check, github-release]
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - name: Build kin
+        run: cargo build --release --locked -p kin-cli --target x86_64-pc-windows-msvc
+      - name: Package and upload
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $name = "kin-$env:VERSION-x86_64-pc-windows-msvc"
+          New-Item -ItemType Directory -Force -Path $name | Out-Null
+          Copy-Item target/x86_64-pc-windows-msvc/release/kin.exe "$name/"
+          Copy-Item README.md, CHANGELOG.md, LICENSE-MIT, LICENSE-APACHE "$name/"
+          Compress-Archive -Path $name -DestinationPath "$name.zip" -Force
+          $hash = (Get-FileHash "$name.zip" -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $name.zip" | Set-Content -NoNewline -Encoding ascii "$name.zip.sha256"
+          gh release upload "$env:GITHUB_REF_NAME" "$name.zip" "$name.zip.sha256"
+
   firmware:
     name: Firmware (${{ matrix.board }})
     needs: [check, github-release]

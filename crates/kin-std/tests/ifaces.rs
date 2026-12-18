@@ -373,7 +373,6 @@ fn trace_through_a_sharded_udp_relay() {
 }
 
 fn key_file(name: &str, key: Option<&[u8; 32]>) -> std::path::PathBuf {
-    use std::os::unix::fs::PermissionsExt;
     let dir = std::env::temp_dir().join(format!("kin-ifaces-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let p = dir.join(name);
@@ -387,7 +386,7 @@ fn key_file(name: &str, key: Option<&[u8; 32]>) -> std::path::PathBuf {
             kin_std::iface::netkey::NetKey::create(&p).unwrap();
         }
     }
-    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o600)).unwrap();
+    kin_std::identity_file::restrict_private(&p).unwrap();
     p
 }
 
