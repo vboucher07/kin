@@ -57,12 +57,12 @@ pub(crate) struct SerialIface {
 pub fn configure_port(device: &Path, baud: u32) -> io::Result<()> {
     let baud_str = baud.to_string();
     let mut cmd = Command::new("stty");
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "freebsd"))]
     {
         cmd.arg("-f").arg(device);
         // macOS `stty` only accepts standard POSIX speeds up to 230400; higher speeds are applied
-        // via `IOSSIOSPEED` after opening the port.
-        if baud <= 230_400 {
+        // via `IOSSIOSPEED` after opening the port. FreeBSD `stty` accepts arbitrary baud rates.
+        if !cfg!(target_os = "macos") || baud <= 230_400 {
             cmd.arg(&baud_str);
         }
         cmd.args([
@@ -70,7 +70,7 @@ pub fn configure_port(device: &Path, baud: u32) -> io::Result<()> {
             "time", "1",
         ]);
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "freebsd")))]
     {
         cmd.arg("-F")
             .arg(device)

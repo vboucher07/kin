@@ -31,6 +31,8 @@ use std::net::{SocketAddr, UdpSocket};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
+#[cfg(target_os = "freebsd")]
+pub(crate) mod freebsd;
 #[cfg(all(
     target_os = "linux",
     any(
@@ -81,6 +83,12 @@ pub(crate) fn tcp_liveness(
         let secs = |d: Duration| u32::try_from(d.as_secs()).unwrap_or(u32::MAX).max(1);
         macos::tcp_liveness(s, ms, secs(idle), secs(interval), count)
     }
+    #[cfg(target_os = "freebsd")]
+    {
+        let ms = u32::try_from(user_timeout.as_millis()).unwrap_or(u32::MAX);
+        let secs = |d: Duration| u32::try_from(d.as_secs()).unwrap_or(u32::MAX).max(1);
+        freebsd::tcp_liveness(s, ms, secs(idle), secs(interval), count)
+    }
     #[cfg(not(any(
         all(
             target_os = "linux",
@@ -93,7 +101,8 @@ pub(crate) fn tcp_liveness(
                 )
             )
         ),
-        target_os = "macos"
+        target_os = "macos",
+        target_os = "freebsd"
     )))]
     {
         let _ = (s, user_timeout, idle, interval, count);
@@ -122,6 +131,10 @@ pub(crate) fn udp_bind_shared(addr: SocketAddr) -> io::Result<UdpSocket> {
     {
         macos::udp_bind_shared(addr)
     }
+    #[cfg(target_os = "freebsd")]
+    {
+        freebsd::udp_bind_shared(addr)
+    }
     #[cfg(not(any(
         all(
             target_os = "linux",
@@ -134,7 +147,8 @@ pub(crate) fn udp_bind_shared(addr: SocketAddr) -> io::Result<UdpSocket> {
                 )
             )
         ),
-        target_os = "macos"
+        target_os = "macos",
+        target_os = "freebsd"
     )))]
     {
         UdpSocket::bind(addr)
@@ -208,6 +222,10 @@ pub(crate) fn tun_open(name: &str) -> io::Result<(std::fs::File, String)> {
     {
         macos::tun_open(name)
     }
+    #[cfg(target_os = "freebsd")]
+    {
+        freebsd::tun_open(name)
+    }
     #[cfg(not(any(
         all(
             target_os = "linux",
@@ -220,13 +238,14 @@ pub(crate) fn tun_open(name: &str) -> io::Result<(std::fs::File, String)> {
                 )
             )
         ),
-        target_os = "macos"
+        target_os = "macos",
+        target_os = "freebsd"
     )))]
     {
         let _ = name;
         Err(io::Error::new(
             io::ErrorKind::Unsupported,
-            "TUN interfaces are only supported on Linux and macOS",
+            "TUN interfaces are only supported on Linux, macOS, and FreeBSD",
         ))
     }
 }
@@ -440,6 +459,11 @@ impl BatchSocket {
         macos::set_buffer_size(&self.socket, recv, bytes).map(Some)
     }
 
+    #[cfg(target_os = "freebsd")]
+    fn set_buffer_size(&self, recv: bool, bytes: usize) -> io::Result<Option<usize>> {
+        freebsd::set_buffer_size(&self.socket, recv, bytes).map(Some)
+    }
+
     #[cfg(not(any(
         all(
             target_os = "linux",
@@ -452,7 +476,8 @@ impl BatchSocket {
                 )
             )
         ),
-        target_os = "macos"
+        target_os = "macos",
+        target_os = "freebsd"
     )))]
     fn set_buffer_size(&self, _recv: bool, _bytes: usize) -> io::Result<Option<usize>> {
         Ok(None)
@@ -885,6 +910,10 @@ pub fn poll(fds: &mut [PollFd], timeout: Duration) -> io::Result<usize> {
     {
         macos::poll(fds, timeout)
     }
+    #[cfg(target_os = "freebsd")]
+    {
+        freebsd::poll(fds, timeout)
+    }
     #[cfg(not(any(
         all(
             target_os = "linux",
@@ -897,7 +926,8 @@ pub fn poll(fds: &mut [PollFd], timeout: Duration) -> io::Result<usize> {
                 )
             )
         ),
-        target_os = "macos"
+        target_os = "macos",
+        target_os = "freebsd"
     )))]
     {
         let _ = (fds, timeout);

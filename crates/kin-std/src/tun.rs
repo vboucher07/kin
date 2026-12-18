@@ -114,7 +114,7 @@ impl TunDevice {
     /// the kernel routes `fd00::/8` into this TUN.
     pub fn configure(&self, ip: Ipv6Addr, mtu: u16) -> io::Result<()> {
         let mtu_str = mtu.to_string();
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "freebsd"))]
         {
             let ip_str = ip.to_string();
             run_cmd(
@@ -150,7 +150,7 @@ impl TunDevice {
             }
             Ok(())
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", target_os = "freebsd")))]
         {
             run_cmd(
                 "ip",
@@ -178,25 +178,38 @@ fn run_cmd(prog: &str, args: &[&str]) -> io::Result<()> {
     }
 }
 
+#[cfg(any(target_os = "macos", target_os = "freebsd"))]
+const BSD_TUN_AF_INET6: [u8; 4] = {
+    #[cfg(target_os = "macos")]
+    {
+        sys::macos::UTUN_AF_INET6
+    }
+    #[cfg(target_os = "freebsd")]
+    {
+        sys::freebsd::TUN_AF_INET6
+    }
+};
+
 impl Read for TunDevice {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "freebsd"))]
         {
-            // macOS utun prepends a 4-byte big-endian address-family header (`AF_INET6`).
+            // macOS `utun` and FreeBSD `tun` (with `TUNSIFHEAD`) prepend a 4-byte big-endian
+            // address-family header (`AF_INET6`).
             let mut raw = [0u8; 2052];
             let limit = buf.len().saturating_add(4).min(raw.len());
             let n = self.file.read(&mut raw[..limit])?;
             if n == 0 {
                 return Ok(0);
             }
-            if n < 4 || raw[..4] != sys::macos::UTUN_AF_INET6 {
+            if n < 4 || raw[..4] != BSD_TUN_AF_INET6 {
                 return Err(io::Error::from(io::ErrorKind::WouldBlock));
             }
             let pay = n - 4;
             buf[..pay].copy_from_slice(&raw[4..n]);
             Ok(pay)
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", target_os = "freebsd")))]
         {
             self.file.read(buf)
         }
@@ -205,21 +218,21 @@ impl Read for TunDevice {
 
 impl Write for TunDevice {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "freebsd"))]
         {
             let mut raw = [0u8; 2052];
             if buf.len() + 4 > raw.len() {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidInput,
-                    "IPv6 packet exceeds utun write buffer",
+                    "IPv6 packet exceeds TUN write buffer",
                 ));
             }
-            raw[..4].copy_from_slice(&sys::macos::UTUN_AF_INET6);
+            raw[..4].copy_from_slice(&BSD_TUN_AF_INET6);
             raw[4..4 + buf.len()].copy_from_slice(buf);
             let n = self.file.write(&raw[..4 + buf.len()])?;
             Ok(n.saturating_sub(4))
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", target_os = "freebsd")))]
         {
             self.file.write(buf)
         }

@@ -47,7 +47,7 @@ pub(crate) fn run(o: &Opts, args: &[&str]) -> Result<()> {
         };
     }
 
-    let mut dev = if cfg!(target_os = "macos") {
+    let mut dev = if cfg!(any(target_os = "macos", target_os = "freebsd")) {
         ""
     } else {
         "kin0"
