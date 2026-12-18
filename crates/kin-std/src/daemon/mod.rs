@@ -110,13 +110,20 @@ pub fn client_socket_paths() -> Vec<PathBuf> {
     v
 }
 
-/// `$XDG_RUNTIME_DIR/kin/daemon.sock`, else `/run/user/$UID/kin/daemon.sock`
-/// (`None` if the user ID can't be found).
+/// `$XDG_RUNTIME_DIR/kin/daemon.sock`, else `/run/user/$UID/kin/daemon.sock` on Linux or
+/// `$TMPDIR/kin/daemon.sock` on macOS (`None` if no runtime directory can be determined).
 pub fn default_socket_path() -> Option<PathBuf> {
     if let Some(d) = std::env::var_os("XDG_RUNTIME_DIR").filter(|d| !d.is_empty()) {
         return Some(PathBuf::from(d).join("kin").join("daemon.sock"));
     }
-    use std::os::unix::fs::MetadataExt;
-    let uid = std::fs::metadata("/proc/self").ok()?.uid();
-    Some(PathBuf::from(format!("/run/user/{uid}/kin/daemon.sock")))
+    #[cfg(target_os = "macos")]
+    {
+        Some(std::env::temp_dir().join("kin").join("daemon.sock"))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let uid = std::fs::metadata("/proc/self").ok()?.uid();
+        Some(PathBuf::from(format!("/run/user/{uid}/kin/daemon.sock")))
+    }
 }

@@ -114,21 +114,63 @@ impl TunDevice {
     /// the kernel routes `fd00::/8` into this TUN.
     pub fn configure(&self, ip: Ipv6Addr, mtu: u16) -> io::Result<()> {
         let mtu_str = mtu.to_string();
-        run_ip(&["link", "set", "dev", &self.name, "mtu", &mtu_str, "up"])?;
-        let cidr = format!("{ip}/8");
-        run_ip(&["-6", "addr", "replace", &cidr, "dev", &self.name])?;
-        Ok(())
+        #[cfg(target_os = "macos")]
+        {
+            let ip_str = ip.to_string();
+            run_cmd(
+                "ifconfig",
+                &[
+                    &self.name,
+                    "inet6",
+                    &ip_str,
+                    "prefixlen",
+                    "8",
+                    "mtu",
+                    &mtu_str,
+                    "up",
+                ],
+            )?;
+            if run_cmd(
+                "route",
+                &["-n", "add", "-inet6", "fd00::/8", "-interface", &self.name],
+            )
+            .is_err()
+            {
+                run_cmd(
+                    "route",
+                    &[
+                        "-n",
+                        "change",
+                        "-inet6",
+                        "fd00::/8",
+                        "-interface",
+                        &self.name,
+                    ],
+                )?;
+            }
+            Ok(())
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            run_cmd(
+                "ip",
+                &["link", "set", "dev", &self.name, "mtu", &mtu_str, "up"],
+            )?;
+            let cidr = format!("{ip}/8");
+            run_cmd("ip", &["-6", "addr", "replace", &cidr, "dev", &self.name])?;
+            Ok(())
+        }
     }
 }
 
-fn run_ip(args: &[&str]) -> io::Result<()> {
-    let out = Command::new("ip").args(args).output()?;
+fn run_cmd(prog: &str, args: &[&str]) -> io::Result<()> {
+    let out = Command::new(prog).args(args).output()?;
     if out.status.success() {
         Ok(())
     } else {
         let msg = String::from_utf8_lossy(&out.stderr);
         Err(io::Error::other(format!(
-            "ip {} failed ({}): {}",
+            "{prog} {} failed ({}): {}",
             args.join(" "),
             out.status,
             msg.trim()
@@ -138,13 +180,49 @@ fn run_ip(args: &[&str]) -> io::Result<()> {
 
 impl Read for TunDevice {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        self.file.read(buf)
+        #[cfg(target_os = "macos")]
+        {
+            // macOS utun prepends a 4-byte big-endian address-family header (`AF_INET6`).
+            let mut raw = [0u8; 2052];
+            let limit = buf.len().saturating_add(4).min(raw.len());
+            let n = self.file.read(&mut raw[..limit])?;
+            if n == 0 {
+                return Ok(0);
+            }
+            if n < 4 || raw[..4] != sys::macos::UTUN_AF_INET6 {
+                return Err(io::Error::from(io::ErrorKind::WouldBlock));
+            }
+            let pay = n - 4;
+            buf[..pay].copy_from_slice(&raw[4..n]);
+            Ok(pay)
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            self.file.read(buf)
+        }
     }
 }
 
 impl Write for TunDevice {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.file.write(buf)
+        #[cfg(target_os = "macos")]
+        {
+            let mut raw = [0u8; 2052];
+            if buf.len() + 4 > raw.len() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "IPv6 packet exceeds utun write buffer",
+                ));
+            }
+            raw[..4].copy_from_slice(&sys::macos::UTUN_AF_INET6);
+            raw[4..4 + buf.len()].copy_from_slice(buf);
+            let n = self.file.write(&raw[..4 + buf.len()])?;
+            Ok(n.saturating_sub(4))
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            self.file.write(buf)
+        }
     }
 
     fn flush(&mut self) -> io::Result<()> {

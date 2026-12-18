@@ -71,6 +71,10 @@ jobs:
           - target: riscv64gc-unknown-linux-musl
             runner: ubuntu-latest
             rustflags: "-C linker=rust-lld -C linker-flavor=ld.lld -C link-self-contained=yes -C target-feature=+crt-static"
+          - target: aarch64-apple-darwin
+            runner: macos-latest
+          - target: x86_64-apple-darwin
+            runner: macos-latest
     runs-on: ${{ matrix.runner }}
     permissions:
       contents: write
@@ -80,7 +84,7 @@ jobs:
         with:
           components: llvm-tools
           targets: ${{ matrix.target }}
-      - name: Build kin (static)
+      - name: Build kin
         env:
           RUSTFLAGS: ${{ matrix.rustflags }}
         run: cargo build --release --locked -p kin-cli --target ${{ matrix.target }}
@@ -94,13 +98,24 @@ jobs:
           name="kin-$VERSION-$TARGET"
           mkdir "$name"
           cp "target/$TARGET/release/kin" "$name/"
-          sysroot=$(rustc --print sysroot)
-          host=$(rustc -vV | awk '/^host: / {print $2}')
-          "$sysroot/lib/rustlib/$host/bin/llvm-strip" "$name/kin"
-          ! readelf -l "$name/kin" | grep -q INTERP
+          case "$TARGET" in
+            *-apple-darwin)
+              strip -x "$name/kin"
+              ;;
+            *)
+              sysroot=$(rustc --print sysroot)
+              host=$(rustc -vV | awk '/^host: / {print $2}')
+              "$sysroot/lib/rustlib/$host/bin/llvm-strip" "$name/kin"
+              ! readelf -l "$name/kin" | grep -q INTERP
+              ;;
+          esac
           cp README.md CHANGELOG.md LICENSE-MIT LICENSE-APACHE "$name/"
           tar -czf "$name.tar.gz" "$name"
-          sha256sum "$name.tar.gz" > "$name.tar.gz.sha256"
+          if command -v sha256sum >/dev/null 2>&1; then
+            sha256sum "$name.tar.gz" > "$name.tar.gz.sha256"
+          else
+            shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256"
+          fi
           gh release upload "$GITHUB_REF_NAME" "$name.tar.gz" "$name.tar.gz.sha256"
 
   firmware:

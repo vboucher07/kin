@@ -47,7 +47,11 @@ pub(crate) fn run(o: &Opts, args: &[&str]) -> Result<()> {
         };
     }
 
-    let mut dev = "kin0";
+    let mut dev = if cfg!(target_os = "macos") {
+        ""
+    } else {
+        "kin0"
+    };
     let mut mtu = DEFAULT_MTU;
     let mut idle = DEFAULT_IDLE;
     let mut setup = true;
