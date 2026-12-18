@@ -90,6 +90,75 @@ jobs:
           sha256sum "$name.tar.gz" > "$name.tar.gz.sha256"
           gh release upload "$GITHUB_REF_NAME" "$name.tar.gz" "$name.tar.gz.sha256"
 
+  firmware:
+    name: Firmware (${{ matrix.board }})
+    needs: [check, github-release]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - board: rp2040
+            target: thumbv6m-none-eabi
+            toolchain: stable
+          - board: esp32c6
+            target: riscv32imac-unknown-none-elf
+            toolchain: stable
+          - board: heltec-v3
+            target: xtensa-esp32s3-none-elf
+            toolchain: esp
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust toolchain (stable)
+        if: matrix.toolchain == 'stable'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools
+          targets: ${{ matrix.target }}
+      - name: Install Rust toolchain (esp)
+        if: matrix.toolchain == 'esp'
+        uses: esp-rs/xtensa-toolchain@v1.7.0
+        with:
+          buildtargets: esp32s3
+          default: true
+          override: false
+          github-token: ${{ github.token }}
+      - name: Cache elf2uf2-rs
+        if: matrix.board == 'rp2040'
+        id: elf2uf2-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/elf2uf2-rs
+          key: elf2uf2-rs-2.2.0-${{ runner.os }}-${{ runner.arch }}
+      - name: Install elf2uf2-rs
+        if: matrix.board == 'rp2040' && steps.elf2uf2-cache.outputs.cache-hit != 'true'
+        run: cargo install --locked elf2uf2-rs --version 2.2.0
+      - name: Install espflash
+        if: matrix.board != 'rp2040'
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/espflash.zip \
+            https://github.com/esp-rs/espflash/releases/download/v4.7.0/espflash-x86_64-unknown-linux-musl.zip
+          unzip -o /tmp/espflash.zip -d "$HOME/.cargo/bin"
+          chmod +x "$HOME/.cargo/bin/espflash"
+      - name: Build, hash and upload firmware image(s)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.check.outputs.version }}
+          BOARD: ${{ matrix.board }}
+        run: |
+          set -euo pipefail
+          scripts/build-firmware.sh "$BOARD" dist "kin-$VERSION"
+          cd dist
+          files=()
+          for f in kin-"$VERSION"-*; do
+            sha256sum "$f" > "$f.sha256"
+            files+=("$f" "$f.sha256")
+          done
+          gh release upload "$GITHUB_REF_NAME" "${files[@]}"
+
   publish:
     name: Publish to crates.io
     needs: [check, ci, github-release]

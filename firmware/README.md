@@ -17,6 +17,19 @@ after a build: `llvm-nm -S -C <elf> | grep NODE` must show type `b`, not `d` (fo
 toolchain's `xtensa-esp32s3-elf-nm`). A `d` means some field of an empty `Node` is not all zero, usually an
 `Option` whose `None` is stored in a niche; use `ZeroOpt` for it.
 
+## Prebuilt images
+
+Each GitHub release attaches ready-to-flash images and `.sha256` checksums for every board above:
+
+| File | Flash |
+|---|---|
+| `kin-<ver>-rp2040.uf2` | Hold BOOTSEL while plugging in, then copy to the `RPI-RP2` drive |
+| `kin-<ver>-heltec-v3.bin` | First flash (bootloader, partitions, recovery, slot A): `espflash write-bin --chip esp32s3 0x0 <file>` |
+| `kin-<ver>-heltec-v3-app.bin` | Update without touching identity or config: `kin fw push <addr> <file>` (OTA) or `espflash write-bin --chip esp32s3 0x200000 <file>` |
+| `kin-<ver>-esp32c6.bin` | `espflash write-bin --chip esp32c6 0x0 <file>` |
+
+`scripts/build-firmware.sh <board> <out-dir> [prefix]` builds the same images from source.
+
 ## Setup
 
 ```sh
