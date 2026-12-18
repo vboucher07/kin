@@ -886,7 +886,7 @@ fn link_ids_follow_shard() {
 fn idle_timeout_after_peer_vanishes_mid_stream() {
     // Node 0 receives; it initiated the session or accepted it.
     for (probes, initiator, seed) in [(true, false, 11), (false, true, 12)] {
-        // Path repair off (milestone 4 §1): this pins how fast the loss is noticed; with it
+        // Path repair off: this pins how fast the loss is noticed; with it
         // on, the session waits `repair_ms` more before closing.
         let mut cfg = NodeConfig::new();
         cfg.repair_ms = 0;
@@ -949,7 +949,7 @@ fn idle_timeout_after_peer_vanishes_mid_stream() {
             step(&mut sim, &mut tick, false, &mut buf);
         }
         // The receiver probes the silence, so the path is declared lost long before the
-        // idle timeout (docs/milestone-3.md step 8).
+        // idle timeout.
         let took = (sim.now - t0) / 1000;
         assert_eq!(sim.closed(0), Some(CloseReason::PathLost));
         assert!(took <= 3_000, "probes {probes}: closed after {took} ms");
@@ -979,7 +979,7 @@ fn min_rate_sent_and_path_refused_closes_the_handshake() {
         .unwrap();
     let mut buf = [0u8; 2048];
     let t = sim.nodes[0].poll_transmit(now, &mut buf).unwrap();
-    // Initiation is hop-sealed to node 1's X25519 key on the wire (M5.5 §2.6); unseal it with
+    // Initiation is hop-sealed to node 1's X25519 key on the wire; unseal it with
     // node 1's secret to inspect the inner HandshakeInit fields.
     let mut plain = [0u8; 2048];
     let r_sk = Identity::from_seed(&[2u8; 32]).x25519_secret();
@@ -1093,7 +1093,7 @@ fn own_path_request_answered_to_the_requester() {
     assert_eq!(dests, [Dest::Broadcast, Dest::Unicast(9)]);
 }
 
-/// Milestone 4 §1 (Q3): the peer's address changes mid-transfer (a laptop leaving the LAN). The
+/// The peer's address changes mid-transfer (a laptop leaving the LAN). The
 /// session moves to the new address after one probe round trip, on the same session, and
 /// sends nothing more there than 3× what came from it before that.
 #[test]
@@ -1183,7 +1183,7 @@ fn copied_packets_from_another_address_do_not_move_the_session() {
 }
 
 /// An endpoint (any build) learns its area from a boundary's `kin.area` announce and fills the
-/// area ID into its global announces (docs/milestone-5.md §2.3–2.4); a bad certificate
+/// area ID into its global announces; a bad certificate
 /// teaches it nothing.
 #[test]
 fn endpoint_learns_its_area_for_global_announces() {
@@ -1290,7 +1290,7 @@ fn endpoint_learns_its_area_for_global_announces() {
     );
 }
 
-/// The RP2040 firmware's node (firmware/rp2040, H2c): the MCU generics, 512-byte packets, a
+/// The RP2040 firmware's node (firmware/rp2040): the MCU generics, 512-byte packets, a
 /// USB and a UART interface, relaying on with 4-byte link IDs. A PC connects over interface 0
 /// and pings it with a datagram. On the board this handshake hung (2026-11-23).
 #[cfg(feature = "relay")]
@@ -1461,7 +1461,7 @@ fn node_suite_negotiation() {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Early data (docs/milestone-5.5.md §4)
+// Early data
 
 const UNIX0: u64 = 1_800_000_000_000;
 
@@ -1639,9 +1639,9 @@ fn a_replayed_initiation_delivers_no_early_data() {
         .connect_early(Instant(sim.now), &addr, 0, b"pay 5")
         .unwrap();
     sim.flush();
-    // An eavesdropper records the initiation: in clear, or sealed to the next hop (a
-    // `CONTROL_HOP` packet of kind 4, sent once node 0 knows node 1's key, §2.6). Either way it
-    // is a packet node 1 takes again as it is.
+    // An eavesdropper records the initiation: in clear, or sealed to the next hop (a `CONTROL_HOP`
+    // packet of kind 4, sent once node 0 knows node 1's key). Either way it is a packet node 1
+    // takes again as it is.
     let is_init = |d: &[u8]| match d {
         [t, ..] if (t >> 3) & 0x7 == 1 => true,
         [t, 4, ..] => (t >> 3) & 0x7 == 6 && t & 0x7 == 7,
@@ -1891,8 +1891,8 @@ fn node_slot_double_init_panics() {
     );
 }
 
-/// Version-2 addresses and the suites that authenticate the initiator with ML-KEM too
-/// (docs/milestone-5.5.md §2.7): over 1 400-byte links the ~2.5 KB initiation goes as fragments,
+/// Version-2 addresses and the suites that authenticate the initiator with ML-KEM too:
+/// over 1 400-byte links the ~2.5 KB initiation goes as fragments,
 /// the session uses suite 5 or 7, and the responder learns the initiator's post-quantum ID.
 #[cfg(feature = "pq")]
 #[test]
@@ -1975,7 +1975,7 @@ fn pq_auth_over_v2_addresses_end_to_end() {
     }
 }
 
-/// Post-quantum announces (docs/milestone-5.5.md §2.7): a chained version-2 destination's
+/// Post-quantum announces: a chained version-2 destination's
 /// announce carries its slot's token (+32 B), and a node that heard it refuses a newer
 /// sequence signed with the destination's own Ed25519 key (what a quantum attacker could do)
 /// unless the token continues the chain.

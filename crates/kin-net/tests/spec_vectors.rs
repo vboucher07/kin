@@ -1,7 +1,7 @@
 //! The test vectors of the specification (`docs/spec/vectors.txt`, docs/spec/README.md):
 //! every value is made here by the implementation from fixed inputs, and this test checks the
 //! file still says the same. After a deliberate wire change, regenerate the file with
-//! `KIN_SPEC_VECTORS=write cargo test -p retirust --features std --test spec_vectors` and
+//! `KIN_SPEC_VECTORS=write cargo test -p kin-net --features std --test spec_vectors` and
 //! update the spec text to match.
 //!
 //! Builds without `pq` check only the classical vectors; the workspace build (`std`) checks all.
@@ -39,7 +39,7 @@ fn generate() -> Vec<(String, String)> {
     let mut v: Vec<(String, String)> = Vec::new();
     let mut put = |name: &str, bytes: &[u8]| v.push((name.to_string(), hex(bytes)));
 
-    // --- Encodings (wire.md §2) ---
+    // --- Encodings ---
     for x in [
         0u64,
         37,
@@ -60,7 +60,7 @@ fn generate() -> Vec<(String, String)> {
         put(&format!("rate.floor.{bps}"), &[rate::encode_floor(bps)]);
     }
 
-    // --- Identities and addresses (routing.md §1) ---
+    // --- Identities and addresses ---
     let alice = Identity::from_seed(&[0x11; 32]);
     let bob = Identity::from_seed(&[0x22; 32]);
     let name = NameHash::of("spec.example");
@@ -73,7 +73,7 @@ fn generate() -> Vec<(String, String)> {
     let bob_addr = Address::derive(&bob.public_key(), &name);
     put("bob.address_v1", &bob_addr.0);
 
-    // --- Announce (wire.md §6, routing.md §2) ---
+    // --- Announce ---
     let mut buf = [0u8; 4096];
     let n = write_announce_caps(
         &mut buf,
@@ -89,7 +89,7 @@ fn generate() -> Vec<(String, String)> {
     .unwrap();
     put("announce.bob", &buf[..n]);
 
-    // --- Handshake, suite 0 (handshake.md) ---
+    // --- Handshake, suite 0 ---
     let alice_link = [0xa1, 0xa2, 0xa3, 0xa4];
     let bob_link = [0xb1, 0xb2, 0xb3, 0xb4];
     let mut p = [0u8; 64];
@@ -121,7 +121,7 @@ fn generate() -> Vec<(String, String)> {
     put("handshake.path_key", &alice_keys.path_key);
     put("handshake.hash", &alice_keys.handshake_hash);
 
-    // --- Data packets (transport.md §1): two from Alice, a STREAM frame "hello" with FIN ---
+    // --- Data packets: two from Alice, a STREAM frame "hello" with FIN ---
     let mut s = Session::<1>::new(&alice_keys, &alice_link, &bob_link).unwrap();
     let frames = [0x09, 0x00, b'h', b'e', b'l', b'l', b'o'];
     for i in 0..2 {
@@ -130,7 +130,7 @@ fn generate() -> Vec<(String, String)> {
         put(&format!("data.alice.{i}"), &d[..n]);
     }
 
-    // --- Session-derived tokens (routing.md §5) ---
+    // --- Session-derived tokens ---
     let rk = hkdf2(&alice_keys.path_key, b"kin reroute").0;
     put("reroute.key", &rk);
     put(
@@ -143,7 +143,7 @@ fn generate() -> Vec<(String, String)> {
     );
     put("punch.token", &hmac_blake2s(&rk, &[b"punch"])[..16]);
 
-    // --- Small packets (wire.md §5, §7) ---
+    // --- Small packets ---
     let n = PathRequest {
         hops: 2,
         destination: &bob_addr.0,
@@ -162,7 +162,7 @@ fn generate() -> Vec<(String, String)> {
     let n = write_punch(&mut buf, &bob_link, &[0x66; 16]).unwrap();
     put("control.punch", &buf[..n]);
 
-    // --- Serial framing (wire.md §8) ---
+    // --- Serial framing ---
     let pkt = [0x01, 0x00, 0x02, 0x00, 0x00, 0x03];
     let mut f = [0u8; 32];
     let n = serial::encode(&pkt, &mut f).unwrap();
@@ -171,7 +171,7 @@ fn generate() -> Vec<(String, String)> {
     #[cfg(feature = "pq")]
     {
         use kin_net::identity::PqId;
-        // --- Version-2 addresses (routing.md §1) ---
+        // --- Version-2 addresses ---
         let pq = bob.pq_id();
         put("bob.pq_id", &pq.0);
         put("bob.dsa_hash", &bob.dsa_hash());
@@ -180,7 +180,7 @@ fn generate() -> Vec<(String, String)> {
         let a2 = Address::derive_v2(&bob.public_key(), &pq, &name);
         put("bob.address_v2", &a2.0);
 
-        // --- Hash chain (routing.md §3) ---
+        // --- Hash chain ---
         let slot = 220_675_000u32; // 1_765_400_000_000 ms / 8 000
         let next = [0x77; 32];
         let tok = kin_crypto::hash_chain::step(&a2.0, slot, &next);

@@ -47,7 +47,7 @@ pub struct NetOpts {
     pub aliases: Option<PathBuf>,
 }
 
-/// `~/.config/retirust`.
+/// `~/.config/kin`.
 pub fn config_dir() -> Option<PathBuf> {
     identity_file::default_path()?.parent().map(PathBuf::from)
 }
@@ -289,7 +289,7 @@ pub trait Connector: Send + Sync {
     fn host(&self) -> String;
 }
 
-/// Plain TCP (a server reachable without retirust, and tests).
+/// Plain TCP (a server reachable without Kin, and tests).
 #[derive(Debug, Clone)]
 pub struct TcpConnector {
     pub host: String,

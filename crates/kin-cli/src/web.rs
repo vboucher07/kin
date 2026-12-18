@@ -1,5 +1,4 @@
-//! `kin web build` and `kin web show`: compile `.rwt` sources to RWP and inspect RWP files
-//! (docs/rtr-web-page-spec.md).
+//! `kin web build` and `kin web show`: compile `.rwt` sources to RWP and inspect RWP files.
 //!
 //! `kin web build <SRC> [--out DIR]` compiles every `.rwt` under SRC (a folder or one file).
 //! Themes first, so pages can name them (`theme "home"` is the theme whose first line is

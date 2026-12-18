@@ -1,4 +1,4 @@
-//! `kin serve-http` and `kin fetch`: the `kin.http` service of docs/rtr-web.md §2 (step R0),
+//! `kin serve-http` and `kin fetch`: the `kin.http` service,
 //! so an existing web app can be reached at `kin://<node>/` without changing it.
 //!
 //! # Wire
@@ -313,7 +313,7 @@ pub fn fetch(o: &Opts, args: &[&str]) -> Result<()> {
             // The best serving node; its locations become peers so its announces reach us.
             let s = &serving[0];
             site::add_locations(&ep, &s.locations);
-            // Site records carry no post-quantum ID yet (m55-pq-records): version-1 addresses.
+            // Site records carry no post-quantum ID yet: version-1 addresses.
             (PublicKey(s.key), None)
         }
     };

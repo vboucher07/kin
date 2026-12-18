@@ -283,11 +283,11 @@ impl Bbr {
         // Plan for at least 1 ms of RTT, so on sub-ms LAN paths the window still covers ACK
         // batching and the driver's ~50 µs timer slack. On a jittery path (Wi-Fi, cellular,
         // per-packet reordering) most packets take far longer than min_rtt, and a window of
-        // bw × min_rtt starves the bandwidth samples it is sized from: plan for the jitter too
-        // (docs/milestone-4.5.md §2): up to the mean time in flight, as far as 2 × its
+        // bw × min_rtt starves the bandwidth samples it is sized from: plan for the jitter too:
+        // up to the mean time in flight, as far as 2 × its
         // deviation says the delay is jitter. A standing queue raises the mean but not the
         // deviation, so BBR still drains it; a clean path has a deviation near 0. The mean is
-        // over every packet, not SRTT: under reordering SRTT samples the fast packets (M5.5 §5.1).
+        // over every packet, not SRTT: under reordering SRTT samples the fast packets.
         let min = self.min_rtt_us.max(1000);
         let jitter = (2 * self.flight_var_us)
             .min(self.flight_us.saturating_sub(min))
@@ -401,7 +401,7 @@ impl Bbr {
     }
 
     /// A packet declared lost was acknowledged after all: undo what recent losses did to
-    /// `inflight_hi` and the lower bounds (milestone 3.5 §6; NewReno undoes its window
+    /// `inflight_hi` and the lower bounds (NewReno undoes its window
     /// reduction the same way).
     pub(crate) fn on_spurious_loss(&mut self, size: u64) {
         // It wasn't lost: take it out of the round's loss count too, or Startup's loss check
@@ -409,7 +409,7 @@ impl Bbr {
         self.round_lost = self.round_lost.saturating_sub(size);
         self.round_loss_events = self.round_loss_events.saturating_sub(1);
         // Reordering, not congestion, ended Startup: the bandwidth was never found, so keep
-        // looking (docs/milestone-4.5.md §2). Without this a jittery path leaves Startup in
+        // looking. Without this a jittery path leaves Startup in
         // its first rounds and then grows only 25 % per ProbeBW cycle.
         if core::mem::take(&mut self.undo_startup) && self.state != BbrState::ProbeRtt {
             self.startup_undos += 1;

@@ -301,7 +301,7 @@ impl<H: Hal> Sx1262<H> {
         Ok(buf)
     }
 
-    // --- operating modes (§13.1) ---
+    // --- operating modes ---
 
     pub fn set_sleep(&mut self, warm: bool) -> Result<(), Error<H::Error>> {
         self.cmd([op::SET_SLEEP, if warm { 0x04 } else { 0x00 }]).map(drop)
@@ -366,7 +366,7 @@ impl<H: Hal> Sx1262<H> {
         self.set_tx_params(dbm.clamp(-17, 14) + 8, 0x04)
     }
 
-    // --- DIO and IRQ (§13.3) ---
+    // --- DIO and IRQ ---
 
     pub fn set_dio_irq_params(&mut self, mask: u16, dio1: u16, dio2: u16, dio3: u16) -> Result<(), Error<H::Error>> {
         let [m0, m1] = mask.to_be_bytes();
@@ -396,7 +396,7 @@ impl<H: Hal> Sx1262<H> {
         self.cmd([op::SET_DIO3_AS_TCXO, v as u8, d[1], d[2], d[3]]).map(drop)
     }
 
-    // --- RF, modulation, packet (§13.4) ---
+    // --- RF, modulation, packet ---
 
     pub fn set_rf_frequency(&mut self, hz: u32) -> Result<(), Error<H::Error>> {
         let [a, b, c, d] = frequency_word(hz).to_be_bytes();
@@ -433,7 +433,7 @@ impl<H: Hal> Sx1262<H> {
         self.cmd([op::SET_BUFFER_BASE_ADDRESS, tx, rx]).map(drop)
     }
 
-    // --- registers and buffer (§13.2) ---
+    // --- registers and buffer ---
 
     pub fn write_register(&mut self, addr: u16, data: &[u8]) -> Result<(), Error<H::Error>> {
         let mut buf = [0u8; 3 + 16];
@@ -476,7 +476,7 @@ impl<H: Hal> Sx1262<H> {
         Ok(())
     }
 
-    // --- status (§13.5) ---
+    // --- status ---
 
     pub fn status(&mut self) -> Result<Status, Error<H::Error>> {
         Ok(Status(self.cmd([op::GET_STATUS, 0])?[1]))

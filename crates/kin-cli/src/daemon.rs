@@ -5,8 +5,8 @@
 //!
 //! - **per user** (default): `$XDG_RUNTIME_DIR/kin/daemon.sock`, else
 //!   `/run/user/$UID/kin/daemon.sock`, mode 0600;
-//! - **`--system`**, the machine's router (docs/milestone-3.md §5, `contrib/retirust.service`):
-//!   `/run/kin/daemon.sock`, mode 0660, group `retirust` when it exists; identity
+//! - **`--system`**, the machine's router (`contrib/kin.service`):
+//!   `/run/kin/daemon.sock`, mode 0660, group `kin` when it exists; identity
 //!   `/var/lib/kin/identity` and interfaces from `/etc/kin/daemon.conf` (when it
 //!   exists) unless `--identity` / `--config` say otherwise. Relaying is on unless the config
 //!   says `relay off`.
@@ -100,7 +100,7 @@ fn start_gateway(path: &Path, own: Endpoint) {
     );
 }
 
-/// `emergency <TOWN>`: tells the area which town answers calls for help (naming.md §4.4).
+/// `emergency <TOWN>`: tells the area which town answers calls for help.
 fn start_emergency(path: &Path, town: String) {
     let path = path.to_path_buf();
     println!(
@@ -116,8 +116,7 @@ fn start_emergency(path: &Path, town: String) {
     });
 }
 
-/// `names on`: resolves global names for the area, with this user's root list and cache
-/// (naming.md §5.9).
+/// `names on`: resolves global names for the area, with this user's root list and cache.
 fn start_names(path: &Path) {
     let path = path.to_path_buf();
     let Some(store) = crate::site::store() else {
@@ -140,7 +139,7 @@ fn start_names(path: &Path) {
 }
 
 /// A node with version-2 addresses and no DHT node puts the post-quantum records of its global
-/// destinations through its area's DHT gateway (docs/milestone-5.5.md §2.7): soon after start
+/// destinations through its area's DHT gateway: soon after start
 /// (the area announce and the gateway are heard by then), then every
 /// [`kin_web::sitedht::PUT_REFRESH`]. A boundary publishes its own.
 fn start_pq_publisher(own: Endpoint) {

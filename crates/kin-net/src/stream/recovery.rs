@@ -1,5 +1,5 @@
-//! RFC 9002 building blocks: the RTT estimator (§5), NewReno (§7), the sent-packet table, and
-//! per-packet delivery-rate sampling (draft-cheng-iccrg-delivery-rate-estimation) for BBR.
+//! RFC 9002 building blocks: the RTT estimator, NewReno, the sent-packet table, and per-packet
+//! delivery-rate sampling (draft-cheng-iccrg-delivery-rate-estimation) for BBR.
 
 use crate::time::Instant;
 
@@ -31,7 +31,7 @@ pub(crate) struct Sent {
     /// Declared lost while the largest acknowledged was `pn + ghost_gap` (0: not lost). Such a
     /// tombstone (a *ghost*) stays in the ring for a while so an ACK that covers it after all
     /// is recognised as a spurious loss, for every lost packet (RACK-style per-packet
-    /// reordering, docs/milestone-4.5.md §2).
+    /// reordering).
     pub(crate) ghost_gap: u32,
     /// Largest acknowledged in the ACK frame this packet carried, if any.
     pub(crate) ack_largest: Option<u64>,
@@ -49,7 +49,7 @@ pub(crate) struct Sent {
     pub(crate) tx_in_flight: u64,
     /// Sent while the sender was application-limited.
     pub(crate) app_limited: bool,
-    /// The path it went out on (docs/milestone-5.5.md §7): its ACK or loss counts there.
+    /// The path it went out on: its ACK or loss counts there.
     pub(crate) path: u8,
 }
 
@@ -119,7 +119,7 @@ impl<const P: usize> SentRing<P> {
         self.e[self.idx(i)]
     }
 
-    /// Moves entry `i` to path `path` (docs/milestone-5.5.md §7).
+    /// Moves entry `i` to path `path`.
     pub(crate) fn set_path(&mut self, i: usize, path: u8) {
         let k = self.idx(i);
         self.e[k].path = path;

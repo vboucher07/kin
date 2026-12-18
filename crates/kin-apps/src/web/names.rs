@@ -1,4 +1,4 @@
-//! Names, sites and site records (docs/rtr-web.md §13, docs/rtr-web-spec.md §8). Sans-I/O: the
+//! Names, sites and site records. Sans-I/O: the
 //! caller does DNS (`dns`) and fetching; this module encodes, signs, verifies and decides.
 
 use kin_crypto::blake2s::Blake2s;
@@ -40,7 +40,7 @@ pub fn site_id(site_key: &[u8; 32]) -> [u8; 32] {
     blake2s_parts(&[SITE_ID_TAG, site_key])
 }
 
-/// The seed of the client identity a browser shows to one site (rtr-web.md §13.7):
+/// The seed of the client identity a browser shows to one site:
 /// BLAKE2s-256 keyed with the user's seed over `"kin.client\0"` ‖ site ID.
 pub fn client_seed(user_seed: &[u8; 32], site: &[u8; 32]) -> [u8; 32] {
     let mut h = Blake2s::new_keyed(user_seed, 32);
@@ -54,9 +54,9 @@ pub fn client_seed(user_seed: &[u8; 32], site: &[u8; 32]) -> [u8; 32] {
 /// Where a serving node can be reached.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Location {
-    /// `udp HOST:PORT`: the node's retirust UDP interface.
+    /// `udp HOST:PORT`: the node's Kin UDP interface.
     Udp(String),
-    /// `tcp HOST:PORT`: a retirust TCP interface.
+    /// `tcp HOST:PORT`: a Kin TCP interface.
     Tcp(String),
     /// `mesh`: found by announces and path requests.
     Mesh,
@@ -98,8 +98,7 @@ pub struct Serving {
     /// Unix seconds; 0 = the record's expiry.
     pub expires: u64,
     pub locations: Vec<Location>,
-    /// The node's post-quantum ID, when its addresses are version 2 (docs/milestone-5.5.md
-    /// §2.7): its `kin.web` address is then derived from the key and this ID.
+    /// The node's post-quantum ID, when its addresses are version 2: its `kin.web` address is then derived from the key and this ID.
     pub pq_id: Option<[u8; 32]>,
 }
 
@@ -156,7 +155,7 @@ pub struct Label {
     pub target: Target,
 }
 
-/// A signed site record (spec §8.2).
+/// A signed site record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SiteRecord {
     /// The site's Ed25519 public key.
@@ -171,9 +170,9 @@ pub struct SiteRecord {
     /// The previous site key and its signature over this one (key rotation).
     pub rotated_from: Option<([u8; 32], [u8; 64])>,
     /// The name the holder goes by ("Amazon", "Alice Martin"): their own claim, shown next to
-    /// the name it holds, never alone (naming.md §2.2). At most [`MAX_DISPLAY`] characters.
+    /// the name it holds, never alone. At most [`MAX_DISPLAY`] characters.
     pub display: Option<String>,
-    /// A rename (naming.md §5.2): the site now goes by this global name, and clients that
+    /// A rename: the site now goes by this global name, and clients that
     /// resolve one of its old names follow to it with a notice.
     pub moved_to: Option<String>,
 }
@@ -324,7 +323,7 @@ impl SiteRecord {
         (k.public_key(), k.sign(&msg))
     }
 
-    /// Decodes and checks the signature and the rules of spec §8.2 (not the expiry: see
+    /// Decodes and checks the signature and the record's rules (not the expiry: see
     /// [`SiteRecord::check`]).
     pub fn decode(b: &[u8]) -> Result<SiteRecord, RecordError> {
         if b.len() > MAX_RECORD {
@@ -518,7 +517,7 @@ impl SiteRecord {
         self.labels.iter().find(|l| l.name == name)
     }
 
-    /// The `_kin` TXT record for this site (spec §8.3).
+    /// The `_kin` TXT record for this site.
     pub fn txt(&self) -> String {
         let mut s = format!("kin1 site={}", base32_encode(&self.id()));
         for sv in &self.serving {
@@ -646,7 +645,7 @@ pub fn is_tld(label: &str) -> bool {
     (label.len() == 2 && label.bytes().all(|b| b.is_ascii_lowercase())) || GENERIC.contains(&label)
 }
 
-/// What the host of an `kin://` URL names (spec §8.4).
+/// What the host of an `kin://` URL names.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Host {
     /// A site by ID, with the labels to its left (`mail.<id>` → `["mail"]`).
@@ -674,7 +673,7 @@ pub fn classify(host: &str, is_petname: impl Fn(&str) -> bool) -> Host {
     Host::Domain(host)
 }
 
-/// One step of walking labels through a record (spec §8.4).
+/// One step of walking labels through a record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Step {
     /// Served by these keys.
@@ -730,7 +729,7 @@ pub fn order_serving(rec: &SiteRecord, keys: &[[u8; 32]], now: u64) -> Vec<Servi
 // Pins
 // ---------------------------------------------------------------------------------------------
 
-/// What the pin store says about a name now resolving to a site (spec §8.5).
+/// What the pin store says about a name now resolving to a site.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PinCheck {
     /// Never seen: pin it.

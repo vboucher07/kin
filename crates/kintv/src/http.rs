@@ -1,4 +1,4 @@
-//! A small HTTP/1.1 client over any byte stream (a retirust stream to `kin.forward`, or TCP):
+//! A small HTTP/1.1 client over any byte stream (a Kin stream to `kin.forward`, or TCP):
 //! one request per connection (`Connection: close`), bodies by `Content-Length`, chunked
 //! transfer coding or EOF. Enough for Jellyfin's JSON API; mpv does its own HTTP for media.
 

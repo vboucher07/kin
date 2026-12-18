@@ -1,4 +1,4 @@
-//! `kin serve-web`: the `kin.web` service (docs/rtr-web-spec.md) for a folder built by
+//! `kin serve-web`: the `kin.web` service for a folder built by
 //! `kin web build`, and the client side used by `kin fetch`.
 //!
 //! `kin serve-web --dir DIR [--allow-file PATH] [--open]`. Paths map to files:
@@ -504,7 +504,7 @@ fn handle_stream(mut s: Stream, key: Option<([u8; 32], Option<[u8; 32]>)>, cfg: 
     }
 }
 
-/// A zone's public answers (naming.md §5.5): `get /.grant/<label>`, `get /.log/head`, and
+/// A zone's public answers: `get /.grant/<label>`, `get /.log/head`, and
 /// `submit /.recover` (a recovery request or cancel, kept in the inbox for `kin zone tick`).
 fn zone_answer(
     z: &crate::zone::ZoneDir,

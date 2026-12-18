@@ -15,7 +15,7 @@ pub const RFC: &str = include_str!("rfc8439.txt");
 ///
 /// Understood data formats (anything else ends the value):
 /// - hex dumps `"016  c7 d1 f4 ...  ascii"` (the offset is checked against the bytes read so far),
-/// - colon hex `"22:4f:51:..."` (a byte may be split across lines, as in §2.5.2),
+/// - colon hex `"22:4f:51:..."` (a byte may be split across lines),
 /// - spaced hex `"FF FF FF ..."`.
 ///
 /// Blank lines and page headers/footers inside a value are skipped.

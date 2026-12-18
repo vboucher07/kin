@@ -1,4 +1,4 @@
-//! Global names (docs/naming.md): labels, grants, zone logs, the root list and resolution
+//! Global names: labels, grants, zone logs, the root list and resolution
 //! rules. Sans-I/O like the rest of this crate: `kin_web::zone` fetches, `kin zone` runs a
 //! registry.
 

@@ -1,14 +1,12 @@
-//! Signed firmware updates (docs/roadmap-additions.md §8, docs/bootloader.md).
+//! Signed firmware updates.
 //!
-//! An update is a [`Manifest`] followed by the image. The manifest names the board, the target (app
-//! slot, recovery image or device config), a version counter, the image's length and BLAKE2s-256
-//! hash, and is signed by the device's owner: with Ed25519 alone (format 1, 160 bytes), or with
-//! Ed25519 and LMS together (format 2, *hybrid*, 2 884 bytes with the firmware LMS parameters;
-//! docs/milestone-5.5.md §2.7), which stays unforgeable as long as either scheme holds. A device
-//! installs an image only if the signer is its owner ([`Manifest::check_owner`]: a device whose
-//! config holds an LMS owner key takes hybrid manifests only), the board matches, and the version
-//! is not lower than what it runs (rollback protection, Q8.2). The transport doesn't matter: the same bytes go over USB serial,
-//! Wi-Fi, BLE or LoRa, directly or relayed, on the `kin.fw` service ([`proto`]).
+//! An update is a [`Manifest`] followed by the image. The manifest names the board, the target (app slot, recovery image or
+//! device config), a version counter, the image's length and BLAKE2s-256 hash, and is signed by the device's owner: with
+//! Ed25519 alone (format 1, 160 bytes), or with Ed25519 and LMS together (format 2, *hybrid*, 2 884 bytes with the firmware LMS
+//! parameters), which stays unforgeable as long as either scheme holds. A device installs an image only if the signer is its
+//! owner ([`Manifest::check_owner`]: a device whose config holds an LMS owner key takes hybrid manifests only), the board
+//! matches, and the version is not lower than what it runs (rollback protection, Q8.2). The transport doesn't matter: the same
+//! bytes go over USB serial, Wi-Fi, BLE or LoRa, directly or relayed, on the `kin.fw` service ([`proto`]).
 //!
 //! [`Config`] is the device's settings blob (owner key, name, Wi-Fi network …), installed the same
 //! way with [`Target::Config`], so even a settings change needs the owner's signature.
@@ -753,13 +751,13 @@ mod tests {
         let mut buf = [0xFFu8; 4096];
         let key = [9u8; 32];
         let n = config::encode(
-            &[(config::OWNER, &key), (config::NAME, b"lora-1")],
+            &[(config::OWNER, &key), (config::NAME, b"node-1")],
             &mut buf,
         )
         .unwrap();
         let c = config::Config::parse(&buf).unwrap(); // erased flash after the blob is fine
         assert_eq!(c.owner(), Some(key));
-        assert_eq!(c.get_str(config::NAME), Some("lora-1"));
+        assert_eq!(c.get_str(config::NAME), Some("node-1"));
         assert_eq!(c.get(config::WIFI_SSID), None);
         buf[10] ^= 1;
         assert!(config::Config::parse(&buf).is_none());

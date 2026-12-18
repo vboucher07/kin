@@ -1,4 +1,4 @@
-//! kin.web N7 (docs/milestone-5.md step 6): a site found by its site ID alone from another area.
+//! kin.web N7: a site found by its site ID alone from another area.
 //!
 //! ```text
 //!   n1 ── ba ═══ bb ── n2        (─ area link, ═ backbone)
@@ -6,7 +6,7 @@
 //! Both boundaries run the DHT gateway. n2 serves a site: it puts the record through bb's
 //! gateway and makes its `kin.web` global; n1 knows only the site ID: it gets the record
 //! through ba's gateway, resolves the host and connects to n2. With version-2 addresses
-//! (docs/milestone-5.5.md §2.7) the record carries n2's post-quantum ID, n2 puts its pq-dest
+//! the record carries n2's post-quantum ID, n2 puts its pq-dest
 //! record through bb's gateway, and ba checks n2's locator against it.
 
 use std::net::SocketAddr;

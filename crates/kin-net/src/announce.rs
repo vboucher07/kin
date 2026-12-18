@@ -1,4 +1,4 @@
-//! Creating and verifying announces, sequence tracking (docs/milestone-1.md §4.3).
+//! Creating and verifying announces, sequence tracking.
 //!
 //! An announce proves "the holder of this key hosts this destination": it carries the public
 //! key, name hash, a strictly increasing sequence number and app data, signed as a whole.
@@ -29,7 +29,7 @@ pub fn build_announce(
     build_announce_area(identity, name_hash, sequence, None, app_data, buf)
 }
 
-/// [`build_announce`] for a global announce when `area` is set (docs/milestone-5.md §2.3).
+/// [`build_announce`] for a global announce when `area` is set.
 pub fn build_announce_area(
     identity: &Identity,
     name_hash: &NameHash,
@@ -232,7 +232,7 @@ impl Route {
 /// from the table (they still work one hop away).
 pub const CACHED_APP_DATA: usize = 64;
 
-/// One known destination and its routes (docs/milestone-3.md §2 "Path table"). `C` is how
+/// One known destination and its routes. `C` is how
 /// much app data it caches (more: the announce isn't relayable).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AnnounceEntry<const C: usize = CACHED_APP_DATA> {
@@ -258,11 +258,11 @@ pub struct AnnounceEntry<const C: usize = CACHED_APP_DATA> {
     pub rate: u8,
     /// Whether at least one hop along the cheapest route recovers frames per hop (`arq=on`).
     pub arq: bool,
-    /// A wider route through another next hop, when one is known (§5.1: picked for an
-    /// initiation whose minimum rate the cheapest route can't carry).
+    /// A wider route through another next hop, when one is known (picked for an initiation whose
+    /// minimum rate the cheapest route can't carry).
     pub wide: Option<Route>,
     /// The route through another next hop heard last, whatever its rate: a second path for a
-    /// multipath session (docs/milestone-5.5.md §7). Not used to forward or answer anything.
+    /// multipath session. Not used to forward or answer anything.
     pub other: Option<Route>,
     /// A session along the cheapest route lost its path ([`AnnounceTable::route_failed`])
     /// and no other route is known: don't connect or answer path requests with it until an
@@ -399,36 +399,36 @@ impl<const C: usize> AnnounceEntry<C> {
     }
 
     /// Whether the destination accepts the suites that authenticate the initiator with
-    /// ML-KEM ([`ANNOUNCE_CAP_PQ_AUTH`], docs/milestone-5.5.md §2.7).
+    /// ML-KEM ([`ANNOUNCE_CAP_PQ_AUTH`]).
     pub fn supports_pq_auth(&self) -> bool {
         self.caps & ANNOUNCE_CAP_PQ_AUTH != 0
     }
 
-    /// A global announce's area ID (docs/milestone-5.md §2.3); `None` for a local one.
+    /// A global announce's area ID; `None` for a local one.
     pub fn area(&self) -> Option<[u8; AREA_ID_LEN]> {
         (self.type_byte & ANNOUNCE_FLAG_GLOBAL != 0).then_some(self.area)
     }
 
     /// Whether the destination's signed announce advertised hardware AES-256-GCM support
-    /// ([`ANNOUNCE_CAP_AES_GCM`], docs/milestone-5.5.md §3).
+    /// ([`ANNOUNCE_CAP_AES_GCM`]).
     pub fn supports_aes_gcm(&self) -> bool {
         self.caps & ANNOUNCE_CAP_AES_GCM != 0
     }
 
     /// Whether the destination's signed announce says it accepts early data
-    /// ([`ANNOUNCE_CAP_EARLY_DATA`], docs/milestone-5.5.md §4).
+    /// ([`ANNOUNCE_CAP_EARLY_DATA`]).
     pub fn supports_early_data(&self) -> bool {
         self.caps & ANNOUNCE_CAP_EARLY_DATA != 0
     }
 
     /// Whether the destination's signed announce advertises hybrid PQ key exchange
-    /// ([`ANNOUNCE_CAP_PQ`], docs/milestone-5.5.md §2.2).
+    /// ([`ANNOUNCE_CAP_PQ`]).
     pub fn supports_pq(&self) -> bool {
         self.caps & ANNOUNCE_CAP_PQ != 0
     }
 
     /// Whether the destination's signed announce requires hybrid PQ key exchange even on
-    /// small-MTU paths (< 1 280 B; [`ANNOUNCE_CAP_PQ_REQUIRED`], docs/milestone-5.5.md §2.3 Q2).
+    /// small-MTU paths (< 1 280 B; [`ANNOUNCE_CAP_PQ_REQUIRED`]).
     pub fn requires_pq(&self) -> bool {
         self.caps & ANNOUNCE_CAP_PQ_REQUIRED != 0
     }
@@ -506,8 +506,8 @@ impl<const N: usize, const C: usize> AnnounceTable<N, C> {
                     || r.cost < e.cost
                     || (!r.same_hop(&e.route())
                         && r.rate > e.wide.map_or(e.rate, |w| w.rate.max(e.rate)))
-                    // Another next hop for the same sequence (a second path for multipath,
-                    // docs/milestone-5.5.md §7): accept once, or when cheaper than `other`.
+                    // Another next hop for the same sequence (a second path for multipath): accept
+                    // once, or when cheaper than `other`.
                     || (!r.same_hop(&e.route())
                         && e.other
                             .is_none_or(|o| !o.same_hop(r) && r.cost < o.cost))
@@ -519,7 +519,7 @@ impl<const N: usize, const C: usize> AnnounceTable<N, C> {
     /// With `N == 0` nothing is ever stored and the result is `New`.
     ///
     /// A new address takes a free entry, or else evicts the least recently heard one that
-    /// isn't [pinned](Self::pin) (milestone 3.5 §4). When full, a neighbour (`r`'s interface
+    /// isn't [pinned](Self::pin). When full, a neighbour (`r`'s interface
     /// and peer) that already holds a quarter of the table only evicts its own entries, so one
     /// neighbour (or anyone flooding through it) can't flush the rest; a node with a single
     /// neighbour still fills its whole table. With nothing to evict the announce isn't stored
@@ -670,8 +670,8 @@ impl<const N: usize, const C: usize> AnnounceTable<N, C> {
         Observe::Stale
     }
 
-    /// A session to `address` through next hop `(iface, peer)` lost its path (docs/
-    /// milestone-3.md step 8): forget that route. The other known route, if any, takes its
+    /// A session to `address` through next hop `(iface, peer)` lost its path: forget
+    /// that route. The other known route, if any, takes its
     /// place; with none, the entry is [`AnnounceEntry::broken`] until an announce comes back.
     pub fn route_failed(&mut self, address: &Address, iface: u8, peer: u16) {
         let Some(e) = self.get_mut(address) else {
@@ -709,7 +709,7 @@ impl<const N: usize, const C: usize> AnnounceTable<N, C> {
             if via(&e.route()) && e.route().hops == 1 {
                 e.wide = None;
                 // Also heard straight from it over another interface (a second link to the
-                // same node, docs/milestone-5.5.md §7): only this link is gone.
+                // same node): only this link is gone.
                 match e.other.take().filter(|o| o.hops == 1 && o.iface != iface) {
                     Some(o) => e.set_route(o),
                     None => e.broken = true,
@@ -859,7 +859,7 @@ mod tests {
         }
     }
 
-    /// The table's hash-chain check (docs/milestone-5.5.md §2.7): the first token is taken,
+    /// The table's hash-chain check: the first token is taken,
     /// then a newer sequence needs the chain's value for its slot, not too far ahead of the
     /// time that passed; the same sequence (another route) needs nothing.
     #[cfg(feature = "pq")]
@@ -1104,7 +1104,7 @@ mod tests {
             Observe::New
         );
         // Dearer and narrower via peer 3: only recorded as the other next hop (a second direct
-        // link, docs/milestone-5.5.md §7), once.
+        // link), once.
         assert!(t.would_change(&a, 5, &rt(0, 3, 60, 90)));
         assert_eq!(
             t.observe(&va(1, 5), Instant(1), rt(0, 3, 60, 90)),

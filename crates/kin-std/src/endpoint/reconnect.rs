@@ -1,4 +1,4 @@
-//! Opt-in reconnection (docs/milestone-3.md §4 Q9 (a), step 8).
+//! Opt-in reconnection.
 //!
 //! A [`Reconnecting`] holds one session to one destination. [`Reconnecting::get`] hands out
 //! the current session while it is open, and when it ended for a reason a new session may fix
@@ -10,7 +10,7 @@
 //! A reader of a file reopens at the offset it reached (`rtv`); a live sender carries on with
 //! the next frame (`kin pipe send --reconnect`).
 //!
-//! Since milestone 4 a lost path is first *repaired* by the node (the same session moves to
+//! A lost path is first *repaired* by the node (the same session moves to
 //! another path, [`super::PathStatus`]); only when that fails (after `NodeConfig::repair_ms`)
 //! does the session close with `PathLost` and a new one get connected here.
 

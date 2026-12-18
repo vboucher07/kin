@@ -1,4 +1,4 @@
-//! A zone's registry (docs/naming.md §5): what it may grant, and its log. Sans-I/O: the state is
+//! A zone's registry: what it may grant, and its log. Sans-I/O: the state is
 //! rebuilt by replaying the log's entries ([`Registry::replay`]); every change appends one
 //! signed entry, which the caller stores (`kin zone`).
 //!
@@ -150,7 +150,7 @@ impl Registry {
         self.check_look_alikes(label, holder, now)
     }
 
-    /// A label this zone may grant at all: §4.1 and §4.5 rules and the zone's scripts.
+    /// A label this zone may grant at all: not a reserved service, digits only in `tel` zones, and in the zone's scripts.
     fn check_label(&self, label: &str) -> Result<(), Refused> {
         grantable(&self.zone, label).map_err(Refused::Label)?;
         if let Some(s) = scripts_of(label).iter().find(|s| !self.scripts.contains(s)) {
@@ -231,8 +231,8 @@ impl Registry {
         ))
     }
 
-    /// Grants a claim proven by control of the same DNS name or phone number (naming.md §8 Q1,
-    /// §4.5): `txts` are the TXT strings at `_kin.<claim.dns_name()>` (for a DNS claim), looked
+    /// Grants a claim proven by control of the same DNS name or phone number:
+    /// `txts` are the TXT strings at `_kin.<claim.dns_name()>` (for a DNS claim), looked
     /// up by the caller. A proven claim wins over another holder: the grant is a reassignment.
     pub fn claim(
         &mut self,

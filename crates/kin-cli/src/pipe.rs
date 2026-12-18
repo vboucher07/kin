@@ -1,4 +1,4 @@
-//! `kin pipe`: live media over messages (docs/milestone-2.md §7).
+//! `kin pipe`: live media over messages.
 //!
 //! ```text
 //! kin pipe send <addr|alias> [--deadline MS] [--keyframe-deadline MS] [--bulk FILE] [--min-rate RATE] [--reconnect] [--aliases PATH]
@@ -17,7 +17,7 @@
 //! session takes the cheapest such route and each relay reserves the rate, or the connect
 //! fails at once ("no route carries the requested rate", or a relay's refusal).
 //!
-//! `--reconnect` (both sides, docs/milestone-3.md step 8): when the session dies with its path
+//! `--reconnect` (both sides): when the session dies with its path
 //! (a relay went away: closed within ~2 s) the sender connects again in the background
 //! ([`kin_std::endpoint::Reconnecting`], up to [`RECONNECT_FOR`]) and drops the frames
 //! cut meanwhile, so the stream carries on live instead of catching up on stale frames; the

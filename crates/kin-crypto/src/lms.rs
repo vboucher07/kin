@@ -1,7 +1,7 @@
 //! Leighton-Micali Hash-Based Signatures (LMS) and Hierarchical Signature System (HSS),
 //! per RFC 8554 and NIST SP 800-208.
 //!
-//! Used for post-quantum firmware signing (`docs/milestone-5.5.md` §2.7). Verification is
+//! Used for post-quantum firmware signing. Verification is
 //! streaming and allocation-free so it fits easily on a Cortex-M0+ (`thumbv6m-none-eabi`)
 //! with a few hundred bytes of stack.
 //!
@@ -64,9 +64,9 @@ pub const MAX_HSS_PUBLIC_KEY_LEN: usize = 4 + MAX_LMS_PUBLIC_KEY_LEN;
 /// Maximum encoded [`LmsPrivateKey`] serialized state size (`4 + 4 + 4 + 16 + 32 = 60` bytes).
 pub const MAX_LMS_STATE_LEN: usize = 28 + MAX_HASH_LEN;
 
-/// Chosen LMS parameter set for retirust firmware signing (32 768 signatures, 256-bit hash).
+/// Chosen LMS parameter set for Kin firmware signing (32 768 signatures, 256-bit hash).
 pub const FIRMWARE_LMS_PARAM: LmsParam = LmsParam::Sha256M32H15;
-/// Chosen LM-OTS parameter set for retirust firmware signing (small M0+ verify cost).
+/// Chosen LM-OTS parameter set for Kin firmware signing (small M0+ verify cost).
 pub const FIRMWARE_LMOTS_PARAM: LmotsParam = LmotsParam::Sha256N32W4;
 /// Encoded public key size for the firmware parameter set (56 bytes).
 pub const FIRMWARE_PUBLIC_KEY_LEN: usize = 56;

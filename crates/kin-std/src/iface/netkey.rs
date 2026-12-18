@@ -1,4 +1,4 @@
-//! Network keys (docs/milestone-3.md §8, Q11): a 32-byte secret shared by the nodes allowed on
+//! Network keys: a 32-byte secret shared by the nodes allowed on
 //! an interface.
 //!
 //! On a keyed interface every packet except data (type 0), i.e. announces, handshakes, path
@@ -10,7 +10,7 @@
 //! packets are accepted (a stranger's connection never does).
 //!
 //! A keyed **UDP** interface MACs every datagram, data and the driver's echo packets included
-//! (docs/milestone-4.5.md §7, option b): UDP has no connection that proves itself first, so a
+//! (option b): UDP has no connection that proves itself first, so a
 //! stranger who learnt a relay label could otherwise inject data, and an unkeyed echo would
 //! make the node a reflector. [`NetKey::seal_into`] and [`NetKey::open`] do it.
 //!

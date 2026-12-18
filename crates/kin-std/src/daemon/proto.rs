@@ -118,8 +118,8 @@
 //! bump); new frame types need a version, as an older daemon drops a client that sends one.
 //! A client ignores frame types it doesn't know.
 //!
-//! `PATH conn u32 | repairing u8 | repairs u32 | remote addr` (daemon → app, since milestone
-//! 4; older clients ignore it) is the connection's [`crate::endpoint::PathStatus`], sent when
+//! `PATH conn u32 | repairing u8 | repairs u32 | remote addr` (daemon → app; older clients
+//! ignore it) is the connection's [`crate::endpoint::PathStatus`], sent when
 //! it changes.
 
 use std::io;
@@ -209,7 +209,7 @@ pub mod op {
     pub const SET_GLOBAL: u8 = 16;
     /// `address 16` → empty; `Unsupported` without a DHT node (M5).
     pub const DHT_LOOKUP: u8 = 17;
-    /// `site 32, publish u8, record (rest)` → empty; publish 0 unpublishes (M5 step 6).
+    /// `site 32, publish u8, record (rest)` → empty; publish 0 unpublishes.
     pub const SITE_PUBLISH: u8 = 18;
     /// `site 32` → empty: starts a site lookup.
     pub const SITE_FIND: u8 = 19;
@@ -811,7 +811,7 @@ impl<'a> Dec<'a> {
                 path_candidates: v[19],
                 paths_validated: v[20],
                 punches_received: v[21],
-                // Area counters go over the API with `kin status` (M5 step 5).
+                // Area counters go over the API with `kin status`.
                 ..NodeStats::default()
             },
             sessions: v[8] as usize,

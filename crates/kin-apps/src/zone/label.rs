@@ -1,11 +1,10 @@
-//! Labels of global names (docs/naming.md §2.1, §5.3): normalisation, accent variants,
+//! Labels of global names: normalisation, accent variants,
 //! look-alike skeletons and the punycode spelling DNS uses.
 //!
-//! Any script is accepted, one per label (§5.3): letters, digits and combining marks of a single
-//! script (Unicode `Script_Extensions`, so Japanese may mix Han and kana), plus ASCII digits and
-//! `-`. Labels are NFKC-folded, lowercased and NFC-composed. Look-alikes are caught by the
-//! Unicode TR39 confusables skeleton; which scripts a zone grants is the registry's policy
-//! ([`scripts_of`]).
+//! Any script is accepted, one per label: letters, digits and combining marks of a single script
+//! (Unicode `Script_Extensions`, so Japanese may mix Han and kana), plus ASCII digits and `-`.
+//! Labels are NFKC-folded, lowercased and NFC-composed. Look-alikes are caught by the Unicode TR39
+//! confusables skeleton; which scripts a zone grants is the registry's policy ([`scripts_of`]).
 
 use unicode_normalization::UnicodeNormalization;
 use unicode_normalization::char::is_combining_mark;
@@ -214,9 +213,9 @@ pub fn normalize_name(s: &str) -> Result<String, LabelError> {
     Ok(name)
 }
 
-/// The variant key of a normalised label: Latin accents removed (`andré` → `andre`). Labels
-/// with the same variant key are one name, held together (§5.3). Only Latin letters fold: in
-/// other scripts a mark often makes another letter (Cyrillic `й` is not `и`).
+/// The variant key of a normalised label: Latin accents removed (`andré` → `andre`). Labels with
+/// the same variant key are one name, held together. Only Latin letters fold: in other scripts a
+/// mark often makes another letter (Cyrillic `й` is not `и`).
 pub fn variant(label: &str) -> String {
     let mut out = String::new();
     for c in label.chars() {
@@ -250,10 +249,9 @@ pub fn scripts_of(label: &str) -> Vec<String> {
 }
 
 /// The look-alike skeleton of a normalised label: the Unicode TR39 skeleton of its variant,
-/// lowercased, with ASCII sequences that read alike folded too (`rn` → `m`, `vv` → `w`,
-/// `cl` → `d`, `0` → `o`, `1`/`i` → `l`, `5` → `s`). A registry refuses a new label whose
-/// skeleton matches an existing one's (§5.3), across scripts: Cyrillic `аmazon` and `amazon`
-/// share one.
+/// lowercased, with ASCII sequences that read alike folded too (`rn` → `m`, `vv` → `w`, `cl` → `d`,
+/// `0` → `o`, `1`/`i` → `l`, `5` → `s`). A registry refuses a new label whose skeleton matches an
+/// existing one's, across scripts: Cyrillic `аmazon` and `amazon` share one.
 pub fn skeleton(label: &str) -> String {
     let t: String = unicode_security::skeleton(&variant(label))
         .flat_map(char::to_lowercase)

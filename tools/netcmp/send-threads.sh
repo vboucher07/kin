@@ -1,7 +1,7 @@
 #!/bin/bash
 # CPU seconds per thread of the *sending* kin for one unpaced transfer (bench.sh setup and
 # `profile local` first): `send-threads.sh <bytes>`. Samples /proc every 20 ms; the last sample
-# before the process exits is reported. docs/milestone-5.5.md §3.1.
+# before the process exits is reported.
 set -e
 W=/root/cmp; R="${KIN_BIN:-$W/kin}"; bytes="${1:-1000000000}"
 f=/dev/shm/cmp-blob-$bytes; [ -f $f ] || head -c "$bytes" /dev/urandom > $f

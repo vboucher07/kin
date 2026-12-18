@@ -1,11 +1,11 @@
-//! `kin tun`: IPv6 over retirust TUN interface on Linux (docs/milestone-5.5.md §8).
+//! `kin tun`: IPv6 over Kin TUN interface on Linux.
 //!
 //! ```text
 //! rtr tun [--dev kin0] [--mtu 1280] [--idle 120] [--no-setup] [--no-dns] [--dns-port 53]
 //! rtr tun addr [ADDRESS]
 //! ```
 //!
-//! DNS on the TUN (docs/naming.md §4.2): see `tun_dns.rs`.
+//! DNS on the TUN: see `tun_dns.rs`.
 
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;

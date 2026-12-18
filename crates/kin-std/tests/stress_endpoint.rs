@@ -1,4 +1,4 @@
-//! Stress tests on real sockets (docs/stress-tests.md, the `E` entries): many connections at
+//! Stress tests on real sockets (the `E` entries): many connections at
 //! once, connect/close churn with leak checks, garbage floods, a server that dies.
 //! The fast ones are normal tests; `cargo test --release -p kin-std --test stress_endpoint --
 //! --include-ignored --nocapture` also runs the slow ones (the tests take a lock, so they run one

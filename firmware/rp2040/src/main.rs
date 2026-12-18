@@ -1,6 +1,6 @@
-//! A retirust node on an RP2040 board (docs/milestone-hw.md §3), relaying between two links.
+//! A Kin node on an RP2040 board, relaying between two links.
 //!
-//! - **USB** enumerates as two CDC serial ports: port 0 is retirust link interface 0 (frames
+//! - **USB** enumerates as two CDC serial ports: port 0 is Kin link interface 0 (frames
 //!   from `kin_net::wire::serial`, read by a PC with `iface pico serial device=…-if00`); port 1
 //!   is a text log (`cat …-if02`): address, sessions, messages, a status line every
 //!   [`STATUS_EVERY`].
@@ -19,8 +19,8 @@
 //! port at 1200 baud reboots into the USB bootloader (`flash.sh`).
 //!
 //! Identity: **development only.** The seed is derived from the flash chip's unique ID, so the
-//! address is stable across reflashes but anyone who reads the ID can compute the key. Step H2b
-//! stores a random seed in the last flash sector instead.
+//! address is stable across reflashes but anyone who reads the ID can compute the key. A later
+//! version will store a random seed in the last flash sector instead.
 #![no_std]
 #![no_main]
 
@@ -270,7 +270,7 @@ impl core::fmt::Display for LastReset {
 
 // Stack use. The stack grows down from the top of RAM towards `.bss`, with nothing in between to
 // catch an overflow: it would silently overwrite the executor's task storage and the USB
-// wakers (which is how a 140 KiB main frame + the handshake's 48 KiB of crypto broke H2c).
+// wakers (which is how a 140 KiB main frame + the handshake's 48 KiB of crypto broke an early build).
 // The free RAM is painted at boot and the status line reports the deepest point reached.
 const PAINT: u32 = 0xA5A5_5A5A;
 const RAM_END: usize = 0x2004_0000;
@@ -380,7 +380,7 @@ async fn main(spawner: Spawner) {
         serial_hex[2 * i + 1] = b"0123456789abcdef"[usize::from(b & 15)];
     }
 
-    // USB: two CDC ACM ports (retirust link, log).
+    // USB: two CDC ACM ports (Kin link, log).
     let driver = Driver::new(p.USB, Irqs);
     let mut config = Config::new(0x1209, 0x0001); // pid.codes test VID/PID.
     config.manufacturer = Some("kin");
@@ -433,7 +433,7 @@ async fn main(spawner: Spawner) {
     let mut seed = [0u8; 32];
     h.finalize(&mut seed);
 
-    // A relay between its links (docs/milestone-hw.md §3, H2c): 4-byte link IDs, as on
+    // A relay between its links: 4-byte link IDs, as on
     // every relay.
     let mut cfg = NodeConfig::new();
     cfg.max_packet_size = MAX_PACKET;

@@ -71,7 +71,7 @@ pub fn is_dns_label(s: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
-/// Name to node address table, and petnames of sites (docs/rtr-web.md §13.5): a line's value is
+/// Name to node address table, and petnames of sites: a line's value is
 /// either a node address (32 hex digits) or a site ID (52 base32 characters).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AliasTable {
@@ -108,7 +108,7 @@ impl AliasTable {
             let dup = if let Some(addr) = parse_hex::<16>(parts[1]) {
                 map.insert(name.clone(), addr).is_some() || sites.contains_key(&name)
             } else if let Some(site) = crate::web::base32_decode::<32>(parts[1]) {
-                // A site petname can't shadow a top-level domain (docs/rtr-web.md §13.5).
+                // A site petname can't shadow a top-level domain.
                 if crate::web::names::is_tld(&name) {
                     errs.push(err(
                         n,
@@ -271,7 +271,7 @@ impl Pattern {
 
 /// Which initiator keys may reach which targets. A line's key is `pk` (any session with that
 /// key) or `pk:pq_id` (only a session whose initiator also proved that post-quantum ID with
-/// ML-KEM, `pq-auth`; docs/milestone-5.5.md §2.7).
+/// ML-KEM, `pq-auth`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AllowList {
     map: KeyPatterns,

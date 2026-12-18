@@ -1,5 +1,5 @@
 //! The one-byte log-scale rate used in announces (path bottleneck) and handshake initiations
-//! (minimum rate), docs/milestone-3.md §2 and §5.1.
+//! (minimum rate),
 //!
 //! | byte       | rate                                   |
 //! |------------|----------------------------------------|

@@ -1,4 +1,4 @@
-//! The sans-I/O node (docs/milestone-1.md §7): identity, local destinations, heard announces,
+//! The sans-I/O node: identity, local destinations, heard announces,
 //! handshakes and sessions, tied together behind one state machine.
 //!
 //! The caller owns all I/O. It feeds the node received packets ([`Node::handle_packet`]) and
@@ -53,7 +53,7 @@
 //! [`Event::StreamReset`] are generated from transport state too, but each is raised exactly
 //! once per stream.
 //!
-//! # Messages and priorities (docs/milestone-2.md §3–4)
+//! # Messages and priorities
 //!
 //! [`Node::send_message`] sends one message as a unidirectional stream, with an urgency and an
 //! optional deadline after which it is abandoned (both sides then drop it). The receiver gets
@@ -150,8 +150,8 @@ const LIMITER_SLOTS: usize = 32;
 #[cfg(not(feature = "alloc"))]
 const LIMITER_SLOTS: usize = 16;
 /// Room for a stored handshake packet (initiation with every parameter is 163 B). With `alloc`,
-/// room for a hybrid PQ initiation (~1 240 B) or early data (docs/milestone-5.5.md §2.2, §4);
-/// with `pq`, for one that also carries our ML-KEM key (suites 5 and 7, ~2 500 B, §2.7).
+/// room for a hybrid PQ initiation (~1 240 B) or early data; with `pq`, for one that also carries
+/// our ML-KEM key (suites 5 and 7, ~2 500 B).
 const HS_BUF: usize = if cfg!(feature = "pq") {
     2640
 } else if cfg!(feature = "alloc") {
@@ -160,7 +160,7 @@ const HS_BUF: usize = if cfg!(feature = "pq") {
     192
 };
 /// Minimum path MTU on which hybrid post-quantum key exchange is enabled by default without the
-/// destination explicitly requiring it (docs/milestone-5.5.md §2.3 Q2).
+/// destination explicitly requiring it.
 const PQ_DEFAULT_MIN_MTU: u16 = 1280;
 /// Minimum announced path rate (bit/s) for using PQ by default without `ANNOUNCE_CAP_PQ_REQUIRED`
 /// (LoRa-class links below 50 kbit/s default to classical unless PQ is required).
@@ -171,7 +171,7 @@ const PQ_FALLBACK_FRAG_CHUNK: u16 = 180;
 /// The largest initiation an initiator builds with early data, and the largest initiation
 /// payload a responder decrypts.
 const EARLY_INIT_MAX: usize = 1280;
-/// Early data (docs/milestone-5.5.md §4): how far the initiator's Unix time may be from ours,
+/// Early data: how far the initiator's Unix time may be from ours,
 /// and how long after we learn the time we wait before accepting any (the replay filter is
 /// empty after a restart).
 pub const EARLY_WINDOW_MS: u64 = 10_000;
@@ -257,7 +257,7 @@ const PATH_FRESH_MS: u64 = 300_000;
 /// At most one path request per destination this often (sent, forwarded or answered by
 /// re-announcing).
 pub const PATH_REQUEST_INTERVAL_MS: u64 = 1000;
-/// [`IfaceParams::area`] of a backbone interface (docs/milestone-5.md §2.1).
+/// [`IfaceParams::area`] of a backbone interface.
 pub const AREA_BACKBONE: u8 = u8::MAX;
 /// Routes to areas a backbone node keeps (one per boundary heard on the backbone).
 const BB_AREA_SLOTS: usize = match (cfg!(feature = "relay"), cfg!(feature = "alloc")) {
@@ -273,14 +273,14 @@ const LOCAL_AREA_SLOTS: usize = match (cfg!(feature = "relay"), cfg!(feature = "
 };
 /// Being a boundary (holding an area certificate) needs the `relay` feature.
 const OWN_AREA_SLOTS: usize = if cfg!(feature = "relay") { 1 } else { 0 };
-/// A boundary announces its area this often (docs/milestone-5.md §2.3).
+/// A boundary announces its area this often.
 pub const AREA_ANNOUNCE_MS: u64 = 300_000;
-/// Type-5 envelope header (docs/milestone-5.md §3.3): `[type][hops][to area 8][to node 16]
+/// Type-5 envelope header: `[type][hops][to area 8][to node 16]
 /// [from area 8][from node 16]`; relays read only `to`.
 const ENV_HEADER: usize = 50;
 
 /// Interfaces below this rate are "slow": announces are forwarded on them at most every
-/// [`SLOW_FORWARD_INTERVAL_MS`] per destination (docs/milestone-3.md §2).
+/// [`SLOW_FORWARD_INTERVAL_MS`] per destination.
 pub const SLOW_IFACE_BPS: u64 = 10_000_000;
 
 // ---------------------------------------------------------------------------------------------
@@ -304,17 +304,17 @@ pub struct NodeConfig {
     /// gone, so the app can reconnect long before the idle timeout. Only on paths of at least
     /// [`SLOW_IFACE_BPS`]. 0 turns it off.
     pub path_lost_ms: u64,
-    /// Use a second path at once when there is one (docs/milestone-5.5.md §7): a validated
+    /// Use a second path at once when there is one: a validated
     /// new address of the peer while the first still works, or a second direct link to it.
     pub multipath: bool,
-    /// Accept early data in initiations (docs/milestone-5.5.md §4): advertised in our
+    /// Accept early data in initiations: advertised in our
     /// announces; needs the Unix time ([`Node::set_unix_time`]).
     pub early_data: bool,
     /// After [`Self::path_lost_ms`], keep the session this long while it moves to another
-    /// path (docs/milestone-4.md §1): the initiator asks for a route and re-routes, the
+    /// path: the initiator asks for a route and re-routes, the
     /// responder waits. [`CloseReason::PathLost`] only when it runs out. 0 = close at once.
     pub repair_ms: u64,
-    /// Answer trace probes (`kin trace`, docs/milestone-4.5.md §3) as a relay and as a
+    /// Answer trace probes (`kin trace`) as a relay and as a
     /// session's far end, at most [`TRACE_ANSWERS_PER_S`] per second as a relay.
     pub answer_traces: bool,
     /// First handshake retransmission delay; doubles each try.
@@ -343,56 +343,55 @@ pub struct NodeConfig {
     /// must be 1–128 and `index < count`.
     pub link_id_shard: (u8, u8),
     /// Relay: forward others' announces and path requests on the interfaces marked
-    /// [`IfaceParams::relay`] (docs/milestone-3.md §2–3). Off by default in the core; the
+    /// [`IfaceParams::relay`]. Off by default in the core; the
     /// platform turns it on from its configuration.
     pub relay: bool,
     /// Path-table entries not refreshed for this long are dropped (3 slow announce periods).
     pub route_expiry_ms: u64,
     /// Relay sessions: forward handshakes and data for others by label switching
-    /// ([`Node::relay_packet`], docs/milestone-3.md §4). Needs the `relay` feature (otherwise
+    /// ([`Node::relay_packet`]). Needs the `relay` feature (otherwise
     /// the label table has no room) and 4-byte link IDs. Separate from [`Self::relay`] so a
     /// platform running several nodes behind one socket can let all of them forward while
     /// one handles announces.
     pub relay_sessions: bool,
-    /// New destinations ([`Node::add_destination`]) are **global** (docs/milestone-5.md
-    /// §2.3): their announces carry the signed global flag and the area ID learnt from the
+    /// New destinations ([`Node::add_destination`]) are **global**:
+    /// their announces carry the signed global flag and the area ID learnt from the
     /// area's `kin.area` announce, so boundaries may publish them beyond the area. Off by
     /// default; [`Node::set_destination_global`] sets it per destination.
     pub global: bool,
     /// Added to `now` (in ms) to give Unix time, for area certificate expiry; 0 = no wall
     /// clock (an MCU), and expiry isn't checked.
     pub unix_epoch_ms: u64,
-    /// Run a DHT node (docs/milestone-5.md §3.1, `dht` feature) on a node with backbone
+    /// Run a DHT node (`dht` feature) on a node with backbone
     /// interfaces but no area certificate: it makes itself a one-node area. Boundaries (with a
     /// certificate, [`Node::set_area_cert`]) always run one.
     #[cfg(feature = "dht")]
     pub dht: bool,
     /// What a boundary resolving a destination asks of its post-quantum records
-    /// (docs/milestone-5.5.md §2.7, [`PqRecords`]).
+    /// ([`PqRecords`]).
     #[cfg(feature = "dht")]
     pub pq_records: PqRecords,
-    /// Allow the AES-256-GCM data-packet suite (suite 2/3, docs/milestone-5.5.md §3) when this
+    /// Allow the AES-256-GCM data-packet suite (suite 2/3) when this
     /// build and CPU have hardware AES support. Inactive on MCUs and portable-only builds.
     pub allow_aes_gcm: bool,
     /// Encrypt handshake initiations to the next hop's X25519 key when known and MTU allows,
-    /// hiding the destination address on the access link (docs/milestone-5.5.md §2.6).
+    /// hiding the destination address on the access link.
     pub hide_destination: bool,
-    /// Enable hybrid post-quantum key exchange (X25519 + ML-KEM-768, suites 1 and 3,
-    /// docs/milestone-5.5.md §2.2). Defaults to true when built with the `pq` feature (all PC
-    /// builds), false on MCUs built without `pq`.
+    /// Enable hybrid post-quantum key exchange (X25519 + ML-KEM-768, suites 1 and 3). Defaults to
+    /// true when built with the `pq` feature (all PC builds), false on MCUs built without `pq`.
     pub pq: bool,
     /// Require hybrid post-quantum key exchange even on small-MTU paths (< 1 280 B, using
-    /// fragmented handshakes; docs/milestone-5.5.md §2.3 Q2). Signed in announces and enforced on
+    /// fragmented handshakes). Signed in announces and enforced on
     /// incoming handshakes (classical suites `0`/`2` are refused).
     pub pq_required: bool,
     /// Give this node's destinations **version-2 addresses**, which also hash its post-quantum
-    /// keys, so a fetched ML-KEM key is checked by hash, not only by an Ed25519 signature
-    /// (docs/milestone-5.5.md §2.7, `m55-pq-auth`). Every address of the node changes. Needs
-    /// `pq`; off by default until the Kin rename (docs/milestone-kin.md) breaks addresses anyway.
+    /// keys, so a fetched ML-KEM key is checked by hash, not only by an Ed25519 signature. Every
+    /// address of the node changes. Needs `pq`; off by default until the Kin rename breaks
+    /// addresses anyway.
     pub address_v2: bool,
     /// Put a hash-chain token in the announces of this node's version-2 destinations, so a node
     /// that has heard one takes a newer sequence only from the destination, even against a
-    /// quantum attacker (docs/milestone-5.5.md §2.7, "Post-quantum announces"). Sequences become
+    /// quantum attacker ("Post-quantum announces"). Sequences become
     /// 8 s slots. Building a year's chain takes about 1.2 s per destination, at its first
     /// announce and once a year. Needs `pq`, `alloc` and [`Self::address_v2`]; off by default.
     pub announce_chain: bool,
@@ -491,7 +490,7 @@ impl NodeConfig {
 /// What the node knows about one of its interfaces ([`Node::set_interface`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct IfaceParams {
-    /// Routing cost of a hop over this interface (docs/milestone-3.md §5.1).
+    /// Routing cost of a hop over this interface.
     pub cost: u64,
     /// Link rate ([`crate::wire::rate`] byte, rounded down).
     pub rate: u8,
@@ -501,7 +500,7 @@ pub struct IfaceParams {
     /// sent back onto it, and hearing a neighbour relay a packet there cancels our copy.
     /// False for point-to-point links (TCP) and media with hidden nodes.
     pub shared: bool,
-    /// Percentage of `rate` that relayed sessions may use, 1–100 (docs/milestone-3.md §5.1):
+    /// Percentage of `rate` that relayed sessions may use, 1–100:
     /// handshakes asking for more than what's left are refused, and relayed packets beyond it
     /// are dropped (fairly across sessions). [`Self::default_share`] picks 100 on fast links
     /// and 10 below [`SLOW_IFACE_BPS`]. Below 100 also caps relayed announces and path
@@ -514,19 +513,19 @@ pub struct IfaceParams {
     /// How `relay_share` applies: a hard cap, or a guarantee plus whatever this node's own
     /// traffic leaves idle ([`RelayPolicy`]).
     pub relay_policy: RelayPolicy,
-    /// Which flooding domain the interface belongs to (docs/milestone-5.md §2.1, `relay`
+    /// Which flooding domain the interface belongs to (`relay`
     /// feature): announces and path requests heard on it go on only to interfaces with the
     /// same value. 0 is the implicit area of a network with no areas configured;
     /// [`AREA_BACKBONE`] marks a backbone interface, which carries only area announces and
     /// initiations routed by area ID.
     pub area: u8,
-    /// Hop recovery (docs/milestone-5.5.md §5.2): unicast frames on this interface are
+    /// Hop recovery: unicast frames on this interface are
     /// numbered, acknowledged by the neighbour and resent once if lost. For lossy radio and
     /// serial links; the neighbours must both turn it on. It adds 4 bytes to each frame:
     /// [`Node::set_interface`] keeps a finite `mtu` 4 bytes smaller.
     pub arq: bool,
-    /// Maximum hierarchical [`Location`] depth flooded across this backbone interface
-    /// (docs/milestone-5.5.md §9): `0` disables prefix filtering (M5 flat areas and all
+    /// Maximum hierarchical [`Location`] depth flooded across this backbone interface:
+    /// `0` disables prefix filtering (M5 flat areas and all
     /// hierarchical depths pass); `1` passes only region prefixes `R` (inter-region core);
     /// `2` passes `R` and provider prefixes `R.P` (intra-region backbone); `3` passes `R`,
     /// `R.P` and leaf areas `R.P.A` (provider backbone). Ignored on non-backbone interfaces.
@@ -655,7 +654,7 @@ pub trait SessionTransport {
     fn poll_timeout(&self) -> Option<Instant>;
     fn handle_timeout(&mut self, now: Instant);
     fn poll_payload(&mut self, now: Instant, pn: u64, out: &mut [u8]) -> Option<Payload>;
-    /// Multipath (docs/milestone-5.5.md §7): see [`crate::stream::Transport::add_path`] and
+    /// Multipath: see [`crate::stream::Transport::add_path`] and
     /// the methods after it.
     fn add_path(&mut self) -> Option<u8>;
     fn remove_path(&mut self, k: u8);
@@ -975,8 +974,8 @@ const LIVE_REFRESH_MS: u64 = 10_000;
 /// A small packet (a PING, an ACK, with headers) for [`Timers`].
 const SMALL_PACKET: u64 = 64;
 
-/// A session's timers: the configured ones, longer where the path is too slow for them
-/// (docs/milestone-5.5.md §6). At 40 bit/s a 64-byte PING takes 13 s and an initiation half a
+/// A session's timers: the configured ones, longer where the path is too slow for them.
+/// At 40 bit/s a 64-byte PING takes 13 s and an initiation half a
 /// minute, so the handshake would give up before its first response could arrive, and a
 /// 15 s keepalive would fill the link.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1015,7 +1014,7 @@ fn pace_cap(rate: u8) -> u64 {
 }
 
 /// Extra end-to-end loss-detection wait (µs) when at least one hop on the path recovers frames
-/// per hop (`arq=on`, docs/milestone-5.5.md §5.2): covers a hop resend (fast resend after
+/// per hop (`arq=on`): covers a hop resend (fast resend after
 /// [`arq::FAST_RESEND`] later frames plus the resent frame and radio queue) and hop ACK delay.
 fn hop_recovery_us(path_arq: bool, rate: u8, max_pkt: usize) -> u64 {
     if !path_arq {
@@ -1098,7 +1097,7 @@ pub enum Event {
     PathRepairing(SessionId),
     /// The session works again, on a new path or the old one.
     PathRepaired(SessionId),
-    /// The peer told us how it may be reached directly (docs/milestone-4.md Q7): see
+    /// The peer told us how it may be reached directly: see
     /// [`Node::path_hint`] and [`Node::punch_packet`].
     PathHint(SessionId),
     /// The session is gone; the handle is now invalid.
@@ -1163,8 +1162,8 @@ pub struct SessionInfo {
     pub address: Address,
     /// Responder only: the initiator's static X25519 key (authenticated by the handshake).
     pub peer_static: Option<[u8; 32]>,
-    /// Responder only, suites 5 and 7: the initiator's post-quantum ID, authenticated by ML-KEM
-    /// (docs/milestone-5.5.md §2.7). An app that knows its peers' IDs checks this as well as
+    /// Responder only, suites 5 and 7: the initiator's post-quantum ID, authenticated by ML-KEM.
+    /// An app that knows its peers' IDs checks this as well as
     /// `peer_static`: a quantum attacker could forge the X25519 part alone.
     pub peer_pq: Option<crate::identity::PqId>,
     /// Current interface and peer (follows roaming).
@@ -1173,7 +1172,7 @@ pub struct SessionInfo {
     pub peer: PeerId,
 }
 
-/// Trace answers a relay sends per second at most (docs/milestone-4.5.md §3).
+/// Trace answers a relay sends per second at most.
 pub const TRACE_ANSWERS_PER_S: u8 = 10;
 /// Own trace packets waiting to be sent.
 const TRACE_OUT: usize = 2;
@@ -1303,7 +1302,7 @@ pub struct NodeStats {
     pub packets_relayed: u64,
     /// Initiations this node refused to relay (a `path refused` went back).
     pub relay_refused: u64,
-    /// Re-route initiations sent (milestone 4 §1).
+    /// Re-route initiations sent.
     pub reroutes_sent: u64,
     /// Re-routes accepted as responder.
     pub reroutes_accepted: u64,
@@ -1316,26 +1315,26 @@ pub struct NodeStats {
     /// Valid hole punches received (Q7).
     pub punches_received: u64,
     /// Second paths taken into use, and first paths that died while a second worked
-    /// (the second took over) (docs/milestone-5.5.md §7).
+    /// (the second took over).
     pub paths_added: u64,
     pub paths_promoted: u64,
     /// Early data delivered from an initiation, and refused (no clock, clock too far, replay,
-    /// full filter, no room) (docs/milestone-5.5.md §4).
+    /// full filter, no room).
     pub early_accepted: u64,
     pub early_refused: u64,
-    /// Neighbours that stopped answering liveness probes (docs/milestone-5.5.md §6), each
+    /// Neighbours that stopped answering liveness probes, each
     /// reported as [`Node::neighbour_lost`].
     pub neighbours_lost: u64,
     /// Announces, path requests and initiations dropped or refused for leaving their area
-    /// (docs/milestone-5.md §2.3: ordinary announces on a backbone interface, for instance).
+    /// (ordinary announces on a backbone interface, for instance).
     pub scope_dropped: u64,
     /// `kin.area` announces rejected: bad, expired or mismatched certificate.
     pub area_rejected: u64,
     /// Announces with a newer sequence that didn't continue the destination's hash chain
-    /// (forged, or a token too far ahead; docs/milestone-5.5.md §2.7, "Post-quantum announces").
+    /// (forged, or a token too far ahead).
     pub chain_refused: u64,
     /// Signed inter-area path segments rejected (forged, expired, wrong area key, or
-    /// out-of-policy) (docs/milestone-5.5.md §9).
+    /// out-of-policy).
     pub path_seg_rejected: u64,
     /// Initiations forwarded along a verified sender-chosen signed path segment.
     pub path_seg_routed: u64,
@@ -1389,7 +1388,7 @@ struct LocalDest {
     /// The peer whose path request is answered next, directly: it may not be among the peers
     /// a broadcast reaches (a client that only knows this node's address).
     answer_to: Option<(IfaceId, PeerId)>,
-    /// Announced as global (docs/milestone-5.md §2.3).
+    /// Announced as global.
     global: bool,
     /// Interfaces still to send the pending announce on, when it can't be a broadcast (a node
     /// with backbone interfaces keeps it off them).
@@ -1444,7 +1443,7 @@ struct OwnArea {
     area_key: crate::identity::PublicKey,
     /// The area hash of the area's post-quantum certificate ([`Node::set_area_pq`]).
     pq_hash: Option<[u8; 32]>,
-    /// Local transit policy enforced on incoming signed path segments (docs/milestone-5.5.md §9).
+    /// Local transit policy enforced on incoming signed path segments.
     policy: TransitPolicy,
     app: [u8; MAX_AREA_APP],
     app_len: usize,
@@ -1455,7 +1454,7 @@ struct OwnArea {
     /// filters it out via [`IfaceParams::prefix_depth`].
     scoped: u16,
     /// A backbone neighbour to send it to once, directly (a boundary that just became our
-    /// neighbour, e.g. over a direct IP link: docs/milestone-5.md §2.1).
+    /// neighbour, e.g. over a direct IP link:
     unicast: Option<(IfaceId, PeerId)>,
     next: Instant,
 }
@@ -1513,8 +1512,8 @@ struct Bucket {
 
 #[derive(Debug)]
 enum Phase<const W: usize> {
-    /// Initiator waiting for the peer's signed ML-KEM-768 key record (cache miss,
-    /// docs/milestone-5.5.md §2.2). Encoded `TransportParams` are kept in `Slot::hs_buf[..hs_len]`.
+    /// Initiator waiting for the peer's signed ML-KEM-768 key record (cache miss). Encoded
+    /// `TransportParams` are kept in `Slot::hs_buf[..hs_len]`.
     #[cfg(feature = "pq")]
     FetchingKem {
         peer_pk: crate::identity::PublicKey,
@@ -1553,7 +1552,7 @@ struct Slot<T, const W: usize> {
     /// The neighbour this session's packets go to was reported lost
     /// ([`Node::neighbour_lost`]): repair (or close) as on [`CloseReason::PathLost`].
     hop_lost: bool,
-    /// A second path in use (docs/milestone-5.5.md §7), and which path sends next.
+    /// A second path in use, and which path sends next.
     extra: Option<Extra>,
     next_path: u8,
     /// When something last arrived over the first path, `(iface, peer)`.
@@ -1568,7 +1567,7 @@ struct Slot<T, const W: usize> {
     hs_len: usize,
     hs_tx: bool,
     /// When non-zero, send `hs_buf[..hs_len]` as `HandshakeFrag` packets with this body chunk
-    /// size (small-MTU PQ handshake, docs/milestone-5.5.md §2.3 Q2).
+    /// size (small-MTU PQ handshake).
     frag_chunk: u16,
     /// Next fragment index to transmit when `frag_chunk > 0`.
     frag_next: u8,
@@ -1581,7 +1580,7 @@ struct Slot<T, const W: usize> {
     init_area: Option<[u8; AREA_ID_LEN]>,
     init_min_rate: u64,
     /// Send `hs_buf` to `extra`'s `(iface, peer)` instead of `(iface, peer)` (an add-path
-    /// re-route response, docs/milestone-5.5.md §7).
+    /// re-route response).
     hs_extra: bool,
     /// Responder: the initiation's ephemeral key, to recognise retransmissions.
     init_e: [u8; 32],
@@ -1601,9 +1600,9 @@ struct Slot<T, const W: usize> {
     /// handshake): only such paths get [`CloseReason::PathLost`] and silence probes. On slow
     /// links seconds of silence are normal and probes cost airtime; the idle timeout applies.
     fast_path: bool,
-    /// At least one hop on the path recovers frames per hop (`arq=on`, docs/milestone-5.5.md §5.2).
+    /// At least one hop on the path recovers frames per hop (`arq=on`).
     path_arq: bool,
-    /// Key for re-routes (milestone 4 §1 Q2): HKDF of the handshake hash.
+    /// Key for re-routes: HKDF of the handshake hash.
     reroute_key: [u8; 32],
     /// Re-route counter: the last one sent (initiator) or accepted (responder).
     reroute_ctr: u32,
@@ -1617,7 +1616,7 @@ struct Slot<T, const W: usize> {
     reroute_due: bool,
     /// Initiator: a re-route was sent and its response hasn't been applied.
     reroute_wait: bool,
-    /// Initiator: send an add-path re-route for a second relayed path (docs/milestone-5.5.md §7).
+    /// Initiator: send an add-path re-route for a second relayed path.
     add_path_due: bool,
     /// Initiator: an add-path re-route was sent and its response hasn't arrived yet.
     add_path_wait: bool,
@@ -1626,7 +1625,7 @@ struct Slot<T, const W: usize> {
     add_path_at: Instant,
     /// Events to raise: [`REPAIR_EV_START`], [`REPAIR_EV_DONE`].
     repair_ev: u8,
-    /// A new address the peer's packets come from, not yet validated (milestone 4 §1, Q3).
+    /// A new address the peer's packets come from, not yet validated.
     cand: Option<Candidate>,
     /// The peer's own link ID and public address, from its PATH_HINT (Q7).
     peer_link: Option<LinkId>,
@@ -1650,7 +1649,7 @@ const HINT_SENDS: u8 = 3;
 /// session moves only once the peer acknowledges a probe sent there (it is really there, not
 /// just someone replaying or re-addressing its packets). Until then at most
 /// [`AMPLIFICATION`]× what arrived from it is sent to it.
-/// A session's second path (docs/milestone-5.5.md §7).
+/// A session's second path.
 #[derive(Debug, Clone, Copy)]
 struct Extra {
     iface: IfaceId,
@@ -1833,14 +1832,14 @@ pub struct Node<
     factory: F,
     dests: [ZeroOpt<LocalDest>; D],
     announces: AnnounceTable<A>,
-    /// Our area (docs/milestone-5.md §2.3), all builds: global announces carry its ID.
+    /// Our area, all builds: global announces carry its ID.
     my_area: ZeroOpt<MyArea>,
     /// Our certificate when we are a boundary (`relay` feature).
     own_area: [ZeroOpt<OwnArea>; OWN_AREA_SLOTS],
     /// Backbone path table: boundaries' `kin.area` announces, routes per area ID.
     bb_areas: AnnounceTable<BB_AREA_SLOTS, MAX_AREA_APP>,
     /// Verified signed inter-area path segments offered for sender path selection
-    /// (docs/milestone-5.5.md §9; `alloc` + `relay` only, 0 B on endpoint MCUs).
+    /// (`alloc` + `relay` only, 0 B on endpoint MCUs).
     #[cfg(feature = "alloc")]
     path_segs: alloc::vec::Vec<PathSegment>,
     /// `kin.area` announces heard inside our area(s), relayed there.
@@ -1866,7 +1865,7 @@ pub struct Node<
     asked: [ZeroOpt<(Address, Instant)>; ASKED_SLOTS],
     next_expiry: Instant,
     next_hop_check: Instant,
-    /// Neighbour liveness probes (docs/milestone-5.5.md §6), and when its watched set was
+    /// Neighbour liveness probes, and when its watched set was
     /// last refreshed.
     live: liveness::Liveness,
     live_refresh: Instant,
@@ -1890,7 +1889,7 @@ pub struct Node<
     /// Set when [`Self::poll_transmit`]'s control scans (hop recovery, liveness, announces,
     /// traces, relay queues, re-routes, handshakes) found nothing to send at this instant; any
     /// other mutating call clears it. A driver filling a batch calls `poll_transmit` many times
-    /// with one `now`, and then only the first call scans (docs/milestone-5.5.md §3.1).
+    /// with one `now`, and then only the first call scans.
     ctl_idle: Option<Instant>,
     /// Bumped when a session is established or removed ([`Self::sessions_version`]).
     sessions_version: u64,
@@ -1917,7 +1916,7 @@ pub struct Node<
     /// Per interface: when its queue's head may go.
     queue_wake: [ZeroOpt<Instant>; RELAY_IFACES],
     /// Relayed announce / path request budget per interface (slow interfaces only); also
-    /// type-5 envelopes (docs/milestone-5.md §3.3).
+    /// type-5 envelopes.
     ann_budget: [Policer; RELAY_IFACES],
     /// Unix time (ms) minus our clock (ms), once known ([`Node::set_unix_time`]).
     unix_offset: ZeroOpt<i64>,
@@ -1930,7 +1929,7 @@ pub struct Node<
     /// Post-quantum keypair, peer key cache, and fragment reassembly (zero-sized without `pq`).
     #[cfg_attr(not(feature = "pq"), allow(dead_code))]
     pq: pq::PqState,
-    /// The DHT node of a boundary (docs/milestone-5.md §3–4).
+    /// The DHT node of a boundary.
     #[cfg(feature = "dht")]
     bnd: Option<alloc::boxed::Box<boundary::Boundary>>,
     /// Settings for it, kept across [`Self::set_area_cert`] calls.
@@ -2329,7 +2328,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
     // Commands
     // -----------------------------------------------------------------------------------------
 
-    /// Asks the network for a path to `to` (a path request, docs/milestone-3.md §3): the
+    /// Asks the network for a path to `to` (a path request): the
     /// destination or a relay that knows it answers with its announce, which arrives as
     /// [`Event::AnnounceHeard`]. At most one request per destination per
     /// [`PATH_REQUEST_INTERVAL_MS`]; extra calls do nothing.
@@ -2359,7 +2358,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
         let mut id = [0u8; REQUEST_ID_LEN];
         self.rng.fill_bytes(&mut id);
         self.remember_request(&id);
-        // A node with backbone interfaces keeps it in its area (docs/milestone-5.md §2.3).
+        // A node with backbone interfaces keeps it in its area.
         let mask = self.area_ifaces_mask();
         if mask == Some(0) {
             return Ok(()); // Only backbone interfaces: nowhere to ask.
@@ -2442,7 +2441,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
             .map(|d| d.address)
     }
 
-    /// Makes a local destination global or local (docs/milestone-5.md §2.3); one already
+    /// Makes a local destination global or local; one already
     /// announced is announced again at once ([`NodeConfig::global`] is the default for new ones). A global announce
     /// carries the signed global flag and our [`Self::area`]; until the area is known it goes
     /// out local, and it is announced again (new sequence) once the area is learnt or changes.
@@ -2468,14 +2467,14 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
         Ok(())
     }
 
-    /// The area this node is in (docs/milestone-5.md §2.3): its own certificate's on a
+    /// The area this node is in: its own certificate's on a
     /// boundary, else the one of the nearest boundary whose `kin.area` announce it heard.
     pub fn area(&self) -> Option<AreaId> {
         self.my_area.map(|m| m.id)
     }
 
-    /// The area hash of this node's area, when the area has a post-quantum certificate
-    /// (docs/milestone-5.5.md §2.7): what this node's pq-dest records name.
+    /// The area hash of this node's area, when the area has a post-quantum certificate:
+    /// what this node's pq-dest records name.
     pub fn area_pq_hash(&self) -> Option<[u8; 32]> {
         self.my_area.as_ref().and_then(|m| m.pq_hash)
     }
@@ -2501,7 +2500,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
         out
     }
 
-    /// The pq-dest record of this node's global destination `dest` (docs/milestone-5.5.md §2.7,
+    /// The pq-dest record of this node's global destination `dest` (
     /// [`crate::dht::pq`]): for its version-2 address, in this node's area, valid from
     /// `issued` to `expires` (unix seconds). `None` without version-2 addresses, an area, or the
     /// destination. Publish it through a DHT node (a boundary, or a DHT gateway).
@@ -2535,7 +2534,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
         (self.cfg.unix_epoch_ms != 0).then(|| (self.cfg.unix_epoch_ms + now.as_ms()) / 1000)
     }
 
-    /// Makes this node a **boundary** of `cert`'s area (docs/milestone-5.md §2, `relay`
+    /// Makes this node a **boundary** of `cert`'s area (`relay`
     /// feature): it announces the well-known destination [`crate::area::AREA_APP_NAME`] with
     /// the certificate, `flags` ([`crate::area::AREA_FLAG_DHT`]) and an optional IP contact
     /// `hint` on every interface (inside the area and on the backbone) now and every
@@ -2553,7 +2552,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
     }
 
     /// Makes this node a boundary (or tier border) for a hierarchical [`Location`]
-    /// (docs/milestone-5.5.md §9, `relay` feature): like [`Self::set_area_cert`], but announces
+    /// (`relay` feature): like [`Self::set_area_cert`], but announces
     /// `grant.location.to_area_id()` with the signed [`LocationGrant`] attached so backbone
     /// relays can aggregate prefixes (`R.P.A → R.P → R`) and route by longest-prefix match.
     pub fn set_area_location(
@@ -2674,7 +2673,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
         Ok(())
     }
 
-    /// A neighbour we never heard announced (docs/milestone-5.md §7): maybe a node that just
+    /// A neighbour we never heard announced: maybe a node that just
     /// joined the area, or moved here from another one, and doesn't know its area yet, so its
     /// global destinations can't be published. It gets the area's `kin.area` announce from us
     /// at once, to it alone: a boundary sends its own, a relay the one it holds for our area.
@@ -2712,8 +2711,8 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
         }
     }
 
-    /// The IP contact hints of the other areas' boundaries heard on the backbone
-    /// (docs/milestone-5.md §2.1): `(area, boundary key, hint)` in the driver's address
+    /// The IP contact hints of the other areas' boundaries heard on the backbone:
+    /// `(area, boundary key, hint)` in the driver's address
     /// encoding. A driver with an IP backbone interface may open a direct backbone link to one
     /// and call [`Self::reannounce_area`]; the link is then used when its cost is lower than
     /// the routed backbone's (the other boundary answers a boundary newly heard directly with
@@ -2740,7 +2739,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
     }
 
     /// Sets this boundary/border relay's local [`TransitPolicy`] enforced on incoming signed
-    /// path segments (docs/milestone-5.5.md §9). Default is [`TransitPolicy::TRANSIT_ANY`].
+    /// path segments. Default is [`TransitPolicy::TRANSIT_ANY`].
     pub fn set_transit_policy(&mut self, policy: TransitPolicy) {
         for o in self.own_area.iter_mut().flatten() {
             o.policy = policy;
@@ -2774,8 +2773,8 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
         None
     }
 
-    /// Installs a signed inter-area [`PathSegment`] for sender path selection
-    /// (docs/milestone-5.5.md §9). Rejects forged, tampered, expired, looped, or wrong-key
+    /// Installs a signed inter-area [`PathSegment`] for sender path selection.
+    /// Rejects forged, tampered, expired, looped, or wrong-key
     /// segments ([`Error::InvalidCert`], increments [`NodeStats::path_seg_rejected`]).
     #[cfg(feature = "alloc")]
     pub fn add_path_segment(&mut self, now: Instant, seg: &PathSegment) -> Result<(), Error> {
@@ -2977,7 +2976,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
     }
 
     /// Whether we have backbone interfaces and all are slow (below [`SLOW_IFACE_BPS`]): a
-    /// stub boundary on a radio-like link (docs/milestone-5.md §7).
+    /// stub boundary on a radio-like link.
     fn slow_backbone_only(&self) -> bool {
         let mut any = false;
         for p in &self.ifaces[..self.iface_count.min(self.ifaces.len())] {
@@ -2992,7 +2991,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
         any
     }
 
-    /// A **stub** boundary's default route (docs/milestone-5.md §7, step 7): when every area
+    /// A **stub** boundary's default route: when every area
     /// route we hold leaves through the same backbone neighbour, an area we haven't heard
     /// (its announce lost to a slow link's 2 % budget) can only be reached through that
     /// neighbour too, so it goes there. Anything else: no route.
@@ -3023,7 +3022,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
         }
     }
 
-    /// Records a destination of another area (docs/milestone-5.md §4, `relay` feature): its
+    /// Records a destination of another area (`relay` feature): its
     /// signed **global** `announce`, reached over the backbone through its area's route. The
     /// entry acts like any other: [`Self::connect`] to it sends the initiation with the area
     /// ID, a relay routes initiations for it into the backbone, and path requests for it in
@@ -3154,7 +3153,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
     }
 
     /// Our address as a neighbour (a relay, a server) sees it, in the driver's encoding (at
-    /// most [`PUBLIC_ADDR_MAX`] bytes; docs/milestone-4.md Q7). On a change, every session
+    /// most [`PUBLIC_ADDR_MAX`] bytes). On a change, every session
     /// tells its peer, with our own link ID, in a few PATH_HINT frames; a peer behind
     /// another NAT can then punch a hole to us ([`Self::punch_packet`]).
     pub fn set_public_address(&mut self, now: Instant, addr: &[u8]) {
@@ -3230,7 +3229,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
     }
 
     /// Announces every own destination again at the next transmit, with a new sequence: a
-    /// new neighbour appeared (LAN discovery, docs/milestone-4.5.md §4) and should not wait
+    /// new neighbour appeared (LAN discovery) and should not wait
     /// for the periodic re-announce.
     pub fn reannounce(&mut self, now: Instant) {
         self.ctl_idle = None;
@@ -3261,7 +3260,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
         }
     }
 
-    /// This node's own address changed (docs/milestone-4.md Q6: the driver saw a new local
+    /// This node's own address changed (the driver saw a new local
     /// address, e.g. a laptop that moved to another network). Every destination announced
     /// before is announced again (a new sequence number, so relays take the new path), and
     /// sessions don't wait for the loss to show: an initiator re-routes at once (a direct
@@ -3422,7 +3421,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
     }
 
     /// Like [`Self::connect_min_rate`], with a datagram for the destination's application that
-    /// goes in the first packet when it can (docs/milestone-5.5.md §4): the destination
+    /// goes in the first packet when it can: the destination
     /// advertises early data, we know the Unix time ([`Self::set_unix_time`]), and the
     /// initiation fits [`EARLY_INIT_MAX`] and the first hop's MTU. Otherwise, or if the
     /// destination refuses it, it is sent as an ordinary datagram once the session is up. Either
@@ -3535,7 +3534,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
                 || (first_mtu >= PQ_DEFAULT_MIN_MTU
                     && crate::wire::rate::decode(entry.rate) >= PQ_DEFAULT_MIN_RATE_BPS));
         let use_aes = self.aes_gcm_enabled() && entry.supports_aes_gcm();
-        // Suites 5/7 (initiator authenticated by ML-KEM too, docs/milestone-5.5.md §2.7): their
+        // Suites 5/7 (initiator authenticated by ML-KEM too): their
         // ~1.2 KB response isn't fragmented, so only where it fits.
         let want_auth = want_pq
             && self.cfg.pq_auth
@@ -3835,7 +3834,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
             _ => hs_len,
         };
         // Path rate and MTU: start at our first hop's.
-        // Milestone 3.5 §7 (L5): fail now rather than time out on drops for size.
+        // Fail now rather than time out on drops for size.
         if first_mtu != NO_MTU && hs_len > usize::from(first_mtu) {
             return Err(Error::PathMtuTooSmall);
         }
@@ -4325,9 +4324,9 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
         }
     }
 
-    /// A hop-recovery frame or acknowledgement (docs/milestone-5.5.md §5.2), liveness probe,
-    /// hop-sealed initiation (docs/milestone-5.5.md §2.6), or source-routed initiation
-    /// (docs/milestone-5.5.md §9). Accepted on any interface.
+    /// A hop-recovery frame or acknowledgement, liveness probe,
+    /// hop-sealed initiation, or source-routed initiation.
+    /// Accepted on any interface.
     fn on_hop(
         &mut self,
         now: Instant,
@@ -4407,7 +4406,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
     }
 
     /// Watch the neighbours we route through: next hops of our routes and of the sessions we
-    /// relay, and of our own sessions (docs/milestone-5.5.md §6).
+    /// relay, and of our own sessions.
     fn refresh_liveness(&mut self, now: Instant) {
         let mut rate = [crate::wire::rate::UNLIMITED; MAX_NODE_IFACES];
         for (k, r) in rate.iter_mut().enumerate().take(self.iface_count) {
@@ -4434,7 +4433,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
         self.live.end_refresh();
     }
 
-    /// Hop-recovery counters (docs/milestone-5.5.md §5.2).
+    /// Hop-recovery counters.
     pub fn arq_stats(&self) -> arq::ArqStats {
         self.arq.stats
     }
@@ -4455,7 +4454,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
 
     /// The driver lost the link to `(iface, peer)` (a TCP or BLE connection closed, or its
     /// link-level keepalives stopped): every route through that neighbour fails at once, so
-    /// initiations and re-routes take another way (docs/milestone-5.md §7: a boundary dies).
+    /// initiations and re-routes take another way (a boundary dies).
     /// Our own destinations (and area, on a boundary) are announced again, at most every
     /// [`LOST_ANNOUNCE_MS`]: routes to us through that neighbour broke elsewhere too, and a
     /// fresh announce mends them all at once instead of path request by path request.
@@ -4465,7 +4464,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
         self.live.forget(iface, peer);
         for s in self.slots.iter_mut().flatten() {
             // A session with a second path drops the path through it, or moves to the
-            // second if it was the first (docs/milestone-5.5.md §7).
+            // second if it was the first.
             if s.closed.is_none()
                 && let Some(x) = s.extra
             {
@@ -4518,7 +4517,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
     }
 
     /// Forwards `data` if it belongs to a session relayed through this node, or starts
-    /// relaying one (docs/milestone-3.md §4): writes the relabelled packet to `out` and returns
+    /// relaying one: writes the relabelled packet to `out` and returns
     /// where it goes. `None`: not for relaying, hand it to [`Self::handle_packet`].
     ///
     /// - An initiation for a destination that isn't ours, with
@@ -4597,7 +4596,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
     }
 
     /// Encrypts an outgoing unicast `HandshakeInit` to the next hop's X25519 key when known and
-    /// within the interface MTU (docs/milestone-5.5.md §2.6). Leaves `buf` untouched on fallback.
+    /// within the interface MTU. Leaves `buf` untouched on fallback.
     fn hop_seal(&mut self, t: &mut Transmit, buf: &mut [u8]) {
         if !self.cfg.hide_destination {
             return;
@@ -4684,7 +4683,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
         }
     }
 
-    /// Where a type-5 envelope goes (docs/milestone-5.md §3.3): `Some(None)` = to this node's
+    /// Where a type-5 envelope goes: `Some(None)` = to this node's
     /// DHT, `Some(Some(route))` = on over the backbone, `None` = nowhere (dropped). A named DHT
     /// node that is a boundary we heard on the backbone is routed to directly; anything else
     /// goes to the cheapest boundary of `to area`, and the boundary of that area delivers it
@@ -5014,8 +5013,8 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
         })
     }
 
-    /// Verifies and forwards an incoming [`KIND_SOURCE_PATH`] initiation (docs/milestone-5.5.md
-    /// §9). Forged, expired, wrong-key, or out-of-policy segments are refused immediately.
+    /// Verifies and forwards an incoming [`KIND_SOURCE_PATH`] initiation.
+    /// Forged, expired, wrong-key, or out-of-policy segments are refused immediately.
     fn relay_source_path(
         &mut self,
         now: Instant,
@@ -5142,7 +5141,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
         let (init, init_hl) = InitHeader::parse(data).ok()?;
         let dest = Address(*init.destination);
         let in_bb = self.is_backbone(iface);
-        // Ours; from the backbone only if it is global (docs/milestone-5.md §4).
+        // Ours; from the backbone only if it is global.
         let local_only = match self.dests.iter().flatten().find(|d| d.address == dest) {
             Some(d) if in_bb && !d.global => true,
             Some(_) => return None,
@@ -5170,7 +5169,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
         // Signed path segment chosen by us (when entering the backbone) or carried in `source_path`.
         let mut out_seg: Option<(u8, Location, Location, PathSegment)> = None;
         let mut route_area_override: Option<[u8; AREA_ID_LEN]> = None;
-        // Where it goes, and the area ID it carries there (docs/milestone-5.md §4).
+        // Where it goes, and the area ID it carries there.
         let (r, area_out) = if let Some((cursor, src, dst, seg, route_area)) = source_path {
             out_seg = Some((cursor, src, dst, seg));
             route_area_override = Some(route_area);
@@ -5187,7 +5186,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
                 Some(a) if Some(*a) != own_area => {
                     // From our own area, the area we hold for the destination wins over the one
                     // the initiator was told: we may have looked it up again since it moved
-                    // (docs/milestone-5.md §7, roaming).
+                    // (roaming).
                     let a = match self.announces.get(&dest) {
                         Some(e) if !in_bb && !e.broken && self.is_backbone(e.iface) => {
                             e.area().unwrap_or(*a)
@@ -5227,9 +5226,9 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
                     }
                     let Some(e) = self.announces.get(&dest).filter(|e| !e.broken) else {
                         // From the backbone, for our area (the initiation carries its ID): a
-                        // destination whose route broke (a relay or boundary of it died,
-                        // docs/milestone-5.md §7), or one we never heard: we ask our area. An
-                        // unknown one at most every BB_ASK_MS: anyone on the backbone can ask.
+                        // destination whose route broke (a relay or boundary of it died), or one we
+                        // never heard: we ask our area. An unknown one at most every BB_ASK_MS:
+                        // anyone on the backbone can ask.
                         if in_bb && own_area.is_some() {
                             match self.announces.get(&dest) {
                                 Some(e) if e.area() == own_area && !self.is_backbone(e.iface) => {
@@ -5246,7 +5245,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
                             }
                         }
                         // Ask the network now, so the initiator's next try (or its own path
-                        // request) finds us knowing a route (milestone 3.5 §2b).
+                        // request) finds us knowing a route.
                         if !in_bb {
                             let _ = self.request_path(now, &dest);
                             // A boundary also looks it up in the DHT (a remote route that broke,
@@ -5265,7 +5264,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
                     }
                     // A boundary sends a destination of another area into the backbone even when
                     // its own entry for it came from our area (a path answer after its backbone
-                    // route broke): back into the area it could loop (docs/milestone-5.md §7).
+                    // route broke): back into the area it could loop.
                     let other_area =
                         own_area.is_some() && e.area().is_some_and(|a| Some(a) != own_area);
                     if self.is_backbone(e.iface) || other_area {
@@ -5320,7 +5319,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
         };
         // An area we would route back to the backbone neighbour that sent it: it routes that
         // area through us, so our routes to it through that neighbour are stale (a boundary
-        // died, docs/milestone-5.md §7). They fail, and another way is tried.
+        // died). They fail, and another way is tried.
         let mut r = r;
         if let Some(a) = route_area_override.or(area_out)
             && in_bb
@@ -5345,8 +5344,8 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
             };
             return refuse(self, out, why);
         }
-        // Admission (§5.1): the minimum rate must fit in what's left of the outgoing
-        // interface's relay budget.
+        // Admission: the minimum rate must fit in what's left of the outgoing interface's relay
+        // budget.
         let budget = out_iface.relay_budget();
         if min > budget {
             return refuse(self, out, RefuseReason::MinRate);
@@ -5406,7 +5405,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
         }
         let mtu = self.interface(r.iface).mtu;
         if mtu != NO_MTU && hl + tail.len() > usize::from(mtu) {
-            // The next hop can't carry it: say so now instead of dropping it (§7, L5).
+            // The next hop can't carry it: say so now instead of dropping it (L5).
             return refuse(self, out, RefuseReason::TooBig);
         }
         out.get_mut(hl..hl + tail.len())?.copy_from_slice(tail);
@@ -5442,7 +5441,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
     }
 
     /// Relays an on-demand `KemRequest` towards `dest` and remembers the upstream hop so
-    /// `KemReply` chunks return along the same path (docs/milestone-5.5.md §2.2).
+    /// `KemReply` chunks return along the same path.
     fn relay_kem_request(
         &mut self,
         now: Instant,
@@ -6135,7 +6134,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
         let is_area = a.name_hash == &AREA_NAME_HASH.0;
         let bb = self.is_backbone(iface);
         if bb && !is_area {
-            // Only area announces flood on the backbone (docs/milestone-5.md §2.3).
+            // Only area announces flood on the backbone.
             self.stats.scope_dropped += 1;
             return false;
         }
@@ -6156,7 +6155,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
             return false;
         };
         // Learn the 1-hop neighbour's X25519 key (verified) or, on fast-enough links, trigger an
-        // immediate hop-key probe to a pure relay (docs/milestone-5.5.md §2.6).
+        // immediate hop-key probe to a pure relay.
         let bps = crate::wire::rate::decode(self.interface(iface).rate);
         let period = liveness::period_ms(bps);
         if route.hops == 1 {
@@ -6195,7 +6194,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
             Observe::ChainRefused => self.stats.chain_refused += 1,
             Observe::Alternative | Observe::Stale | Observe::NoRoom => {}
         }
-        // A boundary publishes its area's global destinations (docs/milestone-5.md §3.2).
+        // A boundary publishes its area's global destinations.
         #[cfg(feature = "dht")]
         if matches!(obs, Observe::New | Observe::Updated)
             && v.area.is_some()
@@ -6240,7 +6239,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
         fresh
     }
 
-    /// A verified `kin.area` announce (docs/milestone-5.md §2.3): with a valid certificate
+    /// A verified `kin.area` announce: with a valid certificate
     /// for its area, it tells a node in an area which area it is in, and relays flood it on
     /// in its scope: inside the area it was heard in, or on the backbone, where it is the
     /// route to its area.
@@ -6253,8 +6252,8 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
         route: Route,
     ) -> bool {
         // An endpoint build takes the area ID the boundary signed without checking its
-        // certificate (two more Ed25519 checks' worth of code; docs/milestone-5.md §7 MCU
-        // budget): every relay checks it, so a forged one goes no further than one hop.
+        // certificate (two more Ed25519 checks' worth of code on a
+        // microcontroller): every relay checks it, so a forged one goes no further than one hop.
         let checked = if cfg!(feature = "relay") {
             check_area_announce(v, self.unix_s(now))
                 .ok()
@@ -6349,7 +6348,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
     }
 
     /// Queues a relayed announce of `addr` (heard on `in_iface`, kept in table `tbl`) for
-    /// every relay interface of the same area (docs/milestone-5.md §2.3) but a shared incoming
+    /// every relay interface of the same area but a shared incoming
     /// one. `limited`: a newer sequence, subject to the per-destination forwarding interval;
     /// first sight and cheaper routes always go.
     fn schedule_announce(
@@ -6459,7 +6458,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
     }
 
     /// Hands the announce of `addr` to every relay-side requester waiting for it.
-    /// Pins the announce entries something depends on (milestone 3.5 §4): our sessions'
+    /// Pins the announce entries something depends on: our sessions'
     /// peers, relayed sessions' destinations and pending path requests. Run every
     /// [`EXPIRY_CHECK_MS`]; new users pin their entry at once.
     fn repin(&mut self) {
@@ -6511,13 +6510,13 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
         self.recent_next = (self.recent_next + 1) % RECENT_REQUESTS;
     }
 
-    /// A path request (docs/milestone-3.md §3).
+    /// A path request.
     fn on_path_request(&mut self, now: Instant, iface: IfaceId, peer: PeerId, data: &[u8]) -> bool {
         let Ok(req) = PathRequest::parse(data) else {
             return false;
         };
         if self.is_backbone(iface) {
-            // Path requests never leave their area (docs/milestone-5.md §2.3).
+            // Path requests never leave their area.
             self.stats.scope_dropped += 1;
             return false;
         }
@@ -6580,8 +6579,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
             peer,
             created: now,
         });
-        // Not in the area as far as we know: a boundary looks it up in the DHT
-        // (docs/milestone-5.md §4).
+        // Not in the area as far as we know: a boundary looks it up in the DHT.
         #[cfg(feature = "dht")]
         self.boundary_resolve(now, dest, (iface, peer));
         if recent {
@@ -6644,8 +6642,8 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
                 });
             }
         }
-        // Fewest hops first: on a slow interface with an announce budget, nearby
-        // destinations get through before far ones (§5.1).
+        // Fewest hops first: on a slow interface with an announce budget, nearby destinations get
+        // through before far ones.
         let mut order = [(0u8, 0usize); FWD_SLOTS];
         let mut n = 0;
         for (k, f) in self.fwd.iter().enumerate() {
@@ -6834,7 +6832,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
         let Ok(init) = HandshakeInit::parse(data) else {
             return false;
         };
-        // From the backbone, only our global destinations (docs/milestone-5.md §4).
+        // From the backbone, only our global destinations.
         let bb = self.is_backbone(iface);
         let Some((di, name_hash)) = self.dests.iter().enumerate().find_map(|(i, d)| {
             d.as_ref()
@@ -7058,7 +7056,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
         true
     }
 
-    /// Responder: a re-route initiation (milestone 4 §1 Q2). The session it names (by its
+    /// Responder: a re-route initiation. The session it names (by its
     /// token) moves to the path it came by; the response goes back the same way.
     fn on_reroute(
         &mut self,
@@ -7636,7 +7634,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
         {
             s.closed = Some(CloseReason::PathRefused(r.reason));
             // No route there (a relay restarted, or lost its route): stop using this hop for
-            // the destination, so the next try asks the network (milestone 3.5 §2a).
+            // the destination, so the next try asks the network.
             if matches!(
                 r.reason,
                 RefuseReason::NoRoute | RefuseReason::HopLimit | RefuseReason::AreaRoute
@@ -7649,7 +7647,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
     }
 
     /// A trace packet for one of our sessions: a probe reaching its far end (answered), or the
-    /// answer to one of our probes (docs/milestone-4.5.md §3).
+    /// answer to one of our probes.
     fn on_trace(&mut self, iface: IfaceId, peer: PeerId, data: &[u8]) -> bool {
         let n = self.cfg.link_id_len;
         let Some(i) = self.find_link(data, false) else {
@@ -7732,7 +7730,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
 
     /// Sends a trace probe on session `id` that the `ttl`-th relay answers (or the far end, if
     /// the path has fewer relays): returns its probe ID for [`Self::trace_reply`]
-    /// (docs/milestone-4.5.md §3; `kin trace`).
+    /// (`kin trace`).
     pub fn trace(&mut self, id: SessionId, ttl: u8) -> Result<u32, Error> {
         self.ctl_idle = None;
         let mut probe = [0u8; TRACE_PROBE_LEN];
@@ -8033,7 +8031,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
         true
     }
 
-    /// A session's second path (docs/milestone-5.5.md §7): the initiator takes one when it has
+    /// A session's second path: the initiator takes one when it has
     /// a second direct link to the peer; when the first path dies while the second works, the
     /// second becomes the first; a second path suspect for [`EXTRA_DEAD_MS`] (or
     /// `path_lost_ms`) is dropped.
@@ -8149,7 +8147,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
         // Time alone isn't enough under heavy random loss, where PTO backoff can leave one or
         // two probes in the window: also enough rounds of ack-eliciting packets without an ACK
         // that random loss at the measured rate would explain them less than once in a
-        // thousand ([`path_lost_rounds`], milestone 3.5 §3). Until then the next send or PTO
+        // thousand ([`path_lost_rounds`]). Until then the next send or PTO
         // re-checks. PTO backoff stops at [`crate::stream::PTO_BACKOFF_MAX`], so rounds keep
         // coming: on a clean path a stalled sender's PTOs reach the minimum well within the
         // window.
@@ -8214,10 +8212,10 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
         if !self.labels.is_empty() && cfg.path_lost_ms > 0 && now >= self.next_hop_check {
             self.next_hop_check = now.add_ms(HOP_CHECK_MS);
             // A relayed session's next hop went quiet while the initiator kept sending: the
-            // route via that hop is presumably dead (milestone 3.5 §2c).
+            // route via that hop is presumably dead.
             // (Not the backbone's area table: a boundary whose own route into its area died
             // goes quiet the same way, and failing it could cut its area off. A boundary that
-            // dies is the driver's to report, `Node::neighbour_lost`, docs/milestone-5.md §7.)
+            // dies is the driver's to report, `Node::neighbour_lost`)
             let announces = &mut self.announces;
             self.labels.dead_next_hops(
                 now,
@@ -8498,7 +8496,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
 
     /// Like [`Self::poll_transmit`], but a session data packet may come back unsealed, with
     /// the [`SealJob`](crate::session::SealJob) that encrypts it: run it on exactly the
-    /// packet's `len` bytes before sending them, on any thread (docs/milestone-5.5.md §3.1).
+    /// packet's `len` bytes before sending them, on any thread.
     /// Packets on interfaces with hop recovery, and path probes, still come back sealed.
     #[cfg(feature = "alloc")]
     pub fn poll_transmit_unsealed(
@@ -8685,8 +8683,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
 
     /// Control packets other than hop recovery and liveness, most urgent first.
     fn next_control(&mut self, now: Instant, buf: &mut [u8]) -> Option<Transmit> {
-        // Our area announce, on every allowed interface (docs/milestone-5.md §2.3,
-        // docs/milestone-5.5.md §9).
+        // Our area announce, on every allowed interface (
         let own_mask = self
             .own_area
             .iter()
@@ -8838,7 +8835,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
                 return Some(Transmit { iface, dest, len });
             }
         }
-        // Our trace probes and answers (docs/milestone-4.5.md §3).
+        // Our trace probes and answers.
         for t in self.trace_out.iter_mut().filter(|t| t.len > 0) {
             let len = usize::from(core::mem::take(&mut t.len));
             if let Some(o) = buf.get_mut(..len) {
@@ -8854,16 +8851,16 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
         if let Some(t) = self.poll_relay(now, buf) {
             return Some(t);
         }
-        // Our DHT node's envelopes (docs/milestone-5.md §3.3).
+        // Our DHT node's envelopes.
         #[cfg(feature = "dht")]
         if let Some(t) = self.boundary_transmit(now, buf) {
             return Some(t);
         }
-        // Re-route initiations (milestone 4 §1) and add-path re-routes (milestone 5.5 §7).
+        // Re-route initiations and add-path re-routes.
         if let Some(t) = self.next_reroute(now, buf) {
             return Some(t);
         }
-        // On-demand PQ KEM key replies and requests (docs/milestone-5.5.md §2.2).
+        // On-demand PQ KEM key replies and requests.
         #[cfg(feature = "pq")]
         if let Some((iface, peer, len)) = self.pq.poll_reply(now, buf) {
             return Some(Transmit {
@@ -8966,7 +8963,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
             let Phase::Established(session) = &mut s.phase else {
                 continue;
             };
-            // Each of its paths in turn (docs/milestone-5.5.md §7), from the one due next.
+            // Each of its paths in turn, from the one due next.
             // If the second path has gone quiet while the first keeps delivering, don't send
             // pure ACKs/control into the quiet path (a receive-only endpoint has nothing in
             // flight on it to trip transport-level `suspect`).
@@ -9239,7 +9236,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
 /// them, sized to what it holds, and freed with the slot (see [`Transport::with_window`]).
 /// A stream's receive ranges match the packets in flight: under heavy per-packet jitter
 /// (netem `delay 5ms 5ms` at a gigabit) nearly every packet in flight can open its own gap,
-/// and with 256 ranges the 257th gap dropped a packet that had arrived (M5.5 §5.1).
+/// and with 256 ranges the 257th gap dropped a packet that had arrived.
 /// With the default credit split the peer may hold 128 bidirectional streams (forwarded
 /// connections) and 128 messages at once, and we the other 256 slots.
 #[cfg(feature = "alloc")]
@@ -9298,7 +9295,7 @@ impl TransportFactory for BoxFactory {
 }
 
 /// The PC node: 2048-packet replay windows, 64 sessions, 8 local destinations, 2048 heard
-/// destinations (a path table for networks of ~1000 destinations, docs/milestone-3.md §9;
+/// destinations (a path table for networks of ~1000 destinations;
 /// ~560 KB), boxed transports.
 #[cfg(feature = "alloc")]
 pub type StdNode<G> = Node<BoxFactory, G, { crate::session::STD_WINDOW_WORDS }, 64, 8, 2048>;

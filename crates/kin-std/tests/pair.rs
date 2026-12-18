@@ -1,4 +1,4 @@
-//! Pairing over real sockets (docs/milestone-4.5.md §5): a pairable device found by its
+//! Pairing over real sockets: a pairable device found by its
 //! beacon, a wrong code refused and counted, then the right code pairs within 2 s.
 
 use std::net::{Ipv4Addr, UdpSocket};

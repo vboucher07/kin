@@ -1,5 +1,5 @@
-//! The root list (docs/naming.md §5.6, §8 Q2): the top-level zones and their keys, the
-//! dialling-code table of the `tel` zones (§4.5), and the keyholders who sign it, k of n.
+//! The root list: the top-level zones and their keys, the dialling-code table of the `tel` zones,
+//! and the keyholders who sign it, k of n.
 //!
 //! ```text
 //! root list  "KINL" version:varint len:varint body[len] count:varint (index:varint sig[64])*

@@ -1,4 +1,4 @@
-//! LAN discovery (docs/milestone-4.5.md §4): nodes on one LAN segment find each other with
+//! LAN discovery: nodes on one LAN segment find each other with
 //! no peer list.
 //!
 //! Every UDP interface with `discover=on` sends a beacon ([`kin_net::wire::packet::Beacon`])

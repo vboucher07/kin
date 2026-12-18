@@ -8,8 +8,8 @@
 //! threads).
 //!
 //! `--relay` adds a third endpoint (driver threads named `rtrr-*`, same thread count as the
-//! server) that clients and server both talk to: sessions go through it by label switching
-//! (M3 step 4), and its CPU time is reported apart.
+//! server) that clients and server both talk to: sessions go through it by label switching,
+//! and its CPU time is reported apart.
 
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddr};

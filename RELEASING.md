@@ -9,7 +9,7 @@ says which part of the version a change bumps. All published crates (`kin-crypto
 From an up-to-date clone, logged in to `gh` with an account that may push release tags:
 
 ```sh
-scripts/release.sh major            # or minor, patch, or an exact version: 1.0.0, 1.1.0-rc.1
+scripts/release.sh minor            # or major, patch, or an exact version: 0.2.0, 0.3.0-rc.1
 ```
 
 It shows the version change and the release notes (the `[Unreleased]` section of `CHANGELOG.md`) and asks
@@ -20,6 +20,19 @@ again with the same version: it picks up the open pull request, or only tags if 
 already on `main`. Its commits and the tag use your GitHub `noreply` address.
 
 Write the release notes before running it: everything under `## [Unreleased]` becomes the release's notes.
+
+### Dry-running the release workflow before tagging
+
+Before pushing a release tag, run a manual dry run of `.github/workflows/release.yml` on `main`:
+
+```sh
+gh workflow run release.yml --ref main
+```
+
+(Or trigger **Actions → Release → Run workflow** on `main` in the GitHub UI.) Manual runs always execute in
+dry-run mode: they run CI, build every binary and firmware image and upload them as workflow artifacts, and
+verify all six crates in dependency order with `cargo publish --dry-run --workspace`, while skipping the tag
+and changelog checks, GitHub release creation, and real crates.io publishing.
 
 ## Steps
 
@@ -33,14 +46,16 @@ These are what `scripts/release.sh` does, for reference or for doing a release b
    - in `CHANGELOG.md`, rename `## [Unreleased]` to `## [1.2.0] - YYYY-MM-DD`, add an empty
      `## [Unreleased]` above it, and update the links at the bottom: `[Unreleased]` compares
      `v1.2.0...HEAD`, and `[1.2.0]` compares the previous tag with `v1.2.0` (the first release links to its tag);
-   - check that `cargo publish --dry-run -p <crate>` passes for each crate, in the order of step 4.
-3. **Merge it, then tag the merge commit** on `main`:
+   - check that `cargo publish --dry-run -p <crate>` passes for each crate, in the order of step 5.
+3. **Merge it, then dry-run the release workflow** on `main` (`gh workflow run release.yml --ref main`) and
+   confirm every build job and `cargo publish --dry-run` passes before tagging.
+4. **Tag the merge commit** on `main`:
    ```sh
    git switch main && git pull
    git tag -a v1.2.0 -m "Kin 1.2.0"
    git push origin v1.2.0
    ```
-4. **The tag runs `.github/workflows/release.yml`**, which:
+5. **The tag runs `.github/workflows/release.yml`**, which:
    - checks that the tag matches the workspace version and that `CHANGELOG.md` has a section for it
      (`scripts/changelog-section.sh`);
    - runs the full CI;
@@ -53,7 +68,7 @@ These are what `scripts/release.sh` does, for reference or for doing a release b
      and attaches them with `.sha256` files;
    - publishes the crates to crates.io in dependency order: `kin-crypto`, `kin-net`, `kin-std`, `kin-apps`,
      `kin-web`, `kin-cli`. Pushing the tag is the approval: nothing else gates it.
-5. **Close the release issue.**
+6. **Close the release issue.**
 
 A published version can never be changed or reused. If a release is broken, yank it
 (`cargo yank --version 1.2.0 <crate>`), fix it and release the next patch version.
@@ -70,11 +85,14 @@ crates.io rate limit) is finished by re-running the failed `publish` job.
 
 A new published crate has to exist on crates.io before it can have a trusted publisher: publish its first
 version by hand with `cargo publish -p <crate>`, add the trusted publisher in its settings, and add it to the
-list in the `publish` job and in step 4 above.
+list in the `publish` job and in step 5 above.
 
 ## Version 0.1.0 and the first release
 
 All six crates were published by hand at 0.1.0 from commit `eaadd43`, to reserve their names and set up
-Trusted Publishing. 0.1.0 has no tag and no GitHub release. The first release is 1.0.0: follow the steps
-above with `1.0.0`; the `CHANGELOG.md` section is `## [1.0.0] - YYYY-MM-DD` and its link points to the
-`v1.0.0` tag.
+Trusted Publishing. 0.1.0 has no tag and no GitHub release. The first release is 0.2.0
+(`scripts/release.sh minor`); its `CHANGELOG.md` section is `## [0.2.0] - YYYY-MM-DD` and its link points to
+the `v0.2.0` tag.
+
+Which part of the version to raise is in [CONTRIBUTING.md](CONTRIBUTING.md#versioning): in 0.x, `minor` for
+a release with breaking changes, `patch` otherwise.

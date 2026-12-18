@@ -1,8 +1,8 @@
-//! IPv6 over retirust TUN bridge (docs/milestone-5.5.md §8).
+//! IPv6 over Kin TUN bridge.
 //!
 //! Each node registers the [`SERVICE_IP`] (`"kin.ip"`) destination and derives a unique-local
 //! IPv6 address (`fd00::/8`) from its first 15 address bytes (`[0xfd, addr[0], ..., addr[14]]`).
-//! Raw IPv6 packets read from a Linux TUN device are carried as unreliable retirust datagrams
+//! Raw IPv6 packets read from a Linux TUN device are carried as unreliable Kin datagrams
 //! over one lazily opened session per peer IPv6 address, closed automatically after an idle
 //! period.
 
@@ -23,14 +23,14 @@ use kin_net::node::SessionId;
 use crate::endpoint::{Connection, Endpoint};
 use crate::sys;
 
-/// Retirust destination name for IPv6-over-retirust peers.
+/// Kin destination name for IPv6-over-Kin peers.
 pub const SERVICE_IP: &str = "kin.ip";
 
-/// Minimum RFC 8200 IPv6 MTU (and default TUN MTU). Leaves 67 bytes of headroom in retirust's
+/// Minimum RFC 8200 IPv6 MTU (and default TUN MTU). Leaves 67 bytes of headroom in Kin's
 /// 1 350-byte default payload for piggybacked ACKs and control frames.
 pub const DEFAULT_MTU: u16 = 1280;
 
-/// Largest IPv6 packet that fits in one default retirust datagram (`1350 - 3` bytes for the
+/// Largest IPv6 packet that fits in one default Kin datagram (`1350 - 3` bytes for the
 /// `DATAGRAM_LEN` frame header).
 pub const MAX_MTU: u16 = 1347;
 
@@ -62,7 +62,7 @@ pub fn ipv6_for_key(pk: &PublicKey) -> Ipv6Addr {
     ipv6_for_address(&Address::derive(pk, &NameHash::of(SERVICE_IP)))
 }
 
-/// True if `ip` is in the retirust unique-local prefix `fd00::/8`.
+/// True if `ip` is in the Kin unique-local prefix `fd00::/8`.
 pub fn is_kin_ipv6(ip: Ipv6Addr) -> bool {
     ip.octets()[0] == 0xfd
 }

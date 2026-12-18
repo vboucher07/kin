@@ -1,4 +1,4 @@
-// The scale simulator (docs/milestone-5.md §6): thousands of `StdNode`s on a generated topology.
+// The scale simulator: thousands of `StdNode`s on a generated topology.
 // Included, not a module, after `mesh_sim.rs` (it reuses `XorShift`, `TestNode`, `Pkt`, `link`
 // and `APP`). `mesh_sim.rs`'s `Mesh` scans every node on every step, which is fine for tens of
 // nodes; this one keeps timers in a heap and only touches the node an event is for.
@@ -286,7 +286,7 @@ struct ScaleSim {
     announce_q: BinaryHeap<Reverse<(u64, usize)>>,
     /// Neighbours noticing a dead node: (when, dead node, neighbour, its interface).
     lost_q: BinaryHeap<Reverse<(u64, usize, usize, IfaceId)>>,
-    /// Whether drivers report dead neighbours (`Node::neighbour_lost`); off: as before M5 step 7.
+    /// Whether drivers report dead neighbours (`Node::neighbour_lost`); off: as before
     report_lost: bool,
     announcing: bool,
     rng: XorShift,
@@ -423,7 +423,7 @@ impl ScaleSim {
         node
     }
 
-    /// The same topology as an area-scoped network (docs/milestone-5.md §7 scenario S): each
+    /// The same topology as an area-scoped network (scenario S): each
     /// area's boundaries hold a certificate of its area key, backbone links are backbone
     /// interfaces, and `global_pct` % of the non-boundary nodes' destinations are global.
     fn new_areas(topo: Topology, seed: u64, global_pct: u64) -> ScaleSim {
@@ -1045,7 +1045,7 @@ fn percentile(v: &mut [u64], p: usize) -> Option<u64> {
     Some(v[(v.len() - 1) * p / 100])
 }
 
-/// One row of the §1 baseline table.
+/// One row of the flat-network baseline table.
 #[derive(Debug, Default)]
 struct Baseline {
     n: usize,
@@ -1252,7 +1252,7 @@ fn print_baseline(b: &Baseline) {
     );
 }
 
-/// Scenario S of docs/milestone-5.md §7 (or a smaller one): the §1 per-node figures for
+/// Scenario S (or a smaller one): the baseline per-node figures for
 /// non-boundary nodes, table sizes, the DHT work, and cross-area connects to global
 /// destinations never heard.
 #[derive(Debug, Default)]
@@ -1688,7 +1688,6 @@ fn print_area_run(r: &AreaRun) {
 }
 
 /// Parameters for a 3-tier hierarchical location network (`region.provider.area`,
-/// docs/milestone-5.5.md §9).
 #[derive(Clone, Copy, Debug)]
 struct HierParams {
     /// Total regions (`1..=regions`), all instantiated in the Tier-1 global core.
@@ -1705,8 +1704,8 @@ struct HierParams {
     boundaries: usize,
     /// Global endpoints placed in distinct leaf areas inside each active provider.
     endpoints_per_active_provider: usize,
-    /// Install signed inter-region path segments (plus cheaper forged & out-of-policy decoys)
-    /// on active leaf boundaries (docs/milestone-5.5.md §9, `m55-signed-paths`).
+    /// Install signed inter-region path segments (plus cheaper forged & out-of-policy decoys) on
+    /// active leaf boundaries.
     signed_paths: bool,
 }
 
@@ -1967,9 +1966,9 @@ fn hierarchical_location_scenario(p: HierParams, seed: u64, trials: usize) -> Hi
     sim.start_announcing();
     sim.run_for(2 * ANNOUNCE_PERIOD_US / 1000);
 
-    // Optional signed inter-region path segments (`m55-signed-paths`): install valid direct and
-    // transit segments on active Tier-3 leaf boundaries, plus cheaper forged and out-of-policy
-    // decoy segments to verify none of the decoys are ever accepted or selected.
+    // Optional signed inter-region path segments: install valid direct and transit segments on
+    // active Tier-3 leaf boundaries, plus cheaper forged and out-of-policy decoy segments to verify
+    // none of the decoys are ever accepted or selected.
     if p.signed_paths {
         use kin_net::path_seg::{PathSegment, TransitPolicy};
         let active_r = p.active_regions.min(p.regions);

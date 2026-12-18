@@ -1,4 +1,4 @@
-//! Post-quantum DHT records (docs/milestone-5.5.md §2.7, step 9b.4): a destination's
+//! Post-quantum DHT records: a destination's
 //! [`KIND_PQ_DEST`] and an area's [`KIND_PQ_AREA`], both signed with Ed25519 **and** ML-DSA-65 by
 //! the key they speak for. A record is valid only if both signatures are.
 //!

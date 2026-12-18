@@ -1,4 +1,4 @@
-//! What a boundary does with its DHT node (docs/milestone-5.md §3–4, M5 step 4; `dht` feature).
+//! What a boundary does with its DHT node (`dht` feature).
 //!
 //! - **Publishing:** the global destinations of its area (heard in the area, and its own) get a
 //!   locator in the DHT: at once when first heard, again when the announce changes (at most every
@@ -10,7 +10,7 @@
 //!   requesting neighbour and [`LOOKUPS_TOTAL_S`] in all per second. A valid locator becomes a
 //!   remote path-table entry ([`Node::add_remote_destination`]: cost and rate of the backbone
 //!   route to its area), which answers the waiting path requests with the global announce.
-//! - **Post-quantum records** (docs/milestone-5.5.md §2.7, [`PqRecords`]): with `On`, a lookup
+//! - **Post-quantum records** ([`PqRecords`]): with `On`, a lookup
 //!   also fetches the destination's pq-dest record and, when it names one, its area's pq-area
 //!   record; a locator that doesn't match them is refused, and so is one without a pq-dest for
 //!   an area whose `kin.area` announce says it requires them ([`crate::area::AREA_FLAG_PQ`]),
@@ -78,7 +78,7 @@ pub const PQ_CACHE_MS: u64 = 30 * 60 * 1000;
 pub const PQ_DEST_LIFETIME_S: u64 = 2 * 86_400;
 
 /// What a boundary resolving a destination asks of its post-quantum records
-/// ([`NodeConfig::pq_records`], docs/milestone-5.5.md §2.7).
+/// ([`NodeConfig::pq_records`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PqRecords {
     /// Locators only (Ed25519), as before step 9b.4.
@@ -251,7 +251,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
         self.bnd.as_deref().map(|b| b.stats)
     }
 
-    /// A private DHT (docs/milestone-5.md §3.4, `dht-key=`): every type-5 envelope our DHT node
+    /// A private DHT (`dht-key=`): every type-5 envelope our DHT node
     /// sends carries a MAC under `key`, and envelopes without a valid one are dropped. `None`:
     /// an open DHT.
     pub fn set_dht_key(&mut self, key: Option<[u8; 32]>) {
@@ -259,7 +259,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
         self.dht_setup.key = key;
     }
 
-    /// Checks site records stored in our DHT node (kin.web N7, M5 step 6): `(key, record,
+    /// Checks site records stored in our DHT node (kin.web N7): `(key, record,
     /// unix_now) → version`. Without it every site record is refused. Also applies to a DHT
     /// node already running (`dht on` starts one when the node is built, before the setup).
     pub fn set_site_verifier(&mut self, f: Option<SiteCheck>) {
@@ -282,7 +282,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
         Ok(())
     }
 
-    /// Publishes the site record `record` of site `site_id` (kin.web N7, M5 step 6) in the DHT
+    /// Publishes the site record `record` of site `site_id` (kin.web N7) in the DHT
     /// under [`site_key`], and republishes it until [`Self::unpublish_site`]. The record must
     /// pass the site verifier ([`Self::set_site_verifier`]) and fit in a DHT record (1 KiB).
     /// Errors: [`Error::UnknownDestination`] (no DHT node here), [`Error::InvalidKey`] (the
@@ -365,7 +365,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
         }
     }
 
-    /// Makes this node a DHT node on the backbone (docs/milestone-5.md §2.2, `dht=on`): with no
+    /// Makes this node a DHT node on the backbone (`dht=on`): with no
     /// area certificate, it becomes the boundary of a **one-node area** under an area key made
     /// here (and forgotten: the area lives as long as this node). Done by itself when
     /// [`NodeConfig::dht`] is on and the node has a backbone interface. Errors: as
@@ -389,7 +389,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
     }
 
     /// Gives this boundary its area's post-quantum certificate (a pq-area record,
-    /// docs/milestone-5.5.md §2.7, made by the area key's owner): it must verify (both
+    /// made by the area key's owner): it must verify (both
     /// signatures, not expired at the node's Unix time), be signed by the area key of our
     /// certificate and list us. The boundary publishes it in the DHT, and its `kin.area` announce
     /// carries the area hash from now on ([`crate::area::AREA_FLAG_PQ`]): nodes in the area name
@@ -449,7 +449,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
     }
 
     /// Publishes a pq-dest record for another node (a destination in our area, through the DHT
-    /// gateway, docs/milestone-5.5.md §2.7) and republishes it until
+    /// gateway) and republishes it until
     /// [`Self::unpublish_pq_dest`]. Returns the destination's (version-2) address. Errors:
     /// [`Error::UnknownDestination`] (no DHT node here), [`Error::InvalidKey`] (it doesn't
     /// verify: both signatures, its address, not expired).
@@ -551,7 +551,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
         }
     }
 
-    /// A path request in our area for `dest`, which we don't know (docs/milestone-5.md §4).
+    /// A path request in our area for `dest`, which we don't know.
     pub(super) fn boundary_resolve(
         &mut self,
         now: Instant,
@@ -608,7 +608,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
     }
 
     /// An initiation toward `dest` in another area, retransmitted with still no response
-    /// (docs/milestone-5.md §7, roaming): the destination may have moved to another area and
+    /// (roaming): the destination may have moved to another area and
     /// our locator be stale, so look it up again past the locator cache, at most once per
     /// [`RECHECK_MS`] per destination and within the lookup rate limits. A newer locator
     /// replaces the route, and the next retransmission goes to the new area.
@@ -1133,7 +1133,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
         true
     }
 
-    /// Our DHT node runs in client mode (docs/milestone-5.md §3.1, step 7) when every
+    /// Our DHT node runs in client mode when every
     /// backbone interface is slow (below [`super::SLOW_IFACE_BPS`]): a 2 % announce budget
     /// there can't carry a share of everyone's lookups and stores on top of the area
     /// announces. It then looks up and publishes only for its own area, and its `kin.area`

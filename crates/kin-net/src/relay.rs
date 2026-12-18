@@ -1,4 +1,4 @@
-//! Label table for relaying sessions (docs/milestone-3.md §4, option (a): label switching).
+//! Label table for relaying sessions (option (a): label switching).
 //!
 //! A relay never decrypts. For each session through it, it keeps two entries keyed by labels
 //! it chose itself: the **reverse** label `Lr` (written into the initiation; packets arriving
@@ -17,19 +17,19 @@
 //! initiation went to; the forward label: the hop the initiation came from), and a reverse
 //! label is **pending** until its response: a relay accepts data, a response or a refusal for a
 //! label only from that hop, a refusal only while pending, and once paired only an identical
-//! retransmitted response (milestone 3.5 §1). So nobody else can re-point or remove a relayed
+//! retransmitted response. So nobody else can re-point or remove a relayed
 //! session's labels, and a corrupted packet can't either.
 //!
 //! Entries expire after the session idle timeout without traffic: a relay can't see CLOSE
 //! (it's encrypted).
 //!
-//! **Budgets** (docs/milestone-3.md §5.1, step 4b): an interface may give relayed traffic only
+//! **Budgets**: an interface may give relayed traffic only
 //! a share of its rate. [`Policer`] enforces it per outgoing interface as a token bucket with
 //! **fair dropping**: a session under its fair share (budget ÷ active sessions) may borrow up
 //! to one burst below zero, a session over it only gets spare tokens. So one bulk transfer
 //! can't starve a sensor's session behind it, and the relay holds no packets (no queue, no
-//! added latency); the endpoints' congestion control settles at what gets through. §5.1
-//! sketched DRR, which needs per-session queues; this gives the same long-run shares without
+//! added latency); the endpoints' congestion control settles at what gets through. Deficit
+//! round robin (DRR) would need per-session queues; this gives the same long-run shares without
 //! them. Sessions that asked for a minimum rate also **reserve** it on the outgoing interface
 //! at the handshake ([`LabelTable::reserved`]); a relay refuses what doesn't fit.
 //!
@@ -113,8 +113,7 @@ struct Entry {
     /// The other direction of the same session.
     pair: Option<u16>,
     /// The session's path rate ([`crate::wire::rate`] byte, from the response it carried):
-    /// on a slow path its endpoints keep quiet longer, so the label lives longer
-    /// (docs/milestone-5.5.md §6).
+    /// on a slow path its endpoints keep quiet longer, so the label lives longer.
     rate: u8,
     /// Minimum rate (bit/s) reserved on `reserve_iface` for this session (initiator →
     /// responder direction only).
@@ -127,7 +126,7 @@ struct Entry {
     /// Data bytes received for this direction (forwarded, queued or dropped).
     bytes: u64,
     packets: u64,
-    /// The area an initiation routed by area went to (docs/milestone-5.md §4).
+    /// The area an initiation routed by area went to.
     area: Option<[u8; 8]>,
 }
 
@@ -692,7 +691,7 @@ pub const WINDOW_MS: u64 = 200;
 /// Longest policer window.
 pub const MAX_WINDOW_MS: u64 = 60_000;
 
-/// How an interface's relay share applies (docs/milestone-3.md §5.1). Under `Share` with a
+/// How an interface's relay share applies. Under `Share` with a
 /// share between 1 and 99 %, the node's own session data is also held to its part (100 % −
 /// share) whenever the link is busy, so the split holds both ways; idle capacity goes to
 /// whichever side wants it.

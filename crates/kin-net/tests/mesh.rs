@@ -1,10 +1,10 @@
-//! N-node simulator for multi-hop (docs/milestone-3.md §6): nodes with several interfaces,
+//! N-node simulator for multi-hop: nodes with several interfaces,
 //! joined by segments (a LAN or a point-to-point link) with their own delay, loss and
 //! interface parameters. Peer IDs are node indices. Driven through the public sans-I/O API.
 //!
-//! Covers M3 step 3 (path table, announce relaying with delay, cancel on overhear, rate
-//! limits and hop limit, path requests, expiry) and step 4 (sessions through relays by label
-//! switching, route choice by minimum rate, refusals).
+//! Covers the path table (announce relaying with delay, cancel on overhear, rate limits and
+//! hop limit, path requests, expiry) and sessions through relays (label switching, route
+//! choice by minimum rate, refusals).
 
 #![cfg(feature = "relay")]
 
@@ -227,7 +227,7 @@ fn inject(m: &mut Mesh, seg: usize, from: usize, to: usize, data: Vec<u8>) {
     });
 }
 
-/// Milestone 3.5 §1 (stress finding B1): a relay's labels can't be re-pointed or removed by
+/// A relay's labels can't be re-pointed or removed by
 /// anyone but the hops they're bound to, and a paired label never changes. Node 3 shares the
 /// LAN between relay 1 and node 2 and knows the session's labels.
 #[test]
@@ -450,7 +450,7 @@ fn session_through_two_relays() {
     assert_eq!(m.nodes[2].relay_labels(), 0);
 }
 
-/// `kin trace` (docs/milestone-4.5.md §3): probes with TTL 1, 2, 3 are answered by the first
+/// `kin trace`: probes with TTL 1, 2, 3 are answered by the first
 /// relay, the second, and the far end, from either side; a relay answers at most 10 per second.
 #[test]
 fn trace_probes_answered_per_hop() {
@@ -875,7 +875,7 @@ fn field_session_home_to_laptop_on_the_radio() {
     assert_eq!(m.segs[radio].mtu_drops, 0);
 }
 
-/// Jumbo frames (docs/milestone-5.5.md §3.1): two nodes configured for 9 000-byte packets fill
+/// Jumbo frames: two nodes configured for 9 000-byte packets fill
 /// the segment between them that carries such frames, and still send only default-size
 /// packets to a node that keeps the default.
 #[test]
@@ -1007,8 +1007,8 @@ fn relay_policy_run(policy: RelayPolicy, share: u8, own: bool, relayed: bool) ->
     (own_rate, relayed_rate)
 }
 
-/// The ways a relay can share its slow uplink (§5.1), with the relay's own bulk traffic
-/// competing against a relayed bulk session from a farther device.
+/// The ways a relay can share its slow uplink, with the relay's own bulk traffic competing against
+/// a relayed bulk session from a farther device.
 #[test]
 fn relay_policies_on_a_tiny_radio_relay() {
     let (alone, _) = relay_policy_run(RelayPolicy::Cap, 10, true, false);
@@ -1046,8 +1046,8 @@ fn relay_policies_on_a_tiny_radio_relay() {
     );
 }
 
-/// §9 "announce load": 10 relays (a ring with two chords) and 125 hosts with 8 destinations
-/// each, 1000 destinations in all, re-announced every 5 min (`rtr`'s period) at random offsets,
+/// Announce load: 10 relays (a ring with two chords) and 125 hosts with 8 destinations
+/// each, 1000 destinations in all, re-announced every 5 min (the default period) at random offsets,
 /// for three periods. Every relay must learn a loop-free route to every destination, and
 /// relay links must carry at most one announce per destination per 30 s window each way.
 /// Hosts hang off their relay on a link the relay doesn't forward onto, so the simulator
@@ -1236,13 +1236,13 @@ fn line_no_repair(n: usize, seed: u64) -> Mesh {
 
 #[test]
 fn relay_dies_mid_transfer_then_restarts() {
-    // Path repair off (milestone 4 §1): this is the M3.5 close-and-reconnect behaviour.
+    // Path repair off: this is the M3.5 close-and-reconnect behaviour.
     let mut m = line_no_repair(3, 30);
     m.announce_all();
     m.run_for(500);
     let (a, b) = m.connect(0, 2, 0);
     let ((ra, ta), (rb, tb)) = kill_mid_transfer(&mut m, (0, a), (2, b), false, false, 1);
-    // §9: the session ends within 3 s on both sides (the receiver notices by probing).
+    // The session ends within 3 s on both sides (the receiver notices by probing).
     assert_eq!((ra, rb), (CloseReason::PathLost, CloseReason::PathLost));
     eprintln!("closed after: sender {ta} ms, receiver {tb} ms");
     assert!(ta <= 3000 && tb <= 3000, "sender {ta} ms, receiver {tb} ms");
@@ -1255,7 +1255,7 @@ fn relay_dies_mid_transfer_then_restarts() {
     m.run_for(2000);
     m.restart(1);
     m.announce(1);
-    // §9: reconnect within 1 s of the relay announcing.
+    // Reconnect within 1 s of the relay announcing.
     let (s, t) = reconnect(&mut m, 0, 2, 5000);
     eprintln!("reconnected after {t} ms");
     assert!(t <= 1000, "reconnected after {t} ms");
@@ -1329,7 +1329,7 @@ fn quiet_periodic_sender_is_not_probed() {
     assert!(m.closed(0).is_none() && m.closed(1).is_none());
 }
 
-/// Milestone 4 §1 (Q2): a re-route initiation seen on the wire can't be replayed, and one with
+/// A re-route initiation seen on the wire can't be replayed, and one with
 /// a forged counter or MAC is ignored; the repaired session carries on.
 #[test]
 fn reroute_replay_and_forgery_are_ignored() {
@@ -1534,8 +1534,8 @@ fn lossy_radio_line(hops: usize, loss_ppm: u64, seed: u64, arq: impl Fn(usize) -
 
 #[test]
 fn hop_recovery_keeps_lossy_radio_hops_from_adding_up() {
-    // Three hops at 10 % each lose 27 % end to end: without hop recovery (docs/milestone-5.5.md
-    // §5.2) the transfer crawls; with it, each hop looks ~1 % lossy.
+    // Three hops at 10 % each lose 27 % end to end: without hop recovery
+    // the transfer crawls; with it, each hop looks ~1 % lossy.
     let with = lossy_radio_line(3, 100_000, 2, |_| true);
     let without = lossy_radio_line(3, 100_000, 2, |_| false);
     eprintln!(
@@ -1604,9 +1604,9 @@ fn hop_recovery_flag_propagates_across_relays() {
     m.transfer(0, sa, 2, sb, 32 * 1024);
 }
 
-/// docs/milestone-5.5.md §6: two 40 bit/s hops (LoRa-like frames of 255 B). The session's
-/// timers follow the path's rate: it connects within 2 minutes, carries a 1-byte reading a
-/// minute, and stays up through an idle hour at under 0.44 bit/s a link.
+/// Two 40 bit/s hops (LoRa-like frames of 255 B). The session's timers follow the path's rate: it
+/// connects within 2 minutes, carries a 1-byte reading a minute, and stays up through an idle hour
+/// at under 0.44 bit/s a link.
 #[test]
 fn forty_bit_per_second_links_connect_and_stay_up() {
     let mut m = Mesh::new(3, 1, &[]);
@@ -1658,8 +1658,8 @@ fn forty_bit_per_second_links_connect_and_stay_up() {
     assert_eq!(m.nodes[2].recv_datagram(sb, &mut buf), Some(1));
 }
 
-/// docs/milestone-5.5.md §6: a neighbour on a link with no signal of its own (UDP, LoRa) that
-/// dies silently is found by liveness probes and reported like a closed TCP link.
+/// A neighbour on a link with no signal of its own (UDP, LoRa) that dies silently is found by
+/// liveness probes and reported like a closed TCP link.
 fn liveness_period_ms(bps: u64) -> u64 {
     // As `node::liveness::period_ms`: 125 × a 64-byte probe and answer, at least 1 s.
     (125 * 64 * 8000 / bps).max(1000)
@@ -1730,10 +1730,9 @@ fn a_dead_relay_on_a_forty_bit_line_ends_its_sessions() {
     assert_eq!(m.closed(0), Some((sa, CloseReason::PathLost)));
 }
 
-/// docs/milestone-5.5.md §7: two nodes joined by `links` 100 Mbit/s links (5 and 10 ms). The
-/// initiator takes the second direct link as a second path. `cut`: link 1 is cut this many ms
-/// into the transfer. Returns Mbit/s, the longest wait between deliveries (ms), and node 0's
-/// stats.
+/// Two nodes joined by `links` 100 Mbit/s links (5 and 10 ms). The initiator takes the second
+/// direct link as a second path. `cut`: link 1 is cut this many ms into the transfer. Returns
+/// Mbit/s, the longest wait between deliveries (ms), and node 0's stats.
 fn multipath_run(links: usize, len: u64, cut: Option<u64>) -> (u64, u64, kin_net::node::NodeStats) {
     let mut m = Mesh::new(2, 3, &[]);
     let segs: Vec<usize> = (0..links)
@@ -1802,10 +1801,9 @@ fn multipath_a_cut_link_stalls_briefly() {
     assert!(gap <= base + 20, "stalled {gap} ms");
 }
 
-/// docs/milestone-5.5.md §7 (`m55-mp-relay`): two endpoints (0 and `relays + 1`) joined by
-/// `relays` disjoint 100 Mbit/s relayed routes (each relay on its own pair of segments,
-/// `relay_share = 100`). `cut`: `(relay_index, at_ms)` cuts that relay's segments `at_ms` into
-/// the transfer.
+/// Two endpoints (0 and `relays + 1`) joined by `relays` disjoint 100 Mbit/s relayed routes (each
+/// relay on its own pair of segments, `relay_share = 100`). `cut`: `(relay_index, at_ms)` cuts that
+/// relay's segments `at_ms` into the transfer.
 fn multipath_relayed_run(
     relays: usize,
     len: u64,

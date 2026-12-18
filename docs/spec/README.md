@@ -51,7 +51,7 @@ interoperating nodes can leave them out:
   its records and the post-quantum records (`dht/record.rs`, `pqrec.rs`).
 - Area certificates, hierarchical location numbers and signed path segments (`area.rs`, `path_seg.rs`).
 - Hidden destinations (the first-hop envelope) and pairing (CPace, `CONTROL_PAIR_*`).
-- Firmware manifests (`fw.rs`, docs/bootloader.md).
+- Firmware manifests (`kin-net`'s `fw.rs`).
 - Congestion control, pacing and loss detection: a sender's private business (transport.md §6 says what
   a peer can rely on).
 

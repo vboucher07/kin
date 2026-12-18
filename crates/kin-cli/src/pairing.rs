@@ -1,4 +1,4 @@
-//! Pairing from the command line (docs/milestone-4.5.md §5).
+//! Pairing from the command line.
 //!
 //! ```text
 //! rtr --config /etc/kin/daemon.conf pair <CODE> [--device IP:PORT] [--wait SECS]

@@ -1,11 +1,11 @@
 //! Bluetooth LE interface: an L2CAP connection-oriented channel (LE credit-based flow control)
-//! to one board, e.g. a Heltec V3 running the retirust node firmware (its `ble.rs`). Each SDU
-//! is one retirust packet, so no framing, and the channel's credits are its flow control. One
+//! to one board, e.g. a Heltec V3 running the Kin node firmware (its `ble.rs`). Each SDU
+//! is one Kin packet, so no framing, and the channel's credits are its flow control. One
 //! peer, ID 0, like a serial link.
 //!
 //! The PC is the central: it connects to the board's address on the board's PSM (a
 //! `SOCK_SEQPACKET` socket, [`crate::sys::l2cap_connect`]) and reconnects whenever the link
-//! drops, so a board that reboots (after an update) comes back by itself. No pairing: retirust
+//! drops, so a board that reboots (after an update) comes back by itself. No pairing: Kin
 //! encrypts and authenticates sessions itself. Linux only (BlueZ in the kernel; `bluetoothd`
 //! need not run, the adapter must be powered).
 //!

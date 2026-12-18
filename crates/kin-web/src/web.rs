@@ -1,4 +1,4 @@
-//! The `kin.web` client (docs/rtr-web-spec.md): one request per stream, subscriptions.
+//! The `kin.web` client: one request per stream, subscriptions.
 
 use std::io::{self, Read, Write};
 

@@ -71,8 +71,7 @@
 //!
 //! The crypto and transport work of one session runs on one shard, so one session is
 //! bounded by one core; the receive thread takes the syscalls and GRO splitting off it, and
-//! more sessions spread over more cores (`kin send --sessions N` splits one file over several:
-//! docs/milestone-5.5.md §3.1 part 6).
+//! more sessions spread over more cores (`kin send --sessions N` splits one file over several).
 //!
 //! # Waking a driver
 //!
@@ -126,8 +125,8 @@ const PEER_CAPACITY: usize = 1024;
 pub const TX_BATCH: usize = 64;
 
 /// A UDP batch of at least this many packets goes to the interface's sender thread
-/// ([`TxPipe`]), so the kernel's send work overlaps the node's next batch
-/// (docs/milestone-5.5.md §3.1). Smaller batches are sent inline (no hand-off latency), unless
+/// ([`TxPipe`]), so the kernel's send work overlaps the node's next batch.
+/// Smaller batches are sent inline (no hand-off latency), unless
 /// earlier ones are still with the thread, which keeps the order.
 const PIPE_MIN: usize = 16;
 /// Batches with a sender thread at most (the driver waits for one back beyond this).
@@ -152,7 +151,7 @@ const RECV_POLL: Duration = Duration::from_millis(50);
 const ASSIGNED: usize = 256;
 /// Most node shards ([`NodeConfig::link_id_shard`] allows 128).
 const MAX_SHARDS: usize = 128;
-/// Hole punches sent per peer hint, and how far apart (docs/milestone-4.md Q7).
+/// Hole punches sent per peer hint, and how far apart.
 const PUNCH_SENDS: u8 = 5;
 const PUNCH_INTERVAL: Duration = Duration::from_millis(200);
 
@@ -213,7 +212,7 @@ pub(crate) enum Iface {
         peers: Vec<SocketAddr>,
         /// Empty datagrams to every peer this often (NAT keepalive).
         keepalive: Option<Duration>,
-        /// Network key: every datagram carries its MAC (docs/milestone-4.5.md §7).
+        /// Network key: every datagram carries its MAC.
         key: Option<NetKey>,
         /// Where beacons go (LAN discovery on), and the beacon.
         beacon: Option<(SocketAddr, [u8; BEACON_LEN])>,
@@ -241,9 +240,9 @@ pub struct Runner {
     /// Set by a receive thread when its socket fails (shards keep a sender to their own
     /// channel for waking, so they can't rely on disconnection).
     recv_dead: AtomicBool,
-    /// The last echo reply: what a neighbour saw us as (docs/milestone-4.md Q7).
+    /// The last echo reply: what a neighbour saw us as.
     observed: Observed,
-    /// Per interface: its LAN discovery listener (docs/milestone-4.5.md §4), if on.
+    /// Per interface: its LAN discovery listener, if on.
     discovery: Vec<Option<Listener>>,
 }
 
@@ -812,7 +811,7 @@ pub(crate) fn route(p: &[u8], peer: PeerId, n: usize, mut deliver: impl FnMut(us
 }
 
 /// The receive keys of one shard's sessions by link ID, for the UDP receive threads to open
-/// data packets with as they copy them (docs/milestone-5.5.md §3.1). The shard replaces the
+/// data packets with as they copy them. The shard replaces the
 /// map when its sessions change ([`Driver::publish_opens`]) and bumps `version`.
 ///
 /// `queued` counts the receive threads' batches in the shard's channel that the shard hasn't
@@ -1088,12 +1087,12 @@ pub struct Driver<'a> {
     pub named_peers: Vec<(IfaceId, SocketAddr)>,
     /// When to send the next NAT keepalives (shard 0).
     next_keepalive: Option<std::time::Instant>,
-    /// Peers found by LAN discovery (docs/milestone-4.5.md §4), per interface.
+    /// Peers found by LAN discovery, per interface.
     pub discovered: Vec<(IfaceId, SocketAddr)>,
     /// The listeners' sequence numbers summed when `discovered` was last copied.
     discovered_seq: u64,
     /// Direct backbone links opened from other areas' contact hints
-    /// ([`Self::open_direct_backbone_links`], docs/milestone-5.md §2.1): UDP peers per interface.
+    /// ([`Self::open_direct_backbone_links`]): UDP peers per interface.
     pub direct_peers: Vec<(IfaceId, SocketAddr)>,
     /// When shard 0 sends the next beacons.
     next_beacon: Option<std::time::Instant>,
@@ -1292,7 +1291,7 @@ impl<'a> Driver<'a> {
             cfg.handshake_hop_refill_ms = cfg.handshake_hop_refill_ms.saturating_mul(shards as u64);
         }
         let mut node = StdNode::new_std(Identity::from_seed(&r.seed), OsRng::new(), cfg);
-        // Wall-clock time, for early data (docs/milestone-5.5.md §4).
+        // Wall-clock time, for early data.
         if let Ok(d) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
             node.set_unix_time(r.clock.now(), d.as_millis() as u64);
         }
@@ -1906,7 +1905,7 @@ impl<'a> Driver<'a> {
         }
     }
 
-    /// Hole punching for session `id` (docs/milestone-4.md Q7), on its peer's PATH_HINT:
+    /// Hole punching for session `id`, on its peer's PATH_HINT:
     /// sends the node's punch to the peer's public address a few times (200 ms apart) from
     /// the primary UDP interface. Returns whether it started.
     pub fn punch(&mut self, id: SessionId) -> bool {
@@ -1962,12 +1961,12 @@ impl<'a> Driver<'a> {
         self.punches.retain(|p| p.2 > 0);
     }
 
-    /// Direct backbone links (docs/milestone-5.md §2.1): for each other area whose boundary
+    /// Direct backbone links: for each other area whose boundary
     /// advertises an IP contact hint ([`kin_net::node::Node::area_hints`]) and isn't a peer yet,
     /// adds it as a peer of the UDP backbone interface `iface` (at most `max` such links in all)
     /// and sends our area announce at once, so both boundaries route over the link when it is
-    /// cheaper than the routed backbone. A boundary calls it from time to time (the config key
-    /// is M5 step 5's). Returns how many links it opened.
+    /// cheaper than the routed backbone. A boundary calls it from time to time (config key
+    /// `direct-links`). Returns how many links it opened.
     pub fn open_direct_backbone_links(&mut self, iface: IfaceId, max: usize) -> usize {
         if !matches!(self.ifaces.get(usize::from(iface)), Some(Iface::Udp { .. })) {
             return 0;
@@ -2009,7 +2008,7 @@ impl<'a> Driver<'a> {
     }
 
     /// Shard 0: an echo request to every peer of each UDP interface with a keepalive, so
-    /// NATs on the way keep their mappings (docs/milestone-4.md Q6) and we learn our public
+    /// NATs on the way keep their mappings and we learn our public
     /// address from the replies (Q7).
     fn keepalives(&mut self) {
         if self.shard != 0 {
@@ -2053,7 +2052,7 @@ impl<'a> Driver<'a> {
         self.next_keepalive = Some(now + period.unwrap_or(Duration::from_secs(3600)));
     }
 
-    /// LAN discovery (docs/milestone-4.5.md §4): copies the listeners' peers into
+    /// LAN discovery: copies the listeners' peers into
     /// `discovered` when they change (re-announcing our destinations when a peer is new), and
     /// on shard 0 sends the beacons (every 5 s ± 1 s, and at once after a new peer).
     fn discovery_work(&mut self) {

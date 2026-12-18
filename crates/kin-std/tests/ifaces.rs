@@ -1,4 +1,4 @@
-//! Several interfaces per node (`kin_std::iface`, M3 step 1): TCP-only links, a server
+//! Several interfaces per node (`kin_std::iface`): TCP-only links, a server
 //! reachable over UDP and TCP at once, two UDP sockets, and a TCP link that comes up late.
 
 use std::io::{self, Read, Write};
@@ -234,7 +234,7 @@ fn tcp_connector_waits_for_the_listener() {
     h.join().unwrap();
 }
 
-/// M3 step 3 over real sockets: a hub with one TCP listener relays the announce of a node on
+/// Over real sockets: a hub with one TCP listener relays the announce of a node on
 /// one connection to the others (except back to the sender), and answers a late joiner's
 /// path request from its table.
 #[test]
@@ -271,7 +271,7 @@ fn hub_relays_announces_and_answers_path_requests() {
     assert!(s.requests_answered >= 1, "{s:?}");
 }
 
-/// Sessions through a relay (M3 step 4): A and C only know the hub, which forwards the
+/// Sessions through a relay: A and C only know the hub, which forwards the
 /// handshake and the data by label switching. `threads` > 1 puts the relay's labels on
 /// several shards.
 fn sessions_through_tcp_hub(threads: usize) {
@@ -327,7 +327,7 @@ fn sessions_through_a_one_socket_udp_relay() {
     assert!(s.packets_relayed > 100, "{s:?}");
 }
 
-/// `kin trace` (docs/milestone-4.5.md §3) over real sockets: TTL 1 is answered by the relay,
+/// `kin trace` over real sockets: TTL 1 is answered by the relay,
 /// TTL 2 by the destination.
 #[test]
 fn trace_through_a_udp_relay() {
@@ -395,9 +395,8 @@ fn keyed(mut c: IfaceConfig, key: &std::path::Path) -> IfaceConfig {
     c
 }
 
-/// M3 step 6: a hub whose TCP interface has a network key relays sessions between nodes that
-/// have the key; a node without it, or with another key, is cut off, and its announces never
-/// reach the hub.
+/// A hub whose TCP interface has a network key relays sessions between nodes that have the key; a
+/// node without it, or with another key, is cut off, and its announces never reach the hub.
 #[test]
 fn network_key_on_a_tcp_hub() {
     let k = key_file("good", Some(&[0x42; 32]));
@@ -447,10 +446,9 @@ fn network_key_on_a_tcp_hub() {
     assert!(s.packets_relayed > 50, "{s:?}");
 }
 
-/// docs/milestone-4.5.md §7: a UDP relay with a network key. Every datagram carries the MAC:
-/// nodes with the key get sessions through it (single- and multi-threaded), strangers get
-/// nothing, and an unkeyed echo request goes unanswered (no reflection), while a keyed one
-/// gets a keyed reply.
+/// A UDP relay with a network key. Every datagram carries the MAC: nodes with the key get sessions
+/// through it (single- and multi-threaded), strangers get nothing, and an unkeyed echo request goes
+/// unanswered (no reflection), while a keyed one gets a keyed reply.
 #[test]
 fn network_key_on_a_udp_relay() {
     use kin_std::iface::netkey::{MAC_LEN, NetKey};
@@ -522,14 +520,14 @@ fn network_key_on_a_udp_relay() {
     assert!(s.packets_relayed > 100, "{s:?}");
 }
 
-/// M3 step 8 over real sockets: A downloads from the server through a UDP relay, the relay
+/// Over real sockets: A downloads from the server through a UDP relay, the relay
 /// dies, A's session ends within 3 s (path lost: A only receives, so it notices by probing
 /// the silence), the relay comes back on the same port and A's [`Reconnecting`] session comes
 /// back up through it.
 #[test]
 fn reconnect_after_the_relay_restarts() {
     use std::time::Instant;
-    // Path repair off (milestone 4 §1): this pins the M3.5 close-and-reconnect path.
+    // Path repair off: this pins the M3.5 close-and-reconnect path.
     let no_repair: Option<fn(&mut kin_net::node::NodeConfig)> = Some(|c| c.repair_ms = 0);
     let relay = bind(41, 1, vec![udp("u", [127, 0, 0, 1], vec![])]);
     let at = local(&relay, 0);
@@ -590,8 +588,8 @@ fn reconnect_after_the_relay_restarts() {
         rc.close_reason(),
         Some(kin_net::node::CloseReason::PathLost)
     );
-    // Back on the same port, with the server as a static peer (as `m3-topo.sh` configures
-    // relays): A's path request reaches the server, whose answer comes back through it.
+    // Back on the same port, with the server as a static peer (as relays are
+    // usually configured): A's path request reaches the server, whose answer comes back through it.
     let mut cfg = EndpointConfig::new([41; 32]);
     cfg.interfaces = vec![udp("u", [127, 0, 0, 1], vec![local(&srv, 0)])];
     if let kin_std::iface::IfaceKind::Udp { bind, .. } = &mut cfg.interfaces[0].kind {
@@ -609,7 +607,7 @@ fn reconnect_after_the_relay_restarts() {
     drop(relay);
 }
 
-/// Milestone 4 §1 (Q3) over real sockets: the client sits behind a NAT-like forwarder that
+/// Address change over real sockets: the client sits behind a NAT-like forwarder that
 /// switches to a new outbound port mid-download (its old mapping gone). The server sees the
 /// client's packets from a new address, validates it and moves the same session there; the
 /// server application sees it in `Connection::path` (in process, or through the daemon).
@@ -888,9 +886,9 @@ fn multicast_loops(port: u16) -> bool {
     r.recv_from(&mut b).is_ok()
 }
 
-/// docs/milestone-4.5.md §4: two nodes with the same network key and no peers (broadcast
-/// off) find each other by LAN discovery and reach each other's destination within ~1 s; a
-/// node with another key hears the beacons but is ignored, and ignores them.
+/// Two nodes with the same network key and no peers (broadcast off) find each other by LAN
+/// discovery and reach each other's destination within ~1 s; a node with another key hears the
+/// beacons but is ignored, and ignores them.
 #[test]
 fn lan_discovery_finds_peers_with_the_same_key() {
     let port = 40_000 + (std::process::id() % 20_000) as u16;

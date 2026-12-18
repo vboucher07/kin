@@ -13,7 +13,7 @@
 //! never exposes unauthenticated plaintext.
 //!
 //! **A (key, nonce) pair must never be used twice.** Reuse reveals the XOR of the two plaintexts
-//! and lets an attacker forge tags. In retirust the nonce is the per-direction packet number,
+//! and lets an attacker forge tags. In Kin the nonce is the per-direction packet number,
 //! encoded with [`noise_nonce`].
 
 use crate::chacha20::ChaCha20;
@@ -110,8 +110,8 @@ pub fn open_in_place(
 
 /// Noise nonce encoding: 4 zero bytes || little-endian u64 counter.
 ///
-/// This is how the Noise Protocol Framework (§5.1, `ChaChaPoly`) turns its 64-bit message counter
-/// into the 96-bit RFC 8439 nonce, and what retirust uses with the packet number.
+/// This is how the Noise Protocol Framework (`ChaChaPoly`) turns its 64-bit message counter into
+/// the 96-bit RFC 8439 nonce, and what Kin uses with the packet number.
 pub fn noise_nonce(counter: u64) -> [u8; NONCE_LEN] {
     let mut n = [0u8; NONCE_LEN];
     n[4..].copy_from_slice(&counter.to_le_bytes());

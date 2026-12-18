@@ -1,10 +1,10 @@
-//! retirust node on an ESP32-C6 board, the Seeed XIAO ESP32C6 (docs/milestone-hw.md §5, H4).
+//! Kin node on an ESP32-C6 board, the Seeed XIAO ESP32C6 (H4).
 //!
-//! - **Link: the chip's own USB** (USB-Serial-JTAG, `/dev/ttyACM*`), retirust serial framing:
+//! - **Link: the chip's own USB** (USB-Serial-JTAG, `/dev/ttyACM*`), Kin serial framing:
 //!   `iface c6 serial device=/dev/serial/by-id/usb-Espressif_…-if00 baud=4000000 mtu=512` on the PC
 //!   (the baud rate only sets the PC's pacing: it is USB). Board log lines share the wire as lone
 //!   frames `\0text\0`, which the PC shows and doesn't count as bad frames.
-//! - **Wi-Fi** (when the config names a network): a retirust UDP interface on the LAN, found by the
+//! - **Wi-Fi** (when the config names a network): a Kin UDP interface on the LAN, found by the
 //!   PC's LAN discovery (wifi.rs, the same as the Heltec node's).
 //! - One destination, `kin.node`: answers `rtr ping`, prints `rtr msg`, and answers `rtr fw info`
 //!   with a status text. It relays between its interfaces (4-byte link IDs, as on every relay).
