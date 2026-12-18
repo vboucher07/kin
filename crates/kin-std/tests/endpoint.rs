@@ -629,9 +629,10 @@ fn message_deadlines() {
         let i = u32::from_le_bytes(d[..4].try_into().unwrap());
         assert!(*d == message(i), "message {i} corrupted");
     }
-    // Each large message was delivered, dropped here, or abandoned by the transport (and then
-    // reported to the receiver).
-    assert_eq!(dropped, st.transport.messages_expired as usize);
+    // Every drop seen here was abandoned by the transport. Not the converse: a message can
+    // be abandoned while its last bytes are already on their way, and then still arrive.
+    assert!(dropped <= st.transport.messages_expired as usize, "{st:?}");
+    // Each large message was delivered, dropped here, or expired before reaching the transport.
     assert_eq!(
         data.len() + dropped + st.messages_expired as usize - 5,
         LARGE,

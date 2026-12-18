@@ -1619,10 +1619,12 @@ impl<B: Storage, const N: usize, const P: usize, const R: usize> Transport<B, N,
     }
 
     /// Resets our direction of slot `i` (no-op if it is done or already reset).
-    fn reset_send(&mut self, i: usize, code: u64) {
+    /// Returns whether a reset was started (not when the stream has no send side left to
+    /// abandon: unused, already reset, or all of it sent).
+    fn reset_send(&mut self, i: usize, code: u64) -> bool {
         let s = &mut self.streams[i];
         if !s.used || !s.can_send || s.s_reset.is_some() || s.send_done() {
-            return;
+            return false;
         }
         s.s_reset = Some(code);
         s.s_reset_pending = true;
@@ -1633,6 +1635,7 @@ impl<B: Storage, const N: usize, const P: usize, const R: usize> Transport<B, N,
         if B::RESIZABLE {
             self.set_cap(i, false, 0); // never sent again
         }
+        true
     }
 
     // ---------------------------------------------------------------------------------------
@@ -2633,9 +2636,11 @@ impl<B: Storage, const N: usize, const P: usize, const R: usize> Transport<B, N,
         for k in (0..self.n_active).rev() {
             let i = self.active_at(k);
             if self.streams[i].deadline.is_some_and(|d| d <= now) {
-                self.reset_send(i, reset_code::EXPIRED);
+                // A message whose bytes have all been sent is not abandoned: it still arrives.
+                if self.reset_send(i, reset_code::EXPIRED) {
+                    self.stats.messages_expired += 1;
+                }
                 self.streams[i].deadline = None;
-                self.stats.messages_expired += 1;
                 self.maybe_free(i);
             }
         }
