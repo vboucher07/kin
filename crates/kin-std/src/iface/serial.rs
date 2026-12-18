@@ -10,16 +10,21 @@
 //! packet, as a full UDP buffer would). The writer sends a lone `0x00` first so the far side
 //! drops whatever half frame the line held.
 
-use std::fs::{File, OpenOptions};
+#[cfg(unix)]
+use std::fs::{File as SerialPort, OpenOptions};
 use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
+#[cfg(unix)]
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
 use std::sync::{Mutex, PoisonError};
 use std::thread::Scope;
 use std::time::{Duration, Instant};
+
+#[cfg(windows)]
+use crate::sys::windows::SerialPort;
 
 use kin_net::node::PeerId;
 use kin_net::wire::serial::{self, Deframer, Event};
@@ -46,14 +51,14 @@ fn debug() -> bool {
 #[derive(Debug)]
 pub(crate) struct SerialIface {
     device: PathBuf,
-    port: File,
+    port: SerialPort,
     tx: SyncSender<Vec<u8>>,
     rx: Mutex<Option<Receiver<Vec<u8>>>>,
     /// Frames dropped on receive (bad CRC/COBS, too long): line quality, for logs.
     pub(crate) bad_frames: AtomicU64,
 }
 
-/// Puts `device` in raw mode at `baud` (module docs).
+#[cfg(unix)]
 pub fn configure_port(device: &Path, baud: u32) -> io::Result<()> {
     let baud_str = baud.to_string();
     let mut cmd = Command::new("stty");
@@ -95,12 +100,18 @@ impl SerialIface {
     /// Configures and opens the port now, so a missing device or a permission problem fails at
     /// startup (on Arch/CachyOS serial ports belong to group `uucp`, on Debian `dialout`).
     pub(crate) fn new(device: &Path, baud: u32) -> io::Result<Self> {
-        configure_port(device, baud)?;
-        let port = OpenOptions::new().read(true).write(true).open(device)?;
-        #[cfg(target_os = "macos")]
-        if baud > 230_400 {
-            crate::sys::macos::set_serial_baud(&port, baud)?;
-        }
+        #[cfg(unix)]
+        let port = {
+            configure_port(device, baud)?;
+            let port = OpenOptions::new().read(true).write(true).open(device)?;
+            #[cfg(target_os = "macos")]
+            if baud > 230_400 {
+                crate::sys::macos::set_serial_baud(&port, baud)?;
+            }
+            port
+        };
+        #[cfg(windows)]
+        let port = SerialPort::open(device, baud)?;
         let (tx, rx) = mpsc::sync_channel(WRITE_QUEUE);
         Ok(SerialIface {
             device: device.to_path_buf(),

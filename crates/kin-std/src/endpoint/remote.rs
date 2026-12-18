@@ -15,10 +15,13 @@
 //! daemon; the [`Endpoint`]/[`Connection`] methods call [`Remote::call`] instead of running a
 //! closure on a shard when the endpoint has a [`Remote`].
 
+#[cfg(windows)]
+use crate::sys::windows::LocalStream;
 use std::collections::{HashMap, VecDeque};
 use std::io::{self, BufReader, Read, Write};
 use std::net::Shutdown;
-use std::os::unix::net::UnixStream;
+#[cfg(unix)]
+use std::os::unix::net::UnixStream as LocalStream;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender};
@@ -139,7 +142,7 @@ struct Pending {
 
 /// The connection to a daemon, shared by the endpoint and its two threads.
 pub(crate) struct Remote {
-    sock: Mutex<UnixStream>,
+    sock: Mutex<LocalStream>,
     pending: Mutex<Pending>,
     next_req: AtomicU32,
     conns: Mutex<HashMap<u32, Arc<ConnShared>>>,
@@ -437,8 +440,8 @@ struct Hello {
 
 /// Connects and exchanges `HELLO`s offering `version`; returns the socket, the version the
 /// daemon chose, and its answer.
-fn handshake(path: &Path, version: u16) -> io::Result<(UnixStream, u16, Hello)> {
-    let mut sock = UnixStream::connect(path)?;
+fn handshake(path: &Path, version: u16) -> io::Result<(LocalStream, u16, Hello)> {
+    let mut sock = LocalStream::connect(path)?;
     let mut e = Enc::default();
     e.begin(t::HELLO)
         .bytes(&MAGIC)
@@ -777,7 +780,7 @@ fn send_messages(r: &Remote, conn: u32, st: &mut super::ConnState, enc: &mut Enc
 // Reader
 // ---------------------------------------------------------------------------------------------
 
-fn reader(ep: &Arc<EpShared>, sock: UnixStream) {
+fn reader(ep: &Arc<EpShared>, sock: LocalStream) {
     let Some(r) = ep.remote.clone() else {
         return;
     };

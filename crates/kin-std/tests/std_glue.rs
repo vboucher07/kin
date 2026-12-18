@@ -1,5 +1,6 @@
 use std::fs;
 use std::net::SocketAddr;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -19,10 +20,13 @@ fn identity_create_then_load() {
     let d = temp_dir("id");
     let p = d.join("sub/identity");
     let a = identity_file::load_or_create(&p).unwrap();
+    #[cfg(unix)]
     assert_eq!(
         fs::metadata(&p).unwrap().permissions().mode() & 0o777,
         0o600
     );
+    #[cfg(windows)]
+    identity_file::check_private(&p).unwrap();
     assert_eq!(identity_file::load_or_create(&p).unwrap(), a);
     assert_eq!(fs::read(&p).unwrap(), a);
     assert_eq!(
@@ -39,13 +43,16 @@ fn identity_rejects_bad_permissions_and_size() {
     fs::create_dir_all(&d).unwrap();
     let p = d.join("identity");
     fs::write(&p, [7u8; 32]).unwrap();
-    fs::set_permissions(&p, fs::Permissions::from_mode(0o640)).unwrap();
-    assert!(identity_file::load_or_create(&p).is_err());
-    fs::set_permissions(&p, fs::Permissions::from_mode(0o600)).unwrap();
+    #[cfg(unix)]
+    {
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o640)).unwrap();
+        assert!(identity_file::load_or_create(&p).is_err());
+    }
+    identity_file::restrict_private(&p).unwrap();
     assert_eq!(identity_file::load_or_create(&p).unwrap(), [7u8; 32]);
     for len in [0usize, 31, 33] {
         fs::write(&p, vec![1u8; len]).unwrap();
-        fs::set_permissions(&p, fs::Permissions::from_mode(0o600)).unwrap();
+        identity_file::restrict_private(&p).unwrap();
         assert!(identity_file::load_or_create(&p).is_err(), "len {len}");
     }
     let _ = fs::remove_dir_all(&d);

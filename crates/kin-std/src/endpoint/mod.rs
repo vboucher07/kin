@@ -77,7 +77,8 @@
 use std::collections::{HashMap, VecDeque};
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, SocketAddr};
-use std::os::fd::{AsRawFd, RawFd};
+#[cfg(unix)]
+use std::os::fd::RawFd;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
@@ -563,7 +564,7 @@ impl Readiness {
         }
     }
 
-    fn fd(&self) -> io::Result<RawFd> {
+    fn handle(&self) -> io::Result<crate::sys::PollHandle> {
         if self.signal.get().is_none() {
             let s = Signal::new()?;
             if self.signal.set(s).is_ok() {
@@ -572,7 +573,10 @@ impl Readiness {
                 self.notify();
             }
         }
-        Ok(self.signal.get().map_or(-1, AsRawFd::as_raw_fd))
+        Ok(self
+            .signal
+            .get()
+            .map_or(crate::sys::INVALID_POLL_HANDLE, Signal::poll_handle))
     }
 
     fn clear(&self) {
@@ -1801,8 +1805,13 @@ impl Endpoint {
 
     /// An fd that becomes readable when an incoming connection or announce may be waiting;
     /// see the module docs. Created on first use; valid while the endpoint lives.
+    #[cfg(unix)]
     pub fn ready_fd(&self) -> io::Result<RawFd> {
-        self.ep.ready.fd()
+        self.ep.ready.handle()
+    }
+
+    pub(crate) fn ready_handle(&self) -> io::Result<crate::sys::PollHandle> {
+        self.ep.ready.handle()
     }
 
     /// Resets [`Self::ready_fd`]; then retry the `try_` calls.
@@ -2266,8 +2275,13 @@ impl Connection {
 
     /// An fd that becomes readable when this connection's state changed (stream data or
     /// room, a new stream, a datagram, close); see the module docs.
+    #[cfg(unix)]
     pub fn ready_fd(&self) -> io::Result<RawFd> {
-        self.c.ready.fd()
+        self.c.ready.handle()
+    }
+
+    pub(crate) fn ready_handle(&self) -> io::Result<crate::sys::PollHandle> {
+        self.c.ready.handle()
     }
 
     /// Resets [`Self::ready_fd`]; then retry the `try_` calls.

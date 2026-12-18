@@ -505,19 +505,26 @@ impl TcpIface {
 /// sleeps a little and reports everything ready: the sockets are non-blocking.
 fn wait(listener: Option<&TcpListener>, conns: &[Conn], ready: &mut Vec<bool>) -> bool {
     ready.clear();
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     {
-        use std::os::fd::AsRawFd;
-
         use crate::sys::{PollFd, poll};
+        #[cfg(unix)]
+        let raw_stream = |s: &TcpStream| std::os::fd::AsRawFd::as_raw_fd(s);
+        #[cfg(windows)]
+        let raw_stream = |s: &TcpStream| std::os::windows::io::AsRawSocket::as_raw_socket(s);
+        #[cfg(unix)]
+        let raw_listener = |l: &TcpListener| std::os::fd::AsRawFd::as_raw_fd(l);
+        #[cfg(windows)]
+        let raw_listener = |l: &TcpListener| std::os::windows::io::AsRawSocket::as_raw_socket(l);
+
         let mut fds: Vec<PollFd> = Vec::with_capacity(conns.len() + 1);
         fds.extend(
             conns
                 .iter()
-                .map(|c| PollFd::new(c.s.as_raw_fd(), true, false)),
+                .map(|c| PollFd::new(raw_stream(&c.s), true, false)),
         );
         if let Some(l) = listener {
-            fds.push(PollFd::new(l.as_raw_fd(), true, false));
+            fds.push(PollFd::new(raw_listener(l), true, false));
         }
         if poll(&mut fds, POLL).is_ok() {
             ready.extend(fds.iter().take(conns.len()).map(|f| f.ready));
@@ -560,12 +567,14 @@ fn write_all(mut w: &TcpStream, mut data: &[u8], gone: &impl Fn() -> bool) -> io
 
 /// Waits up to [`POLL`] for room in `w`'s send buffer.
 fn wait_writable(w: &TcpStream) {
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     {
-        use std::os::fd::AsRawFd;
-
         use crate::sys::{PollFd, poll};
-        let mut fds = [PollFd::new(w.as_raw_fd(), false, true)];
+        #[cfg(unix)]
+        let h = std::os::fd::AsRawFd::as_raw_fd(w);
+        #[cfg(windows)]
+        let h = std::os::windows::io::AsRawSocket::as_raw_socket(w);
+        let mut fds = [PollFd::new(h, false, true)];
         if poll(&mut fds, POLL).is_ok() {
             return;
         }

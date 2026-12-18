@@ -16,27 +16,17 @@
 //! - [`identity_file`], [`clock`], [`rng`], [`udp`]: Persistent identity keys, monotonic
 //!   clocks, OS randomness, and socket helpers.
 
-#[cfg(not(unix))]
-compile_error!(
-    "kin-std currently supports unix only (TODO: other platforms need an OS RNG and file-permission handling)"
-);
+#[cfg(not(any(unix, windows)))]
+compile_error!("kin-std currently supports Unix and Windows only");
 
-#[cfg(unix)]
 pub mod clock;
-#[cfg(unix)]
 pub mod daemon;
-#[cfg(unix)]
 pub mod driver;
-#[cfg(unix)]
 pub mod endpoint;
-#[cfg(unix)]
 pub mod identity_file;
-#[cfg(unix)]
 pub mod iface;
-#[cfg(unix)]
 pub mod pair;
 pub mod rng;
 pub mod sys;
-#[cfg(unix)]
 pub mod tun;
 pub mod udp;

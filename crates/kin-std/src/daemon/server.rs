@@ -2,15 +2,23 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::io::{self, Read, Write};
+#[cfg(unix)]
 use std::os::fd::AsRawFd;
+#[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, FileTypeExt, PermissionsExt};
-use std::os::unix::net::{UnixListener, UnixStream};
+#[cfg(unix)]
+use std::os::unix::net::{UnixListener as LocalListener, UnixStream as LocalStream};
+#[cfg(windows)]
+use std::os::windows::io::AsRawSocket;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
+
+#[cfg(windows)]
+use crate::sys::windows::{LocalListener, LocalStream};
 
 use kin_net::identity::Address;
 
@@ -125,24 +133,32 @@ impl Drop for Daemon {
 
 /// Creates the socket's directory (0700) if needed, replaces a stale socket, binds and sets
 /// the mode.
-fn bind(cfg: &DaemonConfig) -> io::Result<UnixListener> {
+fn bind(cfg: &DaemonConfig) -> io::Result<LocalListener> {
     let path = &cfg.socket;
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty())
         && !dir.exists()
     {
-        std::fs::DirBuilder::new()
-            .recursive(true)
-            .mode(cfg.dir_mode)
-            .create(dir)?;
+        let mut builder = std::fs::DirBuilder::new();
+        builder.recursive(true);
+        #[cfg(unix)]
+        builder.mode(cfg.dir_mode);
+        builder.create(dir)?;
     }
     if let Ok(m) = std::fs::symlink_metadata(path) {
-        if !m.file_type().is_socket() {
+        #[cfg(unix)]
+        let is_sock = m.file_type().is_socket();
+        #[cfg(windows)]
+        let is_sock = {
+            let _ = m;
+            crate::sys::windows::is_unix_socket_file(path)
+        };
+        if !is_sock {
             return Err(io::Error::new(
                 io::ErrorKind::AlreadyExists,
                 format!("{} exists and is not a socket", path.display()),
             ));
         }
-        if UnixStream::connect(path).is_ok() {
+        if LocalStream::connect(path).is_ok() {
             return Err(io::Error::new(
                 io::ErrorKind::AddrInUse,
                 format!("a daemon is already listening on {}", path.display()),
@@ -150,13 +166,20 @@ fn bind(cfg: &DaemonConfig) -> io::Result<UnixListener> {
         }
         std::fs::remove_file(path)?;
     }
-    let l = UnixListener::bind(path)?;
-    if let Some(gid) = cfg.group {
-        std::os::unix::fs::chown(path, None, Some(gid)).map_err(|e| {
-            io::Error::new(e.kind(), format!("chgrp {gid} {}: {e}", path.display()))
-        })?;
+    let l = LocalListener::bind(path)?;
+    #[cfg(unix)]
+    {
+        if let Some(gid) = cfg.group {
+            std::os::unix::fs::chown(path, None, Some(gid)).map_err(|e| {
+                io::Error::new(e.kind(), format!("chgrp {gid} {}: {e}", path.display()))
+            })?;
+        }
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(cfg.mode))?;
     }
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(cfg.mode))?;
+    #[cfg(windows)]
+    if cfg.mode & 0o077 == 0 {
+        crate::sys::windows::restrict_file_to_owner(path)?;
+    }
     l.set_nonblocking(true)?;
     Ok(l)
 }
@@ -169,7 +192,7 @@ type ConnectResult = (u64, u32, io::Result<Connection>);
 
 struct Server {
     ep: Endpoint,
-    listener: UnixListener,
+    listener: LocalListener,
     wake: Arc<Signal>,
     stop: Arc<AtomicBool>,
     clients: HashMap<u64, Client>,
@@ -192,7 +215,7 @@ struct Announcer {
 
 /// One socket client.
 struct Client {
-    sock: UnixStream,
+    sock: LocalStream,
     inbuf: Vec<u8>,
     out: Enc,
     out_pos: usize,
@@ -383,21 +406,26 @@ fn not_connected() -> io::Error {
 
 impl Server {
     fn run(&mut self) -> io::Result<()> {
-        let ep_fd = self.ep.ready_fd()?;
+        let ep_fd = self.ep.ready_handle()?;
+        #[cfg(unix)]
+        let listener_h = self.listener.as_raw_fd();
+        #[cfg(windows)]
+        let listener_h = self.listener.as_raw_socket();
+        let wake_h = self.wake.poll_handle();
         let mut fds = Vec::new();
         while !self.stop.load(Ordering::SeqCst) {
             fds.clear();
-            fds.push(PollFd::new(self.listener.as_raw_fd(), true, false));
-            fds.push(PollFd::new(self.wake.as_raw_fd(), true, false));
+            fds.push(PollFd::new(listener_h, true, false));
+            fds.push(PollFd::new(wake_h, true, false));
             fds.push(PollFd::new(ep_fd, true, false));
             for c in self.clients.values() {
-                fds.push(PollFd::new(
-                    c.sock.as_raw_fd(),
-                    c.out_len() < OUT_MAX,
-                    c.out_len() > 0,
-                ));
+                #[cfg(unix)]
+                let ch = c.sock.as_raw_fd();
+                #[cfg(windows)]
+                let ch = c.sock.as_raw_socket();
+                fds.push(PollFd::new(ch, c.out_len() < OUT_MAX, c.out_len() > 0));
                 for dc in c.conns.values() {
-                    if let Ok(fd) = dc.conn.ready_fd() {
+                    if let Ok(fd) = dc.conn.ready_handle() {
                         fds.push(PollFd::new(fd, true, false));
                     }
                 }

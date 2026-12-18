@@ -7,6 +7,7 @@
 //! period.
 
 use std::collections::{HashMap, VecDeque};
+#[cfg(unix)]
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::net::Ipv6Addr;
@@ -82,19 +83,31 @@ pub fn parse_ipv6_addrs(pkt: &[u8]) -> Option<(Ipv6Addr, Ipv6Addr)> {
     Some((Ipv6Addr::from(src), Ipv6Addr::from(dst)))
 }
 
-/// A Linux TUN interface (`IFF_TUN | IFF_NO_PI`), carrying one raw IP packet per read/write.
+/// A TUN interface (`IFF_TUN | IFF_NO_PI` on Linux, `utun` on macOS, `/dev/tun` on FreeBSD,
+/// Wintun on Windows), carrying one raw IPv6 packet per read/write.
 #[derive(Debug)]
 pub struct TunDevice {
+    #[cfg(unix)]
     file: File,
+    #[cfg(windows)]
+    dev: sys::windows::WintunDevice,
     name: String,
 }
 
 impl TunDevice {
     /// Opens (or attaches to) a TUN device named `name` (empty string lets the kernel pick
-    /// one). Needs `CAP_NET_ADMIN` / root on Linux.
+    /// one). Needs `CAP_NET_ADMIN` / root on Unix or Administrator + `wintun.dll` on Windows.
     pub fn open(name: &str) -> io::Result<Self> {
-        let (file, name) = sys::tun_open(name)?;
-        Ok(Self { file, name })
+        #[cfg(unix)]
+        {
+            let (file, name) = sys::tun_open(name)?;
+            Ok(Self { file, name })
+        }
+        #[cfg(windows)]
+        {
+            let (dev, name) = sys::windows::WintunDevice::open(name)?;
+            Ok(Self { dev, name })
+        }
     }
 
     /// The kernel interface name (e.g. `"kin0"`).
@@ -102,18 +115,70 @@ impl TunDevice {
         &self.name
     }
 
-    /// Clones the underlying file descriptor so one thread can read while others write.
+    /// Clones the underlying handle so one thread can read while others write.
     pub fn try_clone(&self) -> io::Result<Self> {
-        Ok(Self {
-            file: self.file.try_clone()?,
-            name: self.name.clone(),
-        })
+        #[cfg(unix)]
+        {
+            Ok(Self {
+                file: self.file.try_clone()?,
+                name: self.name.clone(),
+            })
+        }
+        #[cfg(windows)]
+        {
+            Ok(Self {
+                dev: self.dev.clone(),
+                name: self.name.clone(),
+            })
+        }
     }
 
     /// Configures the TUN device with MTU `mtu`, brings the link up, and assigns `<ip>/8` so
     /// the kernel routes `fd00::/8` into this TUN.
     pub fn configure(&self, ip: Ipv6Addr, mtu: u16) -> io::Result<()> {
         let mtu_str = mtu.to_string();
+        #[cfg(windows)]
+        {
+            let mtu_arg = format!("mtu={mtu_str}");
+            let addr_arg = format!("{ip}/8");
+            run_cmd(
+                "netsh",
+                &[
+                    "interface",
+                    "ipv6",
+                    "set",
+                    "subinterface",
+                    &self.name,
+                    &mtu_arg,
+                    "store=active",
+                ],
+            )?;
+            let _ = run_cmd(
+                "netsh",
+                &[
+                    "interface",
+                    "ipv6",
+                    "add",
+                    "address",
+                    &self.name,
+                    &addr_arg,
+                    "store=active",
+                ],
+            );
+            let _ = run_cmd(
+                "netsh",
+                &[
+                    "interface",
+                    "ipv6",
+                    "add",
+                    "route",
+                    "fd00::/8",
+                    &self.name,
+                    "store=active",
+                ],
+            );
+            Ok(())
+        }
         #[cfg(any(target_os = "macos", target_os = "freebsd"))]
         {
             let ip_str = ip.to_string();
@@ -150,7 +215,7 @@ impl TunDevice {
             }
             Ok(())
         }
-        #[cfg(not(any(target_os = "macos", target_os = "freebsd")))]
+        #[cfg(all(unix, not(any(target_os = "macos", target_os = "freebsd"))))]
         {
             run_cmd(
                 "ip",
@@ -192,6 +257,10 @@ const BSD_TUN_AF_INET6: [u8; 4] = {
 
 impl Read for TunDevice {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        #[cfg(windows)]
+        {
+            self.dev.read(buf)
+        }
         #[cfg(any(target_os = "macos", target_os = "freebsd"))]
         {
             // macOS `utun` and FreeBSD `tun` (with `TUNSIFHEAD`) prepend a 4-byte big-endian
@@ -209,7 +278,7 @@ impl Read for TunDevice {
             buf[..pay].copy_from_slice(&raw[4..n]);
             Ok(pay)
         }
-        #[cfg(not(any(target_os = "macos", target_os = "freebsd")))]
+        #[cfg(all(unix, not(any(target_os = "macos", target_os = "freebsd"))))]
         {
             self.file.read(buf)
         }
@@ -218,6 +287,10 @@ impl Read for TunDevice {
 
 impl Write for TunDevice {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        #[cfg(windows)]
+        {
+            self.dev.write(buf)
+        }
         #[cfg(any(target_os = "macos", target_os = "freebsd"))]
         {
             let mut raw = [0u8; 2052];
@@ -232,14 +305,21 @@ impl Write for TunDevice {
             let n = self.file.write(&raw[..4 + buf.len()])?;
             Ok(n.saturating_sub(4))
         }
-        #[cfg(not(any(target_os = "macos", target_os = "freebsd")))]
+        #[cfg(all(unix, not(any(target_os = "macos", target_os = "freebsd"))))]
         {
             self.file.write(buf)
         }
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        self.file.flush()
+        #[cfg(windows)]
+        {
+            self.dev.flush()
+        }
+        #[cfg(unix)]
+        {
+            self.file.flush()
+        }
     }
 }
 

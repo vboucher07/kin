@@ -13,7 +13,8 @@
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+#[cfg(unix)]
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 use kin_crypto::lms::{self, LmotsParam, LmsParam, LmsPrivateKey, LmsSignTicket};
@@ -51,24 +52,17 @@ impl LmsSigner {
         }
         let mut lock_name = path.as_os_str().to_os_string();
         lock_name.push(".lock");
-        let lock = OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .mode(0o600)
-            .open(&lock_name)
-            .map_err(err)?;
+        let mut lock_opts = OpenOptions::new();
+        lock_opts.create(true).truncate(false).write(true);
+        #[cfg(unix)]
+        lock_opts.mode(0o600);
+        let lock = lock_opts.open(&lock_name).map_err(err)?;
+        #[cfg(windows)]
+        let _ = kin_std::identity_file::restrict_private(Path::new(&lock_name));
         lock.lock().map_err(err)?;
         match fs::read(path) {
             Ok(b) => {
-                let mode = fs::metadata(path).map_err(err)?.permissions().mode();
-                if mode & 0o077 != 0 {
-                    return Err(format!(
-                        "{}: readable by others (mode {:o}); chmod 600 it",
-                        path.display(),
-                        mode & 0o777
-                    ));
-                }
+                kin_std::identity_file::check_private(path).map_err(err)?;
                 let bad = || format!("{}: not an LMS signer state", path.display());
                 let split = b.len().checked_sub(LMS_KEY_LEN).ok_or_else(bad)?;
                 let sk = LmsPrivateKey::from_state(&b[..split]).map_err(|_| bad())?;
@@ -152,20 +146,27 @@ impl LmsSigner {
         let tmp = PathBuf::from(tmp);
         let _ = fs::remove_file(&tmp);
         let written = (|| {
-            let mut f = OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
-                .open(&tmp)?;
+            let mut opts = OpenOptions::new();
+            opts.write(true).create_new(true);
+            #[cfg(unix)]
+            opts.mode(0o600);
+            let mut f = opts.open(&tmp)?;
+            #[cfg(windows)]
+            kin_std::identity_file::restrict_private(&tmp)?;
             f.write_all(&buf[..n + LMS_KEY_LEN])?;
             f.sync_all()?;
+            drop(f);
             fs::rename(&tmp, &self.path)?;
-            let dir = self
-                .path
-                .parent()
-                .filter(|p| !p.as_os_str().is_empty())
-                .unwrap_or(Path::new("."));
-            File::open(dir)?.sync_all()
+            #[cfg(unix)]
+            {
+                let dir = self
+                    .path
+                    .parent()
+                    .filter(|p| !p.as_os_str().is_empty())
+                    .unwrap_or(Path::new("."));
+                File::open(dir)?.sync_all()?;
+            }
+            Ok(())
         })();
         buf.fill(0);
         if written.is_err() {
@@ -211,10 +212,16 @@ mod tests {
         // Reopened (another run): the two reserved keys are gone, the public key is the same.
         let mut s = small(&p).unwrap();
         assert_eq!((s.remaining(), *s.public_key()), (30, pk));
-        assert_eq!(
-            fs::metadata(&p).unwrap().permissions().mode() & 0o777,
-            0o600
-        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                fs::metadata(&p).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
+        #[cfg(windows)]
+        kin_std::identity_file::check_private(&p).unwrap();
         // Exhausted: refused, nothing more saved.
         for _ in 0..30 {
             s.reserve().unwrap();
@@ -225,8 +232,10 @@ mod tests {
         fs::remove_dir_all(&d).unwrap();
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_state_that_cannot_be_saved_signs_nothing() {
+        use std::os::unix::fs::PermissionsExt;
         let d = dir("ro");
         let p = d.join("identity.fw-lms");
         let mut s = small(&p).unwrap();
@@ -244,8 +253,10 @@ mod tests {
         fs::remove_dir_all(&d).unwrap();
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_world_readable_state_is_refused() {
+        use std::os::unix::fs::PermissionsExt;
         let d = dir("perm");
         let p = d.join("identity.fw-lms");
         drop(small(&p).unwrap());

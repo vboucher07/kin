@@ -352,7 +352,19 @@ mod tests {
         conn: Connection,
         cfg: Arc<FilesCfg>,
         base: PathBuf,
+        has_symlinks: bool,
         _client: Endpoint,
+    }
+
+    fn make_symlink(src: &Path, dst: &Path) -> bool {
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(src, dst).is_ok()
+        }
+        #[cfg(windows)]
+        {
+            std::os::windows::fs::symlink_file(src, dst).is_ok()
+        }
     }
 
     /// A tree: `<base>/root/{a.bin (300 KiB), Sub/b.txt, inside -> a.bin, outside -> ../secret}`
@@ -364,8 +376,8 @@ mod tests {
         fs::write(root.join("a.bin"), pattern(7, 300 * 1024)).unwrap();
         fs::write(root.join("Sub/b.txt"), b"hello").unwrap();
         fs::write(base.join("secret"), b"top secret").unwrap();
-        std::os::unix::fs::symlink(root.join("a.bin"), root.join("inside")).unwrap();
-        std::os::unix::fs::symlink("../secret", root.join("outside")).unwrap();
+        let has_symlinks = make_symlink(&root.join("a.bin"), &root.join("inside"))
+            && make_symlink(Path::new("../secret"), &root.join("outside"));
 
         let client = bind(11, Vec::new());
         let lo = SocketAddr::from((Ipv4Addr::LOCALHOST, client.local_addr().port()));
@@ -392,6 +404,7 @@ mod tests {
             conn,
             cfg,
             base,
+            has_symlinks,
             _client: client,
         }
     }
@@ -414,9 +427,13 @@ mod tests {
         assert_eq!(s, Status::Ok);
         let es = Entry::decode_all(&body).unwrap();
         let names: Vec<&str> = es.iter().map(|e| e.name.as_str()).collect();
-        assert_eq!(names, ["Sub", "a.bin", "inside", "outside"]);
+        if st.has_symlinks {
+            assert_eq!(names, ["Sub", "a.bin", "inside", "outside"]);
+            assert_eq!(es[2].meta.kind, Kind::File);
+        } else {
+            assert_eq!(names, ["Sub", "a.bin"]);
+        }
         assert_eq!(es[1].meta.size, 300 * 1024);
-        assert_eq!(es[2].meta.kind, Kind::File);
 
         let (s, body) = ask(&st.conn, Request::new(Op::Stat, "Sub/b.txt"));
         assert_eq!(s, Status::Ok);
@@ -443,18 +460,20 @@ mod tests {
             let end = (off + len.min(300 * 1024 - off)) as usize;
             assert_eq!(&body[8..], &data[off as usize..end], "range {off}+{len}");
         }
-        // A symlink that stays inside the root is fine.
-        let (s, body) = ask(
-            &st.conn,
-            Request::new(
-                Op::Read {
-                    offset: 0,
-                    length: 3,
-                },
-                "inside",
-            ),
-        );
-        assert_eq!((s, &body[8..]), (Status::Ok, &data[..3]));
+        if st.has_symlinks {
+            // A symlink that stays inside the root is fine.
+            let (s, body) = ask(
+                &st.conn,
+                Request::new(
+                    Op::Read {
+                        offset: 0,
+                        length: 3,
+                    },
+                    "inside",
+                ),
+            );
+            assert_eq!((s, &body[8..]), (Status::Ok, &data[..3]));
+        }
 
         // Wrong kinds and missing paths.
         assert_eq!(
@@ -495,7 +514,11 @@ mod tests {
                 p,
             )
         };
-        for p in ["../secret", "Sub/../../secret", "..", "outside"] {
+        let mut escapes = vec!["../secret", "Sub/../../secret", ".."];
+        if st.has_symlinks {
+            escapes.push("outside");
+        }
+        for p in escapes {
             let (s, body) = ask(&st.conn, read(p));
             assert_eq!(s, Status::Denied, "{p}");
             assert!(body.is_empty(), "{p}");

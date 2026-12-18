@@ -46,9 +46,9 @@ These are what `scripts/release.sh` does, for reference or for doing a release b
    - runs the full CI;
    - creates the GitHub release, with the changelog section as its notes (a version with a suffix such as
      `1.2.0-rc.1` is marked as a pre-release);
-   - builds `kin` binaries for Linux (`x86_64`, `aarch64`, `armv7` and `riscv64`, static musl) and
-     macOS (`aarch64` and `x86_64`) and attaches them to the release as `kin-<version>-<target>.tar.gz`,
-     each with a `.sha256` file;
+   - builds `kin` binaries for Linux (`x86_64`, `aarch64`, `armv7` and `riscv64`, static musl),
+     macOS (`aarch64` and `x86_64`), FreeBSD (`x86_64`), and Windows (`x86_64`, `.zip`) and attaches
+     them to the release, each with a `.sha256` file;
    - builds ready-to-flash firmware images (`rp2040`, `rp2350`, `nrf52840`, `heltec-v3`, `esp32c6`)
      and attaches them with `.sha256` files;
    - publishes the crates to crates.io in dependency order: `kin-crypto`, `kin-net`, `kin-std`, `kin-apps`,

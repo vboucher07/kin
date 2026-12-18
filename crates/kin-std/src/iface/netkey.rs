@@ -24,6 +24,7 @@
 
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
+#[cfg(unix)]
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 
@@ -110,17 +111,22 @@ impl NetKey {
         let bad = |m: String| io::Error::new(io::ErrorKind::InvalidData, m);
         let mut f = File::open(path)
             .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", path.display())))?;
-        let mode = f.metadata()?.permissions().mode();
-        if mode & 0o007 != 0 {
-            return Err(io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                format!(
-                    "{}: network key mode {:o} is readable by others; chmod 600 (or 640)",
-                    path.display(),
-                    mode & 0o777
-                ),
-            ));
+        #[cfg(unix)]
+        {
+            let mode = f.metadata()?.permissions().mode();
+            if mode & 0o007 != 0 {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    format!(
+                        "{}: network key mode {:o} is readable by others; chmod 600 (or 640)",
+                        path.display(),
+                        mode & 0o777
+                    ),
+                ));
+            }
         }
+        #[cfg(windows)]
+        crate::sys::windows::check_file_owner_only(path)?;
         let mut text = String::new();
         (&mut f).take(1024).read_to_string(&mut text)?;
         let hex = text.trim();
@@ -154,11 +160,13 @@ impl NetKey {
         let key = self;
         let mut text: String = key.0.iter().map(|b| format!("{b:02x}")).collect();
         text.push('\n');
-        let mut f = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(path)?;
+        let mut opts = OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        opts.mode(0o600);
+        let mut f = opts.open(path)?;
+        #[cfg(windows)]
+        crate::sys::windows::restrict_file_to_owner(path)?;
         let r = f.write_all(text.as_bytes()).and_then(|()| f.sync_all());
         // Wipe the hex copy of the secret.
         let mut bytes = text.into_bytes();
@@ -210,15 +218,18 @@ mod tests {
         );
         let k = NetKey::load(&p).unwrap();
         assert_eq!(NetKey::load(&p).unwrap(), k);
-        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o640)).unwrap();
-        assert!(NetKey::load(&p).is_ok());
-        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o644)).unwrap();
-        assert_eq!(
-            NetKey::load(&p).unwrap_err().kind(),
-            io::ErrorKind::PermissionDenied
-        );
+        #[cfg(unix)]
+        {
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o640)).unwrap();
+            assert!(NetKey::load(&p).is_ok());
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o644)).unwrap();
+            assert_eq!(
+                NetKey::load(&p).unwrap_err().kind(),
+                io::ErrorKind::PermissionDenied
+            );
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
         std::fs::write(&p, "abcd\n").unwrap();
-        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o600)).unwrap();
         assert!(
             NetKey::load(&p)
                 .unwrap_err()

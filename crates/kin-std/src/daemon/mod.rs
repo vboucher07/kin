@@ -46,6 +46,13 @@ mod server;
 
 pub use server::Daemon;
 
+/// Platform local-IPC stream socket (`UnixStream` on Unix, Winsock `AF_UNIX` on Windows).
+#[cfg(windows)]
+pub use crate::sys::windows::{LocalListener, LocalStream};
+/// Platform local-IPC stream socket (`UnixStream` on Unix, Winsock `AF_UNIX` on Windows).
+#[cfg(unix)]
+pub use std::os::unix::net::{UnixListener as LocalListener, UnixStream as LocalStream};
+
 /// Where the system daemon listens (`kin daemon --system`, docs/milestone-3.md §5).
 pub const SYSTEM_SOCKET: &str = "/run/kin/daemon.sock";
 /// The system daemon's identity seed file.
@@ -110,20 +117,31 @@ pub fn client_socket_paths() -> Vec<PathBuf> {
     v
 }
 
-/// `$XDG_RUNTIME_DIR/kin/daemon.sock`, else `/run/user/$UID/kin/daemon.sock` on Linux or
-/// `$TMPDIR/kin/daemon.sock` on macOS (`None` if no runtime directory can be determined).
+/// `$XDG_RUNTIME_DIR/kin/daemon.sock`, else `/run/user/$UID/kin/daemon.sock` on Linux,
+/// `$TMPDIR/kin/daemon.sock` on macOS/FreeBSD, or `%LOCALAPPDATA%\kin\daemon.sock` on Windows.
 pub fn default_socket_path() -> Option<PathBuf> {
     if let Some(d) = std::env::var_os("XDG_RUNTIME_DIR").filter(|d| !d.is_empty()) {
         return Some(PathBuf::from(d).join("kin").join("daemon.sock"));
+    }
+    #[cfg(windows)]
+    {
+        let base = std::env::var_os("LOCALAPPDATA")
+            .filter(|d| !d.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir);
+        Some(base.join("kin").join("daemon.sock"))
     }
     #[cfg(target_os = "macos")]
     {
         Some(std::env::temp_dir().join("kin").join("daemon.sock"))
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(all(unix, not(target_os = "macos")))]
     {
         use std::os::unix::fs::MetadataExt;
-        let uid = std::fs::metadata("/proc/self").ok()?.uid();
-        Some(PathBuf::from(format!("/run/user/{uid}/kin/daemon.sock")))
+        if let Ok(m) = std::fs::metadata("/proc/self") {
+            let uid = m.uid();
+            return Some(PathBuf::from(format!("/run/user/{uid}/kin/daemon.sock")));
+        }
+        Some(std::env::temp_dir().join("kin").join("daemon.sock"))
     }
 }
