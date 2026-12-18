@@ -840,8 +840,8 @@ impl App {
 }
 
 fn save_png(path: &Path, img: &egui::ColorImage) -> Result<()> {
-    let [w, h] = img.size;
-    let rgba: Vec<u8> = img.pixels.iter().flat_map(|c| c.to_array()).collect();
+    let [w, h] = img.resolution();
+    let rgba: Vec<u8> = img.pixels().iter().flat_map(|c| c.to_array()).collect();
     let png = crate::png::encode_rgba(w as u32, h as u32, &rgba);
     std::fs::write(path, png).map_err(|e| format!("{}: {e}", path.display()))
 }
