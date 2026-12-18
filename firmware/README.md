@@ -43,7 +43,7 @@ cargo install espup espflash --locked     # ESP32
 espup install --targets esp32s3,esp32c6   # the esp toolchain for the ESP32-S3
 ```
 
-Building `firmware/nrf52840/` also requires `libclang-dev` (for `nrf-mpsl-sys` / `nrf-sdc-sys` bindgen).
+Building `firmware/nrf52840/` also requires `clang` and `libclang-dev` (for `nrf-mpsl-sys` / `nrf-sdc-sys` bindgen).
 
 Before building for the ESP32-S3, load the toolchain's environment: `. ~/export-esp.sh`.
 

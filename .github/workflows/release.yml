@@ -173,11 +173,12 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libudev-dev pkg-config
           cargo install --locked elf2uf2-rs --version 2.2.0
-      - name: Install libclang (for nrf-mpsl-sys / nrf-sdc-sys bindgen)
+      - name: Install clang and libclang (for nrf-mpsl-sys / nrf-sdc-sys bindgen)
         if: matrix.board == 'nrf52840'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libclang-dev
+          sudo apt-get install -y --no-install-recommends clang libclang-dev
+          echo "BINDGEN_EXTRA_CLANG_ARGS=-isystem $(clang -print-resource-dir)/include" >> "$GITHUB_ENV"
       - name: Install espflash
         if: matrix.board == 'esp32c6' || matrix.board == 'heltec-v3'
         run: |
