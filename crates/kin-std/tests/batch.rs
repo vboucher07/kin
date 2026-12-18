@@ -9,7 +9,17 @@ use std::time::{Duration, Instant};
 
 use kin_std::sys::{BatchSocket, Config, RecvBuffers, Transmit};
 
-const LINUX: bool = cfg!(target_os = "linux");
+const LINUX: bool = cfg!(all(
+    target_os = "linux",
+    any(
+        target_pointer_width = "64",
+        all(
+            target_pointer_width = "32",
+            target_endian = "little",
+            target_env = "musl"
+        )
+    )
+));
 
 fn bind() -> UdpSocket {
     UdpSocket::bind("127.0.0.1:0").unwrap()

@@ -149,14 +149,55 @@ jobs:
         working-directory: firmware/${{ matrix.board }}
         run: cargo clippy --release --locked -- -D warnings
 
+  cross:
+    name: Cross-test (${{ matrix.target }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: armv7-unknown-linux-musleabihf
+            qemu: qemu-arm
+            runner_env: CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABIHF_RUNNER
+          - target: riscv64gc-unknown-linux-musl
+            qemu: qemu-riscv64
+            runner_env: CARGO_TARGET_RISCV64GC_UNKNOWN_LINUX_MUSL_RUNNER
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: cross-${{ matrix.target }}
+      - name: Install QEMU user emulation
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-user
+      - name: Workspace tests under QEMU (release)
+        env:
+          RUSTFLAGS: "-C linker=rust-lld -C linker-flavor=ld.lld -C link-self-contained=yes -C target-feature=+crt-static"
+          RUSTDOCFLAGS: "-C linker=rust-lld -C linker-flavor=ld.lld -C link-self-contained=yes -C target-feature=+crt-static"
+        run: |
+          export "${{ matrix.runner_env }}=${{ matrix.qemu }}"
+          cargo test --workspace --exclude kintv --release --locked --target "${{ matrix.target }}"
+      - name: Build and smoke-test static kin binary
+        env:
+          RUSTFLAGS: "-C linker=rust-lld -C linker-flavor=ld.lld -C link-self-contained=yes -C target-feature=+crt-static"
+        run: |
+          set -euo pipefail
+          cargo build --release --locked -p kin-cli --target "${{ matrix.target }}"
+          ! readelf -l "target/${{ matrix.target }}/release/kin" | grep -q INTERP
+          "${{ matrix.qemu }}" "target/${{ matrix.target }}/release/kin" --version
+
   # The single required status check for branch protection: passes only when every job above passed.
   ci-ok:
     name: CI passed
     if: always()
-    needs: [fmt, rust, msrv, docs, firmware]
+    needs: [fmt, rust, msrv, docs, firmware, cross]
     runs-on: ubuntu-latest
     steps:
       - run: |
           [ "${{ needs.fmt.result }}" = success ] && [ "${{ needs.rust.result }}" = success ] \
             && [ "${{ needs.msrv.result }}" = success ] && [ "${{ needs.docs.result }}" = success ] \
-            && [ "${{ needs.firmware.result }}" = success ]
+            && [ "${{ needs.firmware.result }}" = success ] && [ "${{ needs.cross.result }}" = success ]
