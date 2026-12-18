@@ -45,6 +45,8 @@ const TCP_KEEPCNT: c_int = 16;
 const TCP_KEEPINTVL: c_int = 17;
 
 const FIONBIO: i32 = -2_147_195_266; // 0x8004_667e_u32 as i32
+const SIO_UDP_CONNRESET: u32 = 0x9800_000C; // IOC_IN | IOC_VENDOR | 12
+const SIO_UDP_NETRESET: u32 = 0x9800_000F; // IOC_IN | IOC_VENDOR | 15
 const POLLRDNORM: i16 = 0x0100;
 const POLLWRNORM: i16 = 0x0010;
 
@@ -53,7 +55,10 @@ const SD_SEND: c_int = 1;
 const SD_BOTH: c_int = 2;
 
 const WSAEINTR: i32 = 10004;
+pub(super) const WSAEMSGSIZE: i32 = 10040;
 const WSAENOPROTOOPT: i32 = 10042;
+pub(super) const WSAENETRESET: i32 = 10052;
+pub(super) const WSAECONNRESET: i32 = 10054;
 
 const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
 const IO_REPARSE_TAG_AF_UNIX: u32 = 0x8000_0023;
@@ -202,6 +207,17 @@ unsafe extern "system" {
     fn shutdown(s: usize, how: c_int) -> c_int;
     fn closesocket(s: usize) -> c_int;
     fn ioctlsocket(s: usize, cmd: i32, argp: *mut u32) -> c_int;
+    fn WSAIoctl(
+        s: usize,
+        dw_io_control_code: u32,
+        lpv_in_buffer: *const c_void,
+        cb_in_buffer: u32,
+        lpv_out_buffer: *mut c_void,
+        cb_out_buffer: u32,
+        lpcb_bytes_returned: *mut u32,
+        lp_overlapped: *mut c_void,
+        lp_completion_routine: *const c_void,
+    ) -> c_int;
     fn setsockopt(
         s: usize,
         level: c_int,
@@ -696,6 +712,30 @@ fn encode_addr(addr: &SocketAddr) -> (SockAddr, c_int) {
     }
 }
 
+/// Disables Windows' `WSAECONNRESET` / `WSAENETRESET` reporting on a connectionless UDP socket
+/// when a previous `sendto` triggered an ICMP Port/Net Unreachable reply (KB 263823).
+pub(crate) fn disable_udp_connreset(socket: &UdpSocket) {
+    let sock = socket.as_raw_socket() as usize;
+    let enable: u32 = 0; // BOOL FALSE
+    for code in [SIO_UDP_CONNRESET, SIO_UDP_NETRESET] {
+        let mut returned: u32 = 0;
+        // SAFETY: `enable` is a 4-byte BOOL and `returned` receives the output byte count.
+        unsafe {
+            WSAIoctl(
+                sock,
+                code,
+                (&raw const enable).cast(),
+                size_of::<u32>() as u32,
+                null_mut(),
+                0,
+                &raw mut returned,
+                null_mut(),
+                null_mut(),
+            );
+        }
+    }
+}
+
 /// A UDP socket bound to `addr` with `SO_REUSEADDR`.
 pub(super) fn udp_bind_shared(addr: SocketAddr) -> io::Result<UdpSocket> {
     ensure_wsa();
@@ -708,6 +748,7 @@ pub(super) fn udp_bind_shared(addr: SocketAddr) -> io::Result<UdpSocket> {
     // SAFETY: `sock` is freshly created and owned exclusively by `s`.
     let s = unsafe { UdpSocket::from_raw_socket(sock as RawSocket) };
     setsockopt_u32(sock, SOL_SOCKET, SO_REUSEADDR, 1)?;
+    disable_udp_connreset(&s);
     let (sa, len) = encode_addr(&addr);
     // SAFETY: `sa` is a valid sockaddr of `len` bytes.
     if unsafe { bind(sock, (&raw const sa).cast(), len) } == SOCKET_ERROR {
@@ -1319,6 +1360,27 @@ mod tests {
         tcp_liveness(&s, 5000, 5, 2, 3).unwrap();
         let sock = s.as_raw_socket() as usize;
         assert_ne!(getsockopt_u32(sock, SOL_SOCKET, SO_KEEPALIVE).unwrap(), 0);
+    }
+
+    #[test]
+    fn udp_ignores_icmp_port_unreachable() {
+        let closed = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let dead_port = closed.local_addr().unwrap();
+        drop(closed);
+        let sock = UdpSocket::bind("127.0.0.1:0").unwrap();
+        disable_udp_connreset(&sock);
+        sock.set_read_timeout(Some(Duration::from_millis(50)))
+            .unwrap();
+        let _ = sock.send_to(b"ping", dead_port);
+        let mut buf = [0u8; 64];
+        let err = sock.recv_from(&mut buf).unwrap_err();
+        assert!(
+            matches!(
+                err.kind(),
+                io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
+            ),
+            "expected timeout, got {err:?}"
+        );
     }
 
     #[test]

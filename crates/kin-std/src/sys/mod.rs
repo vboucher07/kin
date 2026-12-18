@@ -409,6 +409,8 @@ impl BatchSocket {
 
     /// Wraps `socket`, using the features allowed by `config` that the kernel supports.
     pub fn with_config(socket: UdpSocket, config: Config) -> Self {
+        #[cfg(windows)]
+        windows::disable_udp_connreset(&socket);
         let caps = probe(&socket, config);
         Self {
             socket,
@@ -644,6 +646,20 @@ impl BatchSocket {
                     io::ErrorKind::WouldBlock
                         | io::ErrorKind::TimedOut
                         | io::ErrorKind::Interrupted
+                ) =>
+            {
+                Ok(bufs.len())
+            }
+            #[cfg(windows)]
+            Err(e) if e.raw_os_error() == Some(windows::WSAEMSGSIZE) => {
+                bufs.truncated += 1;
+                Ok(bufs.len())
+            }
+            #[cfg(windows)]
+            Err(e)
+                if matches!(
+                    e.raw_os_error(),
+                    Some(windows::WSAECONNRESET | windows::WSAENETRESET)
                 ) =>
             {
                 Ok(bufs.len())
