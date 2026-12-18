@@ -1,4 +1,4 @@
-//! What a boundary node answers when a client resolves a name through it (docs/naming.md §5.9):
+//! What a boundary node answers when a client resolves a name through it:
 //! every grant it fetched on the way down, in order, and the holder's site record. The client
 //! checks all of it itself (the grants against the root list and each zone's key, the record
 //! against the key the last grant names), so the boundary is trusted only with seeing the
@@ -13,7 +13,7 @@
 use crate::web::wire::put_varint;
 
 const MAGIC: [u8; 4] = *b"KINB";
-/// At most 8 delegations below the root list (naming.md §5.4), plus the holder's own.
+/// At most 8 delegations below the root list, plus the holder's own.
 pub const MAX_STEPS: usize = 10;
 pub const MAX_BUNDLE: usize = 64 * 1024;
 

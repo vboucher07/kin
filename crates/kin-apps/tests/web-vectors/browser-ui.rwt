@@ -1,4 +1,4 @@
-# The kind of tree a browser draws its own interface with (docs/rtr-web.md §8): tabs, an
+# The kind of tree a browser draws its own interface with: tabs, an
 # address bar and a host surface for page content.
 page "Browser"
   style bar

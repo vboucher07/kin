@@ -1,4 +1,4 @@
-//! Serial framing (docs/milestone-hw.md §2): packets over a byte stream that can lose or
+//! Serial framing: packets over a byte stream that can lose or
 //! corrupt bytes (UART, USB CDC, a radio modem's serial port).
 //!
 //! A frame on the wire is `COBS(packet ‖ crc16 LE) ‖ 0x00`:

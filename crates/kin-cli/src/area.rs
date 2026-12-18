@@ -1,4 +1,4 @@
-//! Areas and the DHT on the command line (docs/milestone-5.md §2–4, M5 step 5):
+//! Areas and the DHT on the command line:
 //!
 //! - `kin area new KEYFILE`: a new area key (a 32-byte seed, mode 0600, like an identity);
 //!   prints the area ID. The key stays on one machine; boundaries get certificates.
@@ -6,7 +6,7 @@
 //!   with public key NODEKEY (`kin id show`) a boundary of the area, for `N` days (default 365),
 //!   written as hex to FILE (default `area.cert`), for the node's `area-cert` line.
 //! - `kin area pq KEYFILE NODEKEY... [--days N] [--out FILE]`: the area's post-quantum
-//!   certificate (docs/milestone-5.5.md §2.7): a pq-area record, signed with the area key's
+//!   certificate: a pq-area record, signed with the area key's
 //!   Ed25519 and ML-DSA-65 keys, listing the boundaries (1–32), for `N` days (default 365),
 //!   written as hex to FILE (default `area.pq`), for each listed boundary's `area-pq` line.
 //!   Issue it again when the boundaries change.
@@ -31,7 +31,7 @@ use kin_std::iface::netkey::NetKey;
 
 use crate::{Opts, Result, hex, human_rate, parse_addr};
 
-/// Default certificate lifetime (docs/milestone-5.md §2.2: one year).
+/// Default certificate lifetime (one year).
 const DEFAULT_DAYS: u64 = 365;
 
 pub(crate) fn run(o: &Opts, args: &[&str]) -> Result<()> {

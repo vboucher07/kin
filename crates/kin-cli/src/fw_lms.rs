@@ -1,6 +1,6 @@
-//! The owner's LMS signer for hybrid firmware manifests (`kin_net::fw`, docs/milestone-5.5.md
-//! §2.7). LMS is stateful: each of its 32 768 one-time keys may sign once, and signing twice with
-//! one of them lets anyone forge signatures. So the state file is the key:
+//! The owner's LMS signer for hybrid firmware manifests (`kin_net::fw`). LMS is stateful: each of
+//! its 32 768 one-time keys may sign once, and signing twice with one of them lets anyone forge
+//! signatures. So the state file is the key:
 //!
 //! - `<identity>.fw-lms` (mode 0600): the signer's state (which one-time key is next, and the
 //!   secret seed) ‖ its public key. Made on first use, 8 s or so.

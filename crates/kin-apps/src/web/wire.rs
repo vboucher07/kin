@@ -1,4 +1,4 @@
-//! Low-level pieces of the RWP encoding (docs/rtr-web-page-spec.md §2): LEB128 varints, the
+//! Low-level pieces of the RWP encoding: LEB128 varints, the
 //! string table, and fields.
 
 use std::collections::HashMap;

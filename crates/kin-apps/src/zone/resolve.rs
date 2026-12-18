@@ -1,4 +1,4 @@
-//! Resolution rules for global names (docs/naming.md §2, §4, §5.1–5.2): what an input means,
+//! Resolution rules for global names: what an input means,
 //! the walk down the grants from the root list, what a key change means for a pin, numbers,
 //! and the display line. Sans-I/O: [`Walk`] says which zone to ask for which label; the caller
 //! asks (`kin_web::zone`) and feeds the answer back.
@@ -9,8 +9,8 @@ use super::root::RootList;
 use crate::web::base32_decode;
 use crate::web::names::{Hint, site_id};
 
-/// Well-known services (§4.1, §8 Q3). A label equal to one of these is reserved in every zone:
-/// registries don't grant it, and `web.amazon.us` names `amazon.us`'s web service.
+/// Well-known services. A label equal to one of these is reserved in every zone: registries don't
+/// grant it, and `web.amazon.us` names `amazon.us`'s web service.
 pub const SERVICES: &[&str] = &[
     "web",
     "mail",
@@ -23,10 +23,10 @@ pub const SERVICES: &[&str] = &[
     "emergency",
 ];
 
-/// Top-level names that never resolve globally (§1).
+/// Top-level names that never resolve globally.
 pub const RESERVED: &[&str] = &["home", "test", "example", "invalid", "localhost"];
 
-/// Short numbers that ask the area for its `emergency` service instead of resolving (§4.4–4.5).
+/// Short numbers that ask the area for its `emergency` service instead of resolving.
 pub const EMERGENCY_NUMBERS: &[&str] = &["911", "112", "999", "000", "110", "119"];
 
 /// The `kin.web` path at which a zone's serving nodes answer for one label's grant.
@@ -41,7 +41,7 @@ pub fn is_service(label: &str) -> bool {
     SERVICES.contains(&label)
 }
 
-/// What a typed name means (§2.1).
+/// What a typed name means.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Input {
     /// Under a zone of the root list: resolved through grants. Normalised.
@@ -54,18 +54,18 @@ pub enum Input {
     Site([u8; 32], String),
     /// A petname or contact, with the labels left of it.
     Petname(String, String),
-    /// `user@host`: an account on the host's service for the app (§4.2).
+    /// `user@host`: an account on the host's service for the app.
     Account { user: String, host: Box<Input> },
     /// One word that is no petname: never resolved globally; the app offers [`word_choices`].
     Word(String),
     /// Has a dot, and its top-level name isn't in the root list: a DNS domain with an `_kin`
-    /// record, while DNS exists (§8 Q1).
+    /// record, while DNS exists.
     Dns(String),
     /// Not a name (the reason).
     Invalid(LabelError),
 }
 
-/// Classifies typed input (§2.1). `is_petname` says whether one label is a petname or contact.
+/// Classifies typed input. `is_petname` says whether one label is a petname or contact.
 pub fn classify_input(s: &str, root: &RootList, is_petname: impl Fn(&str) -> bool) -> Input {
     let s = s.trim();
     if let Some((user, host)) = s.rsplit_once('@')
@@ -111,8 +111,8 @@ pub fn classify_input(s: &str, root: &RootList, is_petname: impl Fn(&str) -> boo
     }
 }
 
-/// The choices for a single word (§2.3), in order: visited names whose holder's label is the
-/// word, then the word under the home country, then under each generic zone.
+/// The choices for a single word, in order: visited names whose holder's label is the word, then
+/// the word under the home country, then under each generic zone.
 pub fn word_choices(
     word: &str,
     country: Option<&str>,
@@ -256,8 +256,8 @@ impl Walk {
         }
     }
 
-    /// What to ask next. A service label (§4.1) is never asked for: it and the labels left of it
-    /// are the holder's.
+    /// What to ask next. A service label is never asked for: it and the labels left of it are the
+    /// holder's.
     pub fn next(&self) -> Next {
         match self.rest.last() {
             Some(l) if !is_service(l) => Next::Ask {
@@ -270,10 +270,10 @@ impl Walk {
         }
     }
 
-    /// Feeds the zone's answer to the last [`Next::Ask`]: its proven grant, or `None` when the
-    /// zone has no grant for the label (the label is then the holder's own). `pinned` is the
-    /// site ID the user pinned for the name being granted, if any (§5.1: a pinned grant past its
-    /// expiry is accepted with a note).
+    /// Feeds the zone's answer to the last [`Next::Ask`]: its proven grant, or `None` when the zone
+    /// has no grant for the label (the label is then the holder's own). `pinned` is the site ID the
+    /// user pinned for the name being granted, if any (a pinned grant past its expiry is accepted
+    /// with a note).
     pub fn feed(
         &mut self,
         answer: Option<&Proven>,
@@ -312,7 +312,7 @@ impl Walk {
     }
 }
 
-/// What a pinned name now resolving to another key means (§5.2).
+/// What a pinned name now resolving to another key means.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Trust {
     /// Never seen: pin it.
@@ -343,7 +343,7 @@ pub fn trust(pinned: Option<[u8; 32]>, holder: &[u8; 32], grant: Option<&Grant>)
     }
 }
 
-/// The display line of §2.2: `amazon.us · granted by .us`.
+/// The display line: `amazon.us · granted by .us`.
 pub fn display(f: &Found) -> String {
     let held = &f.held;
     let by = if f.granted_by.is_empty() {
@@ -358,10 +358,10 @@ pub fn display(f: &Found) -> String {
     }
 }
 
-/// What a dialled number means (§4.5).
+/// What a dialled number means.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Dial {
-    /// Ask the area for its `emergency` service (§4.4).
+    /// Ask the area for its `emergency` service.
     Emergency,
     /// The names to resolve, in order (several when a dialling code has several zones).
     Names(Vec<String>),
@@ -404,14 +404,14 @@ pub fn resolve_dial(input: &str, home: &str, root: &RootList) -> Dial {
     Dial::Invalid("no zone for this dialling code")
 }
 
-/// Whether a label is a number (§4.5).
+/// Whether a label is a number.
 pub fn is_number(label: &str) -> bool {
     (3..=15).contains(&label.len()) && label.bytes().all(|b| b.is_ascii_digit())
 }
 
-/// Whether a registry may grant `label` (§4.1, §5.3): a normalised label, not a reserved service
-/// name, and in a `tel` zone a number. Look-alike refusal needs the zone's other labels, so the
-/// registry checks it ([`super::label::skeleton`]).
+/// Whether a registry may grant `label`: a normalised label, not a reserved service name, and in a
+/// `tel` zone a number. Look-alike refusal needs the zone's other labels, so the registry checks it
+/// ([`super::label::skeleton`]).
 pub fn grantable(zone: &str, label: &str) -> Result<(), String> {
     if normalize_label(label).ok().as_deref() != Some(label) {
         return Err(format!("{label:?} is not a normalised label"));

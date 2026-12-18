@@ -1,4 +1,4 @@
-//! Test vectors of docs/rtr-web-page-spec.md: each `web-vectors/<name>.rwt` must compile to
+//! Test vectors of the page format: each `web-vectors/<name>.rwt` must compile to
 //! exactly the bytes of `<name>.rwp`, which must decode back to the same document and validate.
 //! `UPDATE_VECTORS=1 cargo test -p kin-apps --test web_vectors` rewrites the `.rwp` files (then
 //! review the diff: a change in bytes is a format change).
@@ -91,7 +91,7 @@ fn patch_vector() {
 
 #[test]
 fn minimal_bytes_match_the_spec() {
-    // The annotated example in the spec, §2.6.
+    // The annotated example of the page format.
     let want = "525750000000030548656c6c6f0748656c6c6f2c2005776f726c640166000001000105000220010e010020020e02380100";
     let got: String = std::fs::read(dir().join("minimal.rwp"))
         .unwrap()

@@ -1,4 +1,4 @@
-//! Areas and the retirust backbone (docs/milestone-5.md §2, §4; steps 1–2), on the N-node
+//! Areas and the Kin backbone (steps 1–2), on the N-node
 //! simulator: scoped flooding, `kin.area` announces and area IDs, backbone routes per area,
 //! initiations routed by area ID, global announces, and certificate checks.
 
@@ -234,7 +234,7 @@ fn session_to_a_boundary_destination_by_area() {
         assert_eq!(m.nodes[r].announces().count(), 0);
     }
     // The initiation crossed the backbone hop-sealed to R2, carrying the area flag and B's area ID
-    // inside the envelope (M5.5 §2.6).
+    // inside the envelope.
     let r2_sk = node_id(R2).x25519_secret();
     let r2_pk = kin_crypto::x25519::x25519_base(&r2_sk);
     let mut plain = [0u8; 512];
@@ -414,7 +414,7 @@ fn bb_link_depth(depth: u8) -> IfaceParams {
     }
 }
 
-/// Three-tier hierarchical locations (docs/milestone-5.5.md §9):
+/// Three-tier hierarchical locations:
 /// - Region 1 (`1`): `REG1` — `P11` (`1.1`) — {`L111` (`1.1.1`) — `E111`, `L112` (`1.1.2`) — `E112`},
 ///   and `P12` (`1.2`) — `L121` (`1.2.1`) — `E121`.
 /// - Region 2 (`2`): `REG2` — `P21` (`2.1`) — `L211` (`2.1.1`) — `E211`.
@@ -684,7 +684,7 @@ fn hierarchical_location_dht_lookup_across_regions() {
     m.transfer(E111, sa, E211, sb, 8_000);
 }
 
-/// SCION-like signed path segments (docs/milestone-5.5.md §9, `m55-signed-paths`):
+/// SCION-like signed path segments:
 /// - Sender chooses a cheaper valid signed path (`1 -> 3 -> 2`) over a more expensive direct
 ///   backbone path (`1 -> 2`), and traffic flows through `REG3`.
 /// - Out-of-policy segments (`NO_TRANSIT`, `SAME_REGION`, `CUSTOMER_ONLY`) are never selected.

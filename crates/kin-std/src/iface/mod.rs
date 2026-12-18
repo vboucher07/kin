@@ -1,4 +1,4 @@
-//! Network interfaces of a node (docs/milestone-3.md §1): their configuration, the config
+//! Network interfaces of a node: their configuration, the config
 //! file that lists them, and their link rate and routing cost.
 //!
 //! An interface is one way of reaching peers: a UDP socket (broadcast and/or static peers) or
@@ -18,16 +18,16 @@
 //! iface cafe udp bind=10.0.0.5:4243 relay=off
 //! ```
 //! - `identity PATH`: the identity seed file (a command line `--identity` wins).
-//! - `relay on|off`: whether this node forwards for others (used from M3 step 4; default on).
+//! - `relay on|off`: whether this node forwards for others (default on).
 //! - `trace on|off`: whether this node answers `kin trace` probes, as a relay and as a session's
-//!   far end (default on; docs/milestone-4.5.md §3).
+//!   far end (default on).
 //! - `iface NAME udp|tcp|serial key=value...`, keys:
 //!   - udp: `bind=ADDR:PORT` (required), `broadcast=on|off|IPv4` (default on: the limited
 //!     broadcast address on the bound port; an IPv4 address picks a subnet broadcast address),
 //!     `peer=ADDR:PORT` or `peer=HOST:PORT` (repeatable: broadcasts are also unicast to it; a
 //!     host name is resolved when the endpoint starts, every 5 minutes, and when a session
 //!     starts repairing its path), `keepalive=SECONDS|off` (default 25: an echo request to
-//!     every peer that often, so a NAT on the way keeps its mapping open; docs/milestone-4.md
+//!     every peer that often, so a NAT on the way keeps its mapping open;
 //!     Q6), `discover=on|off` (default on: LAN discovery, [`discover`]; peers found on the
 //!     LAN become peers of the interface while their beacons keep coming).
 //!   - tcp: `listen=ADDR:PORT` and/or `connect=HOST:PORT` (repeatable; reconnects forever).
@@ -37,7 +37,7 @@
 //!     default: the speed of the NIC behind the default route, 10G on loopback),
 //!     `cost=` routing cost (default from the rate, [`default_cost`]), `relay=on|off`,
 //!     `relay-share=` percentage of the rate for relayed sessions (0–100; default 100 at
-//!     10 Mbit/s and up, 10 below; docs/milestone-3.md §5.1), `relay-policy=cap|share|own-first`
+//!     10 Mbit/s and up, 10 below), `relay-policy=cap|share|own-first`
 //!     (how the share applies: `cap` = at most that much even when idle (default); `share` =
 //!     that much guaranteed, plus whatever this node's own traffic leaves idle; `own-first` =
 //!     `share` with 0 %: own traffic first, all the rest relayed), `mtu=` largest packet the
@@ -48,19 +48,19 @@
 //!     acks too), since shares are shares of it.
 //!   - both: `key-file=PATH`, a network key ([`netkey`]): only nodes with the same key
 //!     can announce, request paths or start sessions over the interface (or through it, as
-//!     a relay). On udp every datagram carries the MAC (docs/milestone-4.5.md §7).
+//!     a relay). On udp every datagram carries the MAC.
 //!
-//!   - all: `area=NAME|backbone` (docs/milestone-5.md §2.1): the interface is in the area
+//!   - all: `area=NAME|backbone`: the interface is in the area
 //!     NAME (a local label: interfaces with the same NAME are one flooding domain; no
 //!     `area=`: the implicit area, today's flat network) or on the backbone (only area
 //!     announces flood there). At most 254 area names.
-//!   - all: `arq=on|off` (default off; docs/milestone-5.5.md §5.2): hop recovery. Frames to
+//!   - all: `arq=on|off` (default off): hop recovery. Frames to
 //!     neighbours are numbered, acknowledged and resent once if lost, so loss on a lossy hop
 //!     doesn't add up over several. For lossy radio and serial links (a 10 % hop); it costs
-//!     ~2 % on a clean one. The neighbour needs a build that knows it (M5.5 step 5), not the
+//!     ~2 % on a clean one. The neighbour needs a build that knows it, not the
 //!     option: receiving is always on.
 //!
-//! Areas and the DHT (docs/milestone-5.md §2–4, M5 step 5):
+//! Areas and the DHT:
 //! - `area-cert PATH`: this node is a boundary of the certificate's area (`kin area cert`).
 //!   Needs a backbone interface and an area interface.
 //! - `area-hint ADDR:PORT`: the public address other boundaries may open a direct backbone
@@ -74,24 +74,24 @@
 //! - `global APP` (repeatable): destinations named APP are global (published in the DHT by
 //!   the area's boundary); `global *` makes every destination global.
 //! - `address-v2 on|off` (default off): version-2 addresses, which also hash this node's
-//!   post-quantum keys (docs/milestone-5.5.md §2.7). Every address of the node changes, so
+//!   post-quantum keys. Every address of the node changes, so
 //!   peers need the new ones (`kin id` prints them).
 //! - `announce-chain on|off` (default: as `address-v2`): hash-chain tokens in the announces of
 //!   version-2 destinations, so a quantum computer that forges Ed25519 still can't announce a
-//!   newer sequence for them (docs/milestone-5.5.md §2.7). Sequences become 8 s slots.
+//!   newer sequence for them. Sequences become 8 s slots.
 //! - `pq-auth on|off` (default off): as initiator, also authenticate with ML-KEM where the
 //!   destination accepts it, so a responder sees our post-quantum ID (`pk:pq_id` in its allow
 //!   files). The initiation grows to ~2.5 KB and carries no early data.
 //! - `area-pq PATH`: the area's post-quantum certificate (`kin area pq`), on a boundary it
 //!   lists: published in the DHT, and the area announce then requires a post-quantum record of
-//!   each of the area's global destinations (docs/milestone-5.5.md §2.7).
+//!   each of the area's global destinations.
 //! - `pq-records off|on|require` (default on): what a node running a DHT node asks of the
 //!   post-quantum records of the destinations it resolves: `on` checks a locator against them
 //!   when there are any (and requires them where the area does), `require` refuses every
 //!   destination without one.
 //! - `emergency TOWN-NAME`: this node tells its area that calls for help go to that town
-//!   zone's `emergency` service (`kin emergency`; docs/naming.md §4.4). Usually on boundaries.
-//! - `names on`: this node resolves global names for its area (`kin.names`, naming.md §5.9),
+//!   zone's `emergency` service (`kin emergency`). Usually on boundaries.
+//! - `names on`: this node resolves global names for its area (`kin.names`),
 //!   caching grants and records, so clients' lookups don't reach the registries. Usually on
 //!   boundaries; needs a root list installed for the user the daemon runs as.
 //!
@@ -109,7 +109,7 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::time::Duration;
 
-/// Default NAT keepalive of a UDP interface's peers (docs/milestone-4.md Q6): UDP mappings
+/// Default NAT keepalive of a UDP interface's peers: UDP mappings
 /// often expire after 30 s.
 pub const DEFAULT_KEEPALIVE: Duration = Duration::from_secs(25);
 
@@ -141,7 +141,7 @@ pub enum IfaceKind {
         /// How often to send every peer an echo request (NAT keepalive, and our public
         /// address from the reply); `None`: never.
         keepalive: Option<Duration>,
-        /// LAN discovery (docs/milestone-4.5.md §4): beacons to and from the discovery
+        /// LAN discovery: beacons to and from the discovery
         /// group on this UDP port ([`discover::PORT`]); `None`: off.
         discover: Option<u16>,
     },
@@ -186,7 +186,7 @@ pub struct IfaceConfig {
     pub rate: Option<u64>,
     /// Routing cost; `None` derives it from the rate ([`default_cost`]).
     pub cost: Option<u32>,
-    /// Whether the node relays others' traffic over this interface (M3 step 4).
+    /// Whether the node relays others' traffic over this interface.
     pub relay: bool,
     /// Percentage of the rate for relayed sessions; `None`: 100 at 10 Mbit/s and up, 10
     /// below (0 with `own-first`).
@@ -199,7 +199,7 @@ pub struct IfaceConfig {
     pub key_file: Option<PathBuf>,
     /// The area (`area=`): `None` is the implicit area 0.
     pub area: Option<IfaceArea>,
-    /// Hop recovery (`arq=on`, docs/milestone-5.5.md §5.2): frames to neighbours are numbered,
+    /// Hop recovery (`arq=on`): frames to neighbours are numbered,
     /// acknowledged and resent once if lost. For lossy radio and serial links.
     pub arq: bool,
 }
@@ -328,9 +328,9 @@ pub struct NetConfig {
     /// `pq-records off|on|require` ([`kin_net::node::NodeConfig::pq_records`]).
     pub pq_records: Option<kin_net::node::PqRecords>,
     /// `emergency <TOWN NAME>`: tell this area which town zone's `emergency` service answers
-    /// calls for help here (docs/naming.md §4.4); usually on boundaries.
+    /// calls for help here; usually on boundaries.
     pub emergency: Option<String>,
-    /// `names on`: serve `kin.names` for the area (naming.md §5.9).
+    /// `names on`: serve `kin.names` for the area.
     pub names: bool,
 }
 
@@ -751,8 +751,8 @@ pub fn parse_rate(s: &str) -> Option<u64> {
     num.parse::<u64>().ok()?.checked_mul(mul).filter(|&r| r > 0)
 }
 
-/// Default routing cost of a link of `rate` bit/s: `1 + ⌊100 Mbit/s ÷ rate⌋` (milestone-3.md
-/// §5.1): 1 Gbit/s costs 1, 100 Mbit/s 2, 1 Mbit/s 101, 5 kbit/s 20 001.
+/// Default routing cost of a link of `rate` bit/s: `1 + ⌊100 Mbit/s ÷ rate⌋`:
+/// 1 Gbit/s costs 1, 100 Mbit/s 2, 1 Mbit/s 101, 5 kbit/s 20 001.
 pub fn default_cost(rate: u64) -> u32 {
     u32::try_from(1 + 100_000_000 / rate.max(1)).unwrap_or(u32::MAX)
 }

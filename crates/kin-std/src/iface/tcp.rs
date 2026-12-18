@@ -12,8 +12,8 @@
 //!   full UDP send buffer would: the sessions' congestion control sees the loss, and a slow TCP
 //!   link never blocks a node thread.
 //!
-//! At most [`MAX_CONNS`] connections per interface, so at most that many writers (milestone
-//! 3.5 §4, stress finding B6): when full, a new one replaces the oldest that sent only junk
+//! At most [`MAX_CONNS`] connections per interface, so at most that many writers: when
+//! full, a new one replaces the oldest that sent only junk
 //! (no valid frame: a packet with a known type, or with a network key a valid MAC), else the
 //! oldest that sent nothing yet, else the valid one idle longest. A connection that sends bytes but no valid frame within [`FIRST_FRAME`] is
 //! closed; one that sends nothing stays (a client may only listen for announces).

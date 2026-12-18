@@ -10,7 +10,7 @@ Site records, site IDs, hints and the `kin.web` protocol are implemented in `cra
 
 ## 1. Encodings
 
-- **Fields** are `id:varint len:varint value[len]`, the encoding of `kin.web` headers (rtr-web-spec §2):
+- **Fields** are `id:varint len:varint value[len]`, the encoding of `kin.web` headers:
   unknown ids are skipped, an integer field holds one minimal varint, a key or hash field 32 bytes, text
   UTF-8. Varints here are LEB128 (7 bits a byte, least significant first, minimal), as in `kin.web`.
 - **A signed object** is `magic[4] ‖ version:varint (0) ‖ len:varint ‖ body[len] ‖ sig[64]`, where `body` is
@@ -95,7 +95,7 @@ What a client that pinned the previous holder does is decided by the grant:
 | Kind | Issued when | A client that pinned `previous` |
 |---|---|---|
 | 0 new | first grant, or a renewal to the same key | — |
-| 1 handover | the holder signed over to a new key: the rotation signature of rtr-web-spec §8 (Ed25519 by the old key over `"kin.site.rotate\0" ‖ new key`) | follows, updates the pin |
+| 1 handover | the holder signed over to a new key: the site record's rotation signature (Ed25519 by the old key over `"kin.site.rotate\0" ‖ new key`) | follows, updates the pin |
 | 2 recovered | the recovery key asked, and the delay passed without a cancel | follows, updates the pin, tells the user |
 | 3 reassigned | the name lapsed more than 90 days ago, or the registry decided | warns, doesn't load |
 
@@ -113,7 +113,7 @@ Because requests are logged, a pending recovery is public for its whole delay.
 ## 6. Resolving
 
 1. **The root list** (§8) gives the top-level zone's key and hints. A name whose top-level label isn't in it
-   is not global: a `_kin` DNS domain (rtr-web-spec §8.3) while DNS exists.
+   is not global: a `_kin` DNS domain while DNS exists.
 2. **Walk down**: with the current zone `Z` (key `K`, hints `H`) and the next label `L` to its left, unless `L`
    is a service name, get `K`'s site record (from `H`, the cache, or the DHT), check it claims `Z` (`Z` among
    its `domain` fields), and ask its serving nodes (the record's own label) `get /.grant/<L in DNS
@@ -123,7 +123,7 @@ Because requests are logged, a pending recovery is public for its whole delay.
    unless the user pinned its holder for that name (then accepted, with a note). At most 8 grants.
 4. **The holder** `K` holds `Z`. Its site record must claim `Z`. The pin for `Z` is checked as in §5; a new
    name is pinned.
-5. **The service**: walk the record's labels (rtr-web-spec §8.4) for `<service>.<own labels>`, then for
+5. **The service**: walk the site record's labels for `<service>.<own labels>`, then for
    `<own labels>`.
 
 A client may cache proven grants while current, and use them without asking (a cut-off place keeps
@@ -191,7 +191,7 @@ key that wants the name, which signs the claim), `4 recovery` (optional), `5 tim
 (0 DNS, 1 number) and `7 code` (text, numbers only). The registry acts on a claim whose time is within a day
 before or an hour after its clock:
 - **DNS**: the TXT records at `_kin.<label>.<zone>` (the DNS spelling) include one that names the holder's
-  site (`kin1 site=<site ID>`, rtr-web-spec §8.3).
+  site (`kin1 site=<site ID>`).
 - **Number**: the label is a number. A claim without a code makes the registry send one to the number;
   the code is `BLAKE2s("kin.zone.code\0" ‖ zone seed ‖ len‖zone ‖ len‖label ‖ len‖holder ‖ window (u64
   LE))`, its first 4 bytes as a little-endian u32 modulo 10⁶, six digits, where `window = time / 900` and
@@ -234,7 +234,7 @@ more: it can't forge an answer.
 
 ## 15. Display names and renames
 
-Two optional fields of a site record (rtr-web-spec §8.2):
+Two optional fields of a site record:
 
 | Id | Field | |
 |---|---|---|

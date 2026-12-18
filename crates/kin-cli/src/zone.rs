@@ -1,4 +1,4 @@
-//! Global names (docs/naming.md): running a zone's registry, signing root lists, resolving.
+//! Global names: running a zone's registry, signing root lists, resolving.
 //!
 //! ```text
 //! kin zone init <DIR> <ZONE> --key <KEYFILE>        a registry for ZONE (`ca`, `qc.ca`); the key is
@@ -11,9 +11,9 @@
 //! kin zone scripts <DIR> [SCRIPT...]                show or set the scripts the zone grants
 //!                                                   (latin, cyrillic, greek, han, …; default latin)
 //!
-//! Claims by proof of control (naming.md §8 Q1, §4.5), signed by the key that wants the name
-//! (DNS claims are checked with the resolver in `<DIR>/dns`, IP:PORT, else the system's):
-//! kin zone claim-sign <NAME> --key KEYFILE --dns [--recovery KEY] [--out FILE]
+//! Claims by proof of control, signed by the key that wants the name (DNS claims are checked with
+//! the resolver in `<DIR>/dns`, IP:PORT, else the system's): kin zone claim-sign <NAME> --key
+//! KEYFILE --dns [--recovery KEY] [--out FILE]
 //!                       the DNS name's `_kin` TXT record must name the key's site
 //! kin zone claim-sign <NUMBER.tel.ZONE> --key KEYFILE --number [--code CODE] [--out FILE]
 //!                       without --code: asks the registry to send a code to the number
@@ -22,8 +22,7 @@
 //! out through `<DIR>/send-code` (an executable the operator provides: `send-code ZONE NUMBER
 //! CODE`), or are printed for the operator to send by hand.
 //!
-//! Watching the logs (§5.5):
-//! kin zone watch <ZONE> [LABEL...]                  the zone's whole log, checked against its
+//! Watching the logs: kin zone watch <ZONE> [LABEL...] the zone's whole log, checked against its
 //!                                                   signed head and the head kept; its grants
 //! kin zone heads                                    the heads kept, and forks seen
 //!
@@ -32,15 +31,15 @@
 //! kin zone cancel-sign <NAME> --key HOLDERKEYFILE [--out FILE]
 //!
 //! kin zone key <KEYFILE>                          its public key (for `keyholder` and `zone` lines)
-//! kin zone root <SPEC> --out FILE                   a root list (naming.md §5.6), unsigned
+//! kin zone root <SPEC> --out FILE                   a root list, unsigned
 //! kin zone root-sign <FILE> --key KEYFILE           adds this keyholder's signature
 //! kin zone root-show <FILE>
 //! kin zone install-root <FILE>                      trust it: ~/.config/kin/root.rtl (an update must
 //!                                                   be signed by k of the installed list's keyholders)
 //!
-//! kin resolve <NAME> [--service S]                  §2.1 input rules, the grants, the holder's site
-//! rtr dial <DIGITS> [--home tel.ca] [--names-only]  §4.5: the names, each resolved for `call`
-//! rtr emergency                                     §4.4: who answers calls for help here
+//! kin resolve <NAME> [--service S]                  the input rules, the grants, the holder's site
+//! kin dial <DIGITS> [--home tel.ca] [--names-only]  the names, each resolved for `call`
+//! kin emergency                                     who answers calls for help here
 //! ```
 //!
 //! A registry's directory holds `zone` (its name), `log` (every signed entry, each preceded by
@@ -630,7 +629,7 @@ pub fn send(o: &crate::Opts, args: &[&str]) -> Result<()> {
 
 /// `kin zone watch <ZONE> [LABEL...]`: reads a zone's whole log, checks it against the signed
 /// head (and the head kept from earlier lookups or watches), and lists its grants: what a
-/// holder or a monitor runs to see every grant of their names (naming.md §5.5).
+/// holder or a monitor runs to see every grant of their names.
 pub fn watch(o: &crate::Opts, args: &[&str]) -> Result<()> {
     let (zone, labels) = args
         .split_first()
@@ -1202,7 +1201,7 @@ mod tests {
             Store::in_dir(&conf)
         };
 
-        // The area's boundary resolves for its clients (§5.9).
+        // The area's boundary resolves for its clients.
         let (store, bstore) = (store_in("client"), store_in("boundary"));
         let root = store.root_list().unwrap();
         let lo = |e: &Endpoint| std::net::SocketAddr::from(([127, 0, 0, 1], e.local_addr().port()));
@@ -1253,7 +1252,7 @@ mod tests {
         };
         assert_eq!(site, site_id(&mo_pk));
 
-        // Claims (§8 Q1): example.ca's DNS `_kin` record names the claimant's site.
+        // Claims: example.ca's DNS `_kin` record names the claimant's site.
         let claimant = tmp.join("claimant.key");
         let cseed = kin_std::identity_file::load_or_create(&claimant).unwrap();
         let cpk = SigningKey::from_seed(&cseed).public_key();
@@ -1357,8 +1356,8 @@ mod tests {
             assert_eq!(reg.get("5145551234").unwrap().holder, cpk);
         }
 
-        // Gossip (§5.5): the log grew (the claim), so the next fresh grant comes with a larger
-        // head, joined to the kept one by a consistency proof through the boundary.
+        // Gossip: the log grew (the claim), so the next fresh grant comes with a larger head,
+        // joined to the kept one by a consistency proof through the boundary.
         let kept = store.kept_head(&ca_pk).unwrap().size;
         let _ = std::fs::remove_dir_all(tmp.join("client/grants"));
         let _ = std::fs::remove_dir_all(tmp.join("boundary/grants"));

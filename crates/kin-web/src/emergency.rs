@@ -1,4 +1,4 @@
-//! Calling for help (docs/naming.md §4.4): the one lookup that depends on where you are.
+//! Calling for help: the one lookup that depends on where you are.
 //!
 //! A node configured with `emergency <TOWN NAME>` (usually a boundary) serves the area-local
 //! destination [`SERVICE_EMERGENCY`]: any message on a session to it is answered with the town's
@@ -20,7 +20,7 @@ use crate::names::{Resolved, Store};
 
 /// The area-local destination that says which town answers calls for help here.
 pub const SERVICE_EMERGENCY: &str = "kin.emergency";
-/// The service a town's site serves calls for help with (naming.md §4.1).
+/// The service a town's site serves calls for help with.
 pub const SERVICE: &str = "emergency";
 const WAIT: Duration = Duration::from_secs(5);
 const TRIED: usize = 3;

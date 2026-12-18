@@ -1,4 +1,4 @@
-//! Areas and the DHT through `kin-std` (docs/milestone-5.md, M5 step 5): endpoints on
+//! Areas and the DHT through `kin-std`: endpoints on
 //! loopback configured like the daemon's config file (`area=`, `area-cert`, `global`), two
 //! areas joined by a backbone link between their boundaries.
 //!

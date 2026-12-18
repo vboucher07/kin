@@ -1,4 +1,4 @@
-//! Hop-local encryption of handshake initiations (docs/milestone-5.5.md §2.6): hides the
+//! Hop-local encryption of handshake initiations: hides the
 //! clear-text destination address, area ID, reverse label and suite from passive eavesdroppers on
 //! the access link (and any transit hop whose X25519 public key is known).
 //!

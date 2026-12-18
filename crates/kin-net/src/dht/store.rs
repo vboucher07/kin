@@ -1,6 +1,6 @@
-//! The record store of a DHT node (docs/milestone-5.md §3.2): lifetimes, the newest-sequence rule,
+//! The record store of a DHT node: lifetimes, the newest-sequence rule,
 //! at most 4 locator entries (the most recently published), 1 KiB per record (8 KiB for the
-//! post-quantum kinds, received in parts: docs/milestone-5.5.md §2.7), a record cap, and a
+//! post-quantum kinds, received in parts), a record cap, and a
 //! per-publisher allowance per hour.
 
 use alloc::collections::BTreeMap;

@@ -1,4 +1,4 @@
-//! `rtv`: the retirust video app (docs/milestone-2.md §9). An eframe/egui window playing with
+//! `kintv`: the Kin video app. An eframe/egui window playing with
 //! libmpv from four sources: a remote node's files (`kintv.files`, served by
 //! `kin serve-files`), local files, a Jellyfin library reached through a node's
 //! `kin.forward`, and live `kin pipe` streams.

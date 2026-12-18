@@ -1,4 +1,4 @@
-//! The `kin.http` client: HTTP/1.0 over a retirust stream (docs/rtr-web.md §2).
+//! The `kin.http` client: HTTP/1.0 over a Kin stream.
 
 use std::io::{self, Read, Write};
 

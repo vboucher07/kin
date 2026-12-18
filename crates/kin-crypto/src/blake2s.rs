@@ -1,7 +1,7 @@
 //! BLAKE2s (RFC 7693), unkeyed and keyed, with any digest length from 1 to 32 bytes.
 //!
 //! BLAKE2s works on 32-bit words only (add, xor, rotate), so it runs well on Cortex-M0+, which
-//! has no 64-bit arithmetic. It is the hash of the retirust suite: addresses, the Noise
+//! has no 64-bit arithmetic. It is the hash of the Kin suite: addresses, the Noise
 //! handshake hash and, through [`crate::kdf`], every derived key.
 //!
 //! # How it works (RFC 7693 §3)

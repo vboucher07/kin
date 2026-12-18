@@ -1,4 +1,4 @@
-//! Neighbour liveness on links with no signal of their own (docs/milestone-5.5.md §6): plain
+//! Neighbour liveness on links with no signal of their own: plain
 //! UDP, LoRa, serial. TCP and BLE drivers report a closed link themselves
 //! ([`super::Node::neighbour_lost`]); elsewhere a dead neighbour used to be noticed only when
 //! sessions through it timed out.
@@ -28,8 +28,7 @@ pub const MISSES: u8 = 3;
 const PAIR_BYTES: u64 = 64;
 /// Length of a probe or an answer.
 pub const PROBE_LEN: usize = 6;
-/// Length of a first-contact probe or answer carrying the sender's 32-byte X25519 hop key
-/// (docs/milestone-5.5.md §2.6).
+/// Length of a first-contact probe or answer carrying the sender's 32-byte X25519 hop key.
 pub const PROBE_KEY_LEN: usize = PROBE_LEN + 32;
 const KIND_PROBE: u8 = 2;
 const KIND_ANSWER: u8 = 3;
@@ -63,7 +62,7 @@ struct Nb {
     used: bool,
     /// Liveness probing enabled for this entry (false when created solely by [`Liveness::set_hop_key`]).
     watched: bool,
-    /// The neighbour's X25519 public key for hop-sealed initiations (docs/milestone-5.5.md §2.6).
+    /// The neighbour's X25519 public key for hop-sealed initiations.
     x_pub: Option<[u8; 32]>,
     /// True if `x_pub` came from a verified Ed25519 1-hop announce (never overwritten by probes).
     key_verified: bool,
@@ -363,7 +362,7 @@ impl Liveness {
     }
 
     /// The next answer or probe to send at `now`, written into `buf`, optionally exchanging
-    /// `my_x_pub` once per neighbour for hop-sealed initiations (docs/milestone-5.5.md §2.6).
+    /// `my_x_pub` once per neighbour for hop-sealed initiations.
     pub fn poll_with_key(
         &mut self,
         now: Instant,

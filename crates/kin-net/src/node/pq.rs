@@ -1,4 +1,4 @@
-//! Hybrid post-quantum key exchange support for [`super::Node`] (docs/milestone-5.5.md §2.2–2.3):
+//! Hybrid post-quantum key exchange support for [`super::Node`]:
 //!
 //! - Relay pending table for on-demand `KemRequest` / `KemReply` forwarding (`KemRelayTable`).
 //! - Endpoint ML-KEM-768 keypair, peer key cache, outgoing `KemReply` chunk scheduler, initiator

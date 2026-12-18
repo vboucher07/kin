@@ -912,7 +912,7 @@ fn falls_back_to_version_1() {
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
 }
 
-/// M3 step 5: `status` over the socket, `remove_destination` (the op and on disconnect) and
+/// `status` over the socket, `remove_destination` (the op and on disconnect) and
 /// path requests from a daemon client.
 #[test]
 fn status_remove_destination_and_path_requests() {
@@ -1025,8 +1025,8 @@ fn system_config_group_and_directory_modes() {
     cleanup(d);
 }
 
-/// Protocol version 3 (`m55-pq-ids`): a daemon with version-2 addresses gives its apps its
-/// post-quantum ID (`HELLO_OK`) and the initiator's in each incoming connection's info.
+/// Protocol version 3: a daemon with version-2 addresses gives its apps its post-quantum ID
+/// (`HELLO_OK`) and the initiator's in each incoming connection's info.
 #[test]
 fn pq_ids_through_the_daemon() {
     use kin_net::identity::{Identity, NameHash};

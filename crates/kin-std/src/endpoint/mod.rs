@@ -1,4 +1,4 @@
-//! Blocking, thread-safe application API over driver threads (docs/milestone-2.md §6.1), in
+//! Blocking, thread-safe application API over driver threads, in
 //! the style of `std::net`.
 //!
 //! ```no_run
@@ -54,7 +54,7 @@
 //! ([`Cmd::Call`]), so adding one is a method that calls `self.ep.call(shard, |cx| ...)`; new
 //! node events get an arm in `shard::handle_event` that updates [`ConnState`] and notifies.
 //!
-//! # Messages and priorities (docs/milestone-2.md §3–4)
+//! # Messages and priorities
 //!
 //! [`Connection::send_message`] queues a whole message (one unidirectional stream) with a
 //! [`MessageOpts`] urgency and optional deadline; the driver hands queued messages to the node
@@ -147,7 +147,7 @@ pub struct EndpointConfig {
     pub driver: DriverOptions,
     /// Adjusts the node settings before the nodes are created (e.g. timeouts in tests).
     pub configure_node: Option<fn(&mut NodeConfig)>,
-    /// Areas and the DHT (docs/milestone-5.md, the config file's `area-cert`, `dht`, …).
+    /// Areas and the DHT (the config file's `area-cert`, `dht`, …).
     pub area: AreaSetup,
     /// Version-2 addresses for this node's destinations ([`NodeConfig::address_v2`], the config
     /// file's `address-v2`): every address changes. Off by default.
@@ -204,8 +204,8 @@ pub struct AreaSetup {
     /// Checks site records stored in our DHT node (kin.web N7; `rtr` sets kin-web's). Without
     /// it this node's DHT node refuses every site record.
     pub site_check: Option<kin_net::dht::record::SiteCheck>,
-    /// The area's post-quantum certificate, a pq-area record (`area-pq`, docs/milestone-5.5.md
-    /// §2.7), for a boundary listed in it.
+    /// The area's post-quantum certificate, a pq-area record (`area-pq`), for a boundary listed in
+    /// it.
     pub pq_area: Option<Vec<u8>>,
     /// What our DHT node asks of the post-quantum records of the destinations it resolves
     /// (`pq-records`); `None`: the node's default.
@@ -297,7 +297,7 @@ pub struct Announce {
     pub pq_id: Option<PqId>,
 }
 
-/// The state of a [`Connection`]'s path (docs/milestone-4.md §1).
+/// The state of a [`Connection`]'s path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct PathStatus {
     /// The path was lost and the session is looking for another (it closes with
@@ -321,7 +321,7 @@ pub struct ConnectionInfo {
     pub peer_static: Option<[u8; 32]>,
     /// Responder only, when the initiator authenticated with ML-KEM (`pq-auth`): its
     /// post-quantum ID. An allow entry `pk:pq_id` needs it to match; a quantum attacker
-    /// could forge `peer_static` alone (docs/milestone-5.5.md §2.7).
+    /// could forge `peer_static` alone.
     pub peer_pq: Option<PqId>,
     /// The peer's socket address when the session came up.
     pub remote: Option<SocketAddr>,
@@ -1259,8 +1259,8 @@ impl Endpoint {
         })?
     }
 
-    /// The pq-dest records of this node's global destinations, each with its address
-    /// (docs/milestone-5.5.md §2.7): what a node without a DHT node puts through its area's DHT
+    /// The pq-dest records of this node's global destinations, each with its address:
+    /// what a node without a DHT node puts through its area's DHT
     /// gateway. Empty without `address-v2` or an area. Errors: `Unsupported` through a daemon.
     pub fn pq_dest_records(
         &self,
@@ -1305,7 +1305,7 @@ impl Endpoint {
         self.ep.call(0, move |cx| cx.d.node.unpublish_pq_dest(&a))
     }
 
-    /// Makes `dest` global or local (docs/milestone-5.md §2.3): a global destination is
+    /// Makes `dest` global or local: a global destination is
     /// published in the DHT by its area's boundary, so other areas can reach it. Also set by
     /// the config's `global APP` for every destination named APP.
     pub fn set_destination_global(&self, dest: &Destination, global: bool) -> io::Result<()> {
@@ -1681,8 +1681,8 @@ impl Endpoint {
     }
 
     /// Like [`Self::connect`], over a path of at least `min_rate` bit/s (0: any): the cheapest
-    /// route that carries it, and every relay on the way reserves it (docs/milestone-3.md
-    /// §5.1). Fails at once if no known route is fast enough, or with the relay's refusal
+    /// route that carries it, and every relay on the way reserves it.
+    /// Fails at once if no known route is fast enough, or with the relay's refusal
     /// ("no path fast enough", "relay busy").
     pub fn connect_min_rate(
         &self,
@@ -1695,7 +1695,7 @@ impl Endpoint {
 
     /// Like [`Self::connect`], with `data` as a datagram for the destination's application
     /// that goes in the first packet when the destination accepts early data
-    /// ([`kin_net::node::Node::connect_early`], docs/milestone-5.5.md §4), else right after
+    /// ([`kin_net::node::Node::connect_early`]), else right after
     /// the handshake. A request answered at once gets its reply about one round trip after
     /// this call starts. **Only for data that is safe to receive twice** (idempotent, or with
     /// its own deadline or nonce): a recorded first packet can be replayed. Through the daemon,
@@ -1943,8 +1943,7 @@ impl Connection {
                 r => return r,
             }
             // No slot: wait for the connection to change (a stream ending frees one), at most
-            // OPEN_RETRY at a time since freeing a slot doesn't always wake us (milestone 3.5
-            // §6, L4).
+            // OPEN_RETRY at a time since freeing a slot doesn't always wake us (L4).
             let wait = match deadline {
                 None => OPEN_RETRY,
                 Some(d) => match d.checked_duration_since(StdInstant::now()) {
@@ -2220,10 +2219,9 @@ impl Connection {
         })
     }
 
-    /// Sends a trace probe that the `ttl`-th relay on the path answers (the far end if there
-    /// are fewer), and waits up to `timeout` for the answer (`kin trace`,
-    /// docs/milestone-4.5.md §3). `None`: no answer (lost, the node answers no traces, or
-    /// over its 10/s budget).
+    /// Sends a trace probe that the `ttl`-th relay on the path answers (the far end if there are
+    /// fewer), and waits up to `timeout` for the answer (`kin trace`). `None`: no answer (lost, the
+    /// node answers no traces, or over its 10/s budget).
     pub fn trace(&self, ttl: u8, timeout: Duration) -> io::Result<Option<TraceHop>> {
         let end = StdInstant::now() + timeout;
         let probe = self.trace_send(ttl)?;
@@ -2600,7 +2598,7 @@ impl Write for &Stream {
     }
 }
 
-/// How often `host:port` peers are looked up again (docs/milestone-4.md Q6), and sooner after
+/// How often `host:port` peers are looked up again, and sooner after
 /// a failed lookup.
 const RESOLVE_EVERY: Duration = Duration::from_secs(300);
 const RESOLVE_RETRY: Duration = Duration::from_secs(15);
@@ -2634,7 +2632,7 @@ fn address_changed(
         .any(|(p, ip)| before.iter().any(|(q, old)| p == q && old != ip))
 }
 
-/// The peer thread (docs/milestone-4.md Q6):
+/// The peer thread:
 /// - looks up the interfaces' `host:port` peers at start, every [`RESOLVE_EVERY`]
 ///   ([`RESOLVE_RETRY`] after a failure) and when a session starts repairing its path
 ///   ([`EpShared::resolve_now`]), and hands the addresses to every shard;

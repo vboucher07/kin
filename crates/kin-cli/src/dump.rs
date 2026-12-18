@@ -1,4 +1,4 @@
-//! `kin dump <FILE.pcap>`: decodes the retirust packets in a capture (docs/spec/wire.md), one line
+//! `kin dump <FILE.pcap>`: decodes the Kin packets in a capture (docs/spec/wire.md), one line
 //! each: the clear-text headers, announces (signature checked, address derived) and labels.
 //! Encrypted parts are shown only by their length.
 //!
@@ -126,7 +126,7 @@ pub(crate) fn run(rest: &[&str]) -> Result<()> {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Decoding retirust packets
+// Decoding Kin packets
 // ---------------------------------------------------------------------------------------------
 
 fn hex(b: &[u8]) -> String {

@@ -1,4 +1,4 @@
-//! The host side of the WebAssembly capability ABI (docs/rtr-web-wasm-spec.md): what a page's
+//! The host side of the WebAssembly capability ABI: what a page's
 //! module may import, the capability checks, and the decoding of every host call. It is
 //! independent of the WebAssembly runtime: the runtime calls [`Dispatcher::call`] for each
 //! import in module `rtr`, with the module's linear memory behind [`Memory`], and the browser
@@ -41,7 +41,7 @@ pub mod code {
 pub mod on {
     /// The page, as RWP (sent once, first).
     pub const PAGE: u32 = 0;
-    /// A user event on the page: an event payload (rtr-web-spec.md §5.2).
+    /// A user event on the page: an event payload.
     pub const EVENT: u32 = 1;
     /// A frame from the server's live session (kind varint, then payload).
     pub const SERVER: u32 = 2;
@@ -53,7 +53,7 @@ pub mod on {
     pub const DRAW: u32 = 5;
 }
 
-/// A capability (rtr-web.md §6).
+/// A capability.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Capability {
     /// Patch its own page, receive its events, timers, log, randomness: always granted.
@@ -190,7 +190,7 @@ pub enum Trap {
     Arity(&'static str),
 }
 
-/// One drawing command (spec §5). Coordinates are in the canvas's logical pixels.
+/// One drawing command. Coordinates are in the canvas's logical pixels.
 #[derive(Debug, Clone, PartialEq)]
 pub enum DrawOp {
     Clear(u32),
@@ -224,7 +224,7 @@ pub enum DrawOp {
     },
 }
 
-/// Decodes a command list: `op:u8` then little-endian fields (spec §5).
+/// Decodes a command list: `op:u8` then little-endian fields.
 pub fn decode_draw(b: &[u8]) -> Option<Vec<DrawOp>> {
     let mut i = 0;
     let mut out = Vec::new();

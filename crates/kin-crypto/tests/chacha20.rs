@@ -1,4 +1,4 @@
-//! ChaCha20 against RFC 8439 (§2.3.2, §2.4.2, §2.6.2, Appendix A.1, A.2, A.4).
+//! ChaCha20 against RFC 8439 (Appendix A.1, A.2, A.4).
 //!
 //! Byte strings are read from the vendored RFC text; only the small scalar inputs (block
 //! counters, and the §2.3.2/§2.4.2 key and nonce, which the RFC writes inside prose) are typed in.

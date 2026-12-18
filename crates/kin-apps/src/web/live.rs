@@ -1,4 +1,4 @@
-//! Live pages (docs/rtr-web-spec.md §5, docs/rtr-web.md §3.5): the server renders pages from
+//! Live pages: the server renders pages from
 //! its state, and subscribers get patches. A server only writes `render` and `event`
 //! ([`LiveApp`]); [`diff`] turns each new render into the smallest patch it can, and
 //! [`serve_subscription`] runs one subscriber. [`Viewer`] is the client side.
@@ -349,7 +349,7 @@ pub struct Viewer {
 
 impl Viewer {
     /// Applies a server frame. `Ok(true)` if the page changed; an error means the client should
-    /// finish and subscribe again (spec §5.1).
+    /// finish and subscribe again.
     pub fn apply(&mut self, fr: &Frame) -> Result<bool, String> {
         match fr {
             Frame::Page(b) => match Doc::decode(b) {

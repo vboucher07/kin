@@ -1,4 +1,4 @@
-//! The local daemon (docs/milestone-2.md §6.2): one process per machine owns the node, the
+//! The local daemon: one process per machine owns the node, the
 //! identity and the UDP port, and applications use it over a Unix socket with the same API
 //! as an in-process [`Endpoint`].
 //!
@@ -24,10 +24,10 @@
 //!   sessions are closed when it disconnects. A destination name another client holds is
 //!   refused (`AddrInUse`); all clients share the daemon's identity.
 //! * **Access control:** file permissions. The socket is created with mode 0600 (or
-//!   [`DaemonConfig::mode`], e.g. 0660 for a `retirust` group) and its directory, when the
+//!   [`DaemonConfig::mode`], e.g. 0660 for a `kin` group) and its directory, when the
 //!   daemon creates it, with 0700. The system daemon ([`DaemonConfig::system`], one per
-//!   machine, docs/milestone-3.md §5) listens on [`SYSTEM_SOCKET`] with mode 0660 and group
-//!   `retirust`; clients try the user's socket first, then that one
+//!   machine) listens on [`SYSTEM_SOCKET`] with mode 0660 and group
+//!   `kin`; clients try the user's socket first, then that one
 //!   ([`client_socket_paths`]).
 //! * **Departing clients:** their destinations are removed from the node
 //!   ([`Endpoint::remove_destination`]), so the machine stops announcing them.
@@ -53,7 +53,7 @@ pub use crate::sys::windows::{LocalListener, LocalStream};
 #[cfg(unix)]
 pub use std::os::unix::net::{UnixListener as LocalListener, UnixStream as LocalStream};
 
-/// Where the system daemon listens (`kin daemon --system`, docs/milestone-3.md §5).
+/// Where the system daemon listens (`kin daemon --system`).
 pub const SYSTEM_SOCKET: &str = "/run/kin/daemon.sock";
 /// The system daemon's identity seed file.
 pub const SYSTEM_IDENTITY: &str = "/var/lib/kin/identity";

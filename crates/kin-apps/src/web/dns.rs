@@ -1,6 +1,6 @@
-//! A minimal DNS codec (RFC 1035): a TXT query and its answer, for `_kin` records
-//! (docs/rtr-web-spec.md §8.3); and the server side `kin tun` needs to answer names with the
-//! `fd…` addresses of retirust nodes (docs/naming.md §4.2): a question, and AAAA answers.
+//! A minimal DNS codec (RFC 1035): a TXT query and its answer, for `_kin` records;
+//! and the server side `kin tun` needs to answer names with the
+//! `fd…` addresses of Kin nodes: a question, and AAAA answers.
 //! Sans-I/O: the caller sends the bytes over UDP.
 
 /// Why an answer was rejected.
@@ -126,7 +126,7 @@ pub fn parse_txt_answer(query: &[u8], b: &[u8]) -> Result<Vec<String>, DnsError>
 }
 
 /// An answer to `query` holding these TXT strings (each split into 255-byte pieces): for tests
-/// and for a resolver reached over retirust.
+/// and for a resolver reached over Kin.
 pub fn txt_answer(query: &[u8], texts: &[&str]) -> Vec<u8> {
     let mut b = query.to_vec();
     b[2] |= 0x80; // QR

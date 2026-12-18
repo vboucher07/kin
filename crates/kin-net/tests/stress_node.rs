@@ -1,4 +1,4 @@
-//! Small stress tests on one or two nodes (docs/stress-tests.md, the `S` entries): hostile
+//! Small stress tests on one or two nodes (the `S` entries): hostile
 //! input, API misuse, time edges and table limits. They run in both builds (with and without
 //! `relay`) as part of the normal tests; `--nocapture` shows their `STRESS` lines.
 
@@ -712,7 +712,7 @@ fn s3_time_edges() {
 
 // ------------------------------------------------------------------ S4: table limits
 
-/// Regular since milestone 3.5 step 5 (B5: entries in use are pinned, and a neighbour holds
+/// A regular test (entries in use are pinned, and a neighbour holds
 /// at most a quarter of the table).
 #[test]
 fn s4_path_table_flood() {

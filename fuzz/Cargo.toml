@@ -1,4 +1,4 @@
-# Fuzz targets for every parser that reads untrusted bytes (docs/roadmap-additions.md §2).
+# Fuzz targets for every parser that reads untrusted bytes.
 # Outside the workspace so normal builds don't need nightly: run with `cargo +nightly fuzz run <target>`
 # from projects/kin (see README.md). Dev-only: libfuzzer-sys never reaches the core crates.
 [package]

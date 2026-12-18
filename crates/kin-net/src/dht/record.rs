@@ -1,4 +1,4 @@
-//! DHT records and their checks (docs/milestone-5.md §3.2).
+//! DHT records and their checks.
 //!
 //! ```text
 //! locator  [announce len varint][global announce packet][count 1][count × entry]      count 1..=4
@@ -7,10 +7,10 @@
 //!
 //! The boundary signature is Ed25519 by the certificate's boundary key over
 //! `"kin/locator" ‖ address 16 ‖ area ID 8 ‖ published_at u64 LE` ([`locator_entry_message`]).
-//! `published_at` is in unix seconds. A site record (rtr-web-spec §8.2) is opaque here: the
-//! [`Verifier::site`] hook checks it (kin-apps implements it), so the core doesn't depend on rtr-web.
+//! `published_at` is in unix seconds. A site record is opaque here: the
+//! [`Verifier::site`] hook checks it (kin-apps implements it), so the core doesn't depend on the web code.
 //!
-//! The global-announce and area-certificate formats are M5 steps 1–2's ([`crate::announce`],
+//! The global-announce and area-certificate formats are in [`crate::announce`] and
 //! [`crate::area`]). The DHT reads them only through [`Verifier`]; [`AreaVerifier`] is the real
 //! one.
 
@@ -321,7 +321,7 @@ pub const fn is_large(kind: u8) -> bool {
 /// A site-record check: `(key, record, unix_now) → version` ([`Verifier::site`]).
 pub type SiteCheck = fn(&DhtId, &[u8], u64) -> Option<u64>;
 
-/// The [`Verifier`] for the formats of M5 steps 1–2: global announces
+/// The [`Verifier`] for the area formats: global announces
 /// ([`crate::announce::verify_announce`] with the signed area ID) and area certificates
 /// ([`crate::area::AreaCert`]). Site records go to `site`, if set (kin-apps, step 6); without it
 /// every site record is refused.

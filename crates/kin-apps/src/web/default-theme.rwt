@@ -1,4 +1,4 @@
-# The standard theme: every token a page may name (docs/rtr-web-page-spec.md §5.3).
+# The standard theme: every token a page may name.
 theme "default"
   breakpoints narrow=640 medium=1100
   color text #1b1b1f dark=#e6e6ea

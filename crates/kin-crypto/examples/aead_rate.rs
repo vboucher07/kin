@@ -1,5 +1,5 @@
 //! Seal rate of one core for packet-sized buffers: `cargo run --release -p kin-crypto
-//! --example aead_rate`. A ceiling for one transfer's crypto (docs/milestone-5.5.md §3.1).
+//! --example aead_rate`. A ceiling for one transfer's crypto.
 use kin_crypto::{aead, aes_gcm::Aes256Gcm};
 use std::time::Instant;
 

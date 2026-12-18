@@ -1,5 +1,5 @@
 //! Wire-format tests: round trips of every packet and frame type, the sizes stated in
-//! docs/milestone-1.md, truncation at every length, and a deterministic garbage fuzz.
+//! docs/spec/wire.md, truncation at every length, and a deterministic garbage fuzz.
 
 use kin_net::wire::Error;
 use kin_net::wire::frame::{
@@ -75,7 +75,7 @@ fn announce_without_app_data_is_117_bytes() {
 #[test]
 fn handshake_init_with_6_byte_payload_is_127_bytes() {
     // M1's 119 plus hops, minimum rate, two path rates, path MTU, a 1-byte reverse label, and
-    // the 1-byte cipher suite (M5.5 §2.4).
+    // the 1-byte cipher suite.
     let payload = [0u8; 6 + TAG_LEN];
     let init = HandshakeInit {
         hops: 0,
@@ -433,7 +433,7 @@ fn path_request_and_refused_round_trip() {
     );
 }
 
-/// Test vector: a global announce (docs/milestone-5.md §2.3) is the local layout with type
+/// Test vector: a global announce is the local layout with type
 /// flag bit 0 set and the area ID between the sequence and the app data length; both signed.
 #[test]
 fn global_announce_vector() {
@@ -474,7 +474,7 @@ fn global_announce_vector() {
 }
 
 /// Test vector: an initiation with the area flag (hop byte bit 7) carries the area ID right
-/// after the destination address (docs/milestone-5.md §4).
+/// after the destination address.
 #[test]
 fn area_initiation_vector() {
     let mut hdr = [0u8; 64];
@@ -1266,7 +1266,7 @@ fn mutated_corpus_never_panics() {
     assert!(ok > 1000, "only {ok} mutants parsed");
 }
 
-/// Trace packets (docs/milestone-4.5.md §3): round trip, and neither is taken for a path
+/// Trace packets: round trip, and neither is taken for a path
 /// request or a refusal (nor the other way round).
 #[test]
 fn trace_packets_round_trip() {

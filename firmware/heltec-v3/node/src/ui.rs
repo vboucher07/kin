@@ -1,7 +1,7 @@
 //! The OLED status screen, 21 × 8 characters in the 5×7 font:
 //!
 //! ```text
-//! 0  ▓lora-1        B 2h05m▓   title: node name, running slot, uptime (or TRIAL n/3, ROLLBACK, REC)
+//! 0  ▓node-1        B 2h05m▓   title: node name, running slot, uptime (or TRIAL n/3, ROLLBACK, REC)
 //! 1  USB  ▂▄▆█ PC linked       one line per interface: name, signal bars, and a field that
 //! 2  WiFi ▂▄▆_ -54 dBm         cycles every 5 s through status → signal → speed → traffic
 //! 3  BLE  ▂▄__ 2M 11.2ms       (views with nothing to say are skipped; an interface that is

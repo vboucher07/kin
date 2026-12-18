@@ -1,4 +1,4 @@
-//! The type-5 routed envelope and the DHT RPC bodies (docs/milestone-5.md §3.3).
+//! The type-5 routed envelope and the DHT RPC bodies.
 //!
 //! ```text
 //! envelope  [type=5 | kind][hops][to area 8][to node 16][from area 8][from node 16][body]
@@ -17,8 +17,8 @@
 //! op 10 STORE_PART [record kind 1][key 16][part count 1][part index 1][digest 8][part…]
 //! ```
 //!
-//! Records longer than [`MAX_RECORD`] (up to [`MAX_LARGE_RECORD`], the post-quantum records of
-//! docs/milestone-5.5.md §2.7) move in parts of [`PART_LEN`] bytes, the last one shorter: part
+//! Records longer than [`MAX_RECORD`] (up to [`MAX_LARGE_RECORD`], the post-quantum records)
+//! move in parts of [`PART_LEN`] bytes, the last one shorter: part
 //! `i` is bytes `i·1024..`. The digest ([`record_digest`]) names the version of the record the
 //! part belongs to, so parts of two versions are never joined. A FIND_PART miss is answered
 //! with NODES, a record too big for the asker with VALUE "too big", a STORE_PART that leaves
@@ -41,7 +41,7 @@ use super::{AREA_ID_LEN, AreaId, Contact, DHT_ID_LEN, DhtId};
 
 /// Envelope kind carrying a DHT RPC.
 pub const KIND_DHT: u8 = 0;
-/// Largest envelope sent or accepted (§3.3: packets stay under 1 200 B).
+/// Largest envelope sent or accepted (packets stay under 1 200 B).
 pub const MAX_ENVELOPE: usize = 1200;
 /// Envelope header: type, hops, to (area, node), from (area, node).
 pub const HEADER_LEN: usize = 2 + 2 * CONTACT_LEN;
@@ -51,7 +51,7 @@ pub const CONTACT_LEN: usize = DHT_ID_LEN + AREA_ID_LEN;
 pub const REQUEST_ID_LEN: usize = 8;
 /// Most contacts in one NODES reply (the bucket size *k*).
 pub const MAX_NODES: usize = 8;
-/// Largest record carried in STORE or VALUE (§3.2).
+/// Largest record carried in STORE or VALUE.
 pub const MAX_RECORD: usize = 1024;
 /// Bytes per part of a record sent in parts (FIND_PART, PART, STORE_PART).
 pub const PART_LEN: usize = 1024;

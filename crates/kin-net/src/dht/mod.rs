@@ -1,7 +1,7 @@
-//! The DHT run by boundaries (docs/milestone-5.md §3): Kademlia over 128-bit IDs, carried in type-5
+//! The DHT run by boundaries: Kademlia over 128-bit IDs, carried in type-5
 //! routed envelopes across the backbone.
 //!
-//! Sans-I/O like the rest of the core: the caller (the boundary's `Node`, M5 step 4) feeds it
+//! Sans-I/O like the rest of the core: the caller (the boundary's `Node`) feeds it
 //! received envelopes with the current time and the backbone neighbour they came through, calls
 //! [`Dht::handle_timeout`] at [`Dht::poll_timeout`], and drains [`Dht::poll_transmit`] (envelopes
 //! to route toward `to.area`) and [`Dht::poll_event`] (finished lookups and publishes).
@@ -19,7 +19,7 @@
 //! Wire layout: [`wire`]. Requests are answered at most [`DhtConfig::replies_per_area_s`] per
 //! second per sender area (a spoofed sender area can't turn this node into an amplifier toward
 //! it). Routing envelopes by area ID, the miss cache, lookup limits per requesting neighbour
-//! and the `dht-key` MAC are the boundary's (`crate::node`, M5 step 4).
+//! and the `dht-key` MAC are the boundary's (`crate::node`).
 
 pub mod pq;
 pub mod record;
@@ -107,7 +107,7 @@ pub const MAX_ASSEMBLIES: usize = 2;
 /// Requests in flight in a client-mode lookup ([`Dht::set_client`]), on its single path.
 pub const CLIENT_ALPHA: usize = 2;
 
-/// Parameters (milestone-5.md §3.1–3.2).
+/// Parameters.
 #[derive(Debug, Clone, Copy)]
 pub struct DhtConfig {
     /// Bucket size and contacts per NODES reply.
@@ -475,7 +475,7 @@ impl<V: Verifier> Dht<V> {
         }
     }
 
-    /// Client mode on or off (docs/milestone-5.md §3.1, step 7): a DHT node behind a slow
+    /// Client mode on or off: a DHT node behind a slow
     /// backbone link looks up and publishes its own records but answers nobody, PINGs
     /// included, so others drop it from their tables and never store on it.
     pub fn set_client(&mut self, on: bool) {
@@ -569,7 +569,7 @@ impl<V: Verifier> Dht<V> {
     }
 
     /// Adds a contact already proven by the caller: a boundary's verified area announce gives its
-    /// node key (so its DHT ID) and area, heard through `neighbour` (milestone-5.md §3.1
+    /// node key (so its DHT ID) and area, heard through `neighbour`
     /// bootstrap). Returns false if the table refused it.
     pub fn add_contact(
         &mut self,
@@ -732,7 +732,7 @@ impl<V: Verifier> Dht<V> {
 
     /// A new or changed record goes at once to the closest replicas in our table, while the
     /// lookup that finds the true closest runs (seconds on a wide backbone): a lookup by
-    /// someone else then finds the new version sooner (docs/milestone-5.md §7, roaming).
+    /// someone else then finds the new version sooner (roaming).
     fn store_eagerly(
         &mut self,
         now: Instant,

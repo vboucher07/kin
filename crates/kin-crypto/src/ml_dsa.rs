@@ -1,7 +1,7 @@
 //! ML-DSA-44 and ML-DSA-65 post-quantum digital signatures (FIPS 204).
 //!
-//! Used for post-quantum announces, area certificates, and DHT records (`docs/milestone-5.5.md`
-//! §2.7). Built strictly on [`crate::sha3`] (`SHAKE128` and `SHAKE256`) with zero runtime
+//! Used for post-quantum announces, area certificates, and DHT records.
+//! Built strictly on [`crate::sha3`] (`SHAKE128` and `SHAKE256`) with zero runtime
 //! dependencies, no heap allocation, and no `unsafe` code.
 //!
 //! # Parameter sets

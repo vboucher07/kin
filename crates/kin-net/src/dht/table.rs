@@ -1,4 +1,4 @@
-//! The Kademlia routing table (docs/milestone-5.md §3.1, §3.4): 128 buckets of *k* verified
+//! The Kademlia routing table: 128 buckets of *k* verified
 //! contacts ordered least-recently-seen first, at most 2 contacts per backbone neighbour in a
 //! bucket, one waiting candidate per full bucket (it replaces the least-recently-seen contact only
 //! if that one stops answering).

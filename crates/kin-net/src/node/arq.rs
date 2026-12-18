@@ -1,4 +1,4 @@
-//! Hop recovery on `arq=on` interfaces (docs/milestone-5.5.md §5.2).
+//! Hop recovery on `arq=on` interfaces.
 //!
 //! Every unicast frame sent on such an interface goes in a link-local wrapper with a per-neighbour
 //! sequence number ([`CONTROL_HOP`] kind 0). The neighbour acknowledges them (kind 1: the largest

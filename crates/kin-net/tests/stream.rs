@@ -854,7 +854,7 @@ fn cc_compare() {
 type Tr<const N: usize> = Transport<Vec<u8>, N, 1024, 1024>;
 
 /// 16 slots with buffers handed to `Transport::new`, so the default credit gives each side 4
-/// peer bidirectional streams and 4 messages (the M2 step 2–4 `StdTransport`).
+/// peer bidirectional streams and 4 messages (the `StdTransport` sizes).
 type Big = Tr<16>;
 
 fn big_pair_with(window: usize, mkcfg: impl Fn(bool) -> Config) -> [Box<Big>; 2] {
@@ -1956,7 +1956,7 @@ fn pattern_vec(n: usize) -> Vec<u8> {
 
 /// Per-packet jitter much larger than the RTT (netem `delay 1ms 10ms`-like: 1–21 ms one way),
 /// no loss: every loss declared is spurious, and hundreds of packets are reordered at once.
-/// Each must be recognised (docs/milestone-4.5.md §2), not only the 16 most recent.
+/// Each must be recognised, not only the 16 most recent.
 #[test]
 fn per_packet_jitter_spurious_losses_recognised() {
     let cfg = LinkCfg {
@@ -1984,7 +1984,7 @@ fn per_packet_jitter_spurious_losses_recognised() {
 /// bench's `jitter` profile): 0–20 ms one way, hundreds of packets reordered at once. Nothing
 /// that arrives may be dropped (each reordered packet opens a gap in the stream's receive
 /// ranges, so they must cover the packets in flight), and BBR's window must cover the mean
-/// time in flight, not the RTT of the fast packets (docs/milestone-5.5.md §5.1). Before: 28–37
+/// time in flight, not the RTT of the fast packets. Before: 28–37
 /// MB/s with 131 packets dropped on seed 1; after, 40 MB/s here and 80–95 MB/s over 128 MiB.
 #[test]
 fn gigabit_jitter_keeps_the_pipe_full() {
@@ -2004,7 +2004,7 @@ fn gigabit_jitter_keeps_the_pipe_full() {
 }
 
 /// Random loss on a 100 Mbit/s, 40 ms path (the bench's `wan5`/`wan10`): BBR mustn't read it as
-/// congestion (docs/milestone-5.5.md §5.1). Before: ~3 MB/s at 5 %, ~1 MB/s at 10 % on the bench.
+/// congestion. Before: ~3 MB/s at 5 %, ~1 MB/s at 10 % on the bench.
 #[test]
 fn random_loss_doesnt_hold_bbr_down() {
     for (loss, floor) in [(0.05, 8.0), (0.10, 7.0)] {
@@ -2027,10 +2027,9 @@ fn random_loss_doesnt_hold_bbr_down() {
     }
 }
 
-/// docs/milestone-5.5.md §7: A sends `total` bytes to B over one link per path (both ends use
-/// every path; path `k`'s packets cross `links[k]`). `kill`: link 1 goes down at this time
-/// (µs). Returns the time taken (ms) and the longest gap between deliveries to B's
-/// application (ms).
+/// A sends `total` bytes to B over one link per path (both ends use every path; path `k`'s packets
+/// cross `links[k]`). `kill`: link 1 goes down at this time (µs). Returns the time taken (ms) and
+/// the longest gap between deliveries to B's application (ms).
 fn multipath_transfer(links: &[LinkCfg], total: u64, kill: Option<u64>) -> (u64, u64) {
     let mut ep = big_pair(8 << 20);
     for _ in 1..links.len() {

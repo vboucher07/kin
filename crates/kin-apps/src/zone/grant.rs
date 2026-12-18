@@ -1,4 +1,4 @@
-//! Grants (docs/naming.md §1, §5.2): "label → this key, valid until this date", signed by the
+//! Grants: "label → this key, valid until this date", signed by the
 //! zone's key, logged in the zone's log, and handed out with the proof that it is logged.
 //!
 //! ```text
@@ -20,17 +20,17 @@ pub const GRANT_MAGIC: [u8; 4] = *b"KING";
 pub const GRANT_VERSION: u64 = 0;
 /// Largest grant.
 pub const MAX_GRANT: usize = 4096;
-/// A recovery takes effect this long after the registry logs it, unless cancelled (§8 Q4).
+/// A recovery takes effect this long after the registry logs it, unless cancelled.
 pub const RECOVERY_DELAY: u64 = 7 * 86400;
-/// A lapsed name can't be granted to another key for this long after it expires (§8 Q4).
+/// A lapsed name can't be granted to another key for this long after it expires.
 pub const GRACE: u64 = 90 * 86400;
 
 const GRANT_TAG: &[u8] = b"kin.zone.grant\0";
 const RECOVER_TAG: &[u8] = b"kin.zone.recover\0";
 const CANCEL_TAG: &[u8] = b"kin.zone.cancel\0";
 
-/// Why the registry signed this grant, which decides what clients that pinned the previous
-/// holder do (§5.2).
+/// Why the registry signed this grant, which decides what clients that pinned the previous holder
+/// do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     /// A new name, or a renewal to the same key.

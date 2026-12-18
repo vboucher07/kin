@@ -1,4 +1,4 @@
-//! Wire format: varints, packet headers and frames (docs/milestone-1.md §4 and §5).
+//! Wire format: varints, packet headers and frames.
 //!
 //! This layer only parses and serialises. It never encrypts, decrypts or checks signatures;
 //! the session and identity layers do that with the views returned here.
@@ -9,7 +9,7 @@
 //!   bytes written, or [`Error::BufferTooSmall`].
 //! - **No panics.** Every parser returns `Result<_, Error>` for any input, however malformed.
 //! - **No allocation, no `unsafe`, no dependencies.** Builds for `thumbv6m-none-eabi`.
-//! - **Byte order.** Fixed-width integers in clear-text headers are little-endian (§4.1).
+//! - **Byte order.** Fixed-width integers in clear-text headers are little-endian.
 //!   Varints are big-endian, as in QUIC, because the length prefix lives in the first byte.
 
 mod error;

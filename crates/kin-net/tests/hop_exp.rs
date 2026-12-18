@@ -1,7 +1,7 @@
-//! Hop recovery experiment (docs/milestone-5.5.md §5.2): end-to-end throughput across a line
+//! Hop recovery experiment: end-to-end throughput across a line
 //! of lossy radio hops, as a share of one hop's capacity (rate × (1 − loss)).
 //!
-//! `cargo test --release -p retirust --features relay,dht,alloc --test hop_exp -- --ignored
+//! `cargo test --release -p kin-net --features relay,dht,alloc --test hop_exp -- --ignored
 //! --nocapture` (hop recovery off); `ARQ=1` turns it on, `LORA=1` runs only the 20 kbit/s
 //! rows, `V=1` prints each run's loss and hop counters. Takes ~1 min.
 #![allow(dead_code, unused_imports)]

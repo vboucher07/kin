@@ -1,4 +1,4 @@
-//! Packet type byte and per-type packet layouts (docs/milestone-1.md §4 and §5).
+//! Packet type byte and per-type packet layouts.
 //!
 //! Every packet starts with one **type byte**:
 //!
@@ -14,7 +14,7 @@
 //! | 2    | handshake response         | [`HandshakeResp`]                               |
 //! | 3    | announce                   | [`Announce`], [`write_announce`]                |
 //! | 4    | path request / refused     | [`PathRequest`], [`PathRefused`] (flag bit 0)   |
-//! | 5    | routed envelope            | `kin_net::dht::wire` (docs/milestone-5.md §3.3) |
+//! | 5    | routed envelope            | `kin_net::dht::wire` |
 //! | 6    | link-local control         | [`write_echo_request`], [`write_punch`] etc.    |
 //! | 7    | unassigned                 | reserved → [`Error::UnsupportedType`]           |
 //!
@@ -23,15 +23,15 @@
 //! drops both silently, so old nodes ignore new features.
 //!
 //! **Flags.** Data packets carry the packet-number length and key phase; handshake initiations
-//! and responses the length of the label that follows (`len - 1`, docs/milestone-3.md §4);
-//! type 4 uses bit 0 for "refused". Announces use bit 0 for **global** ([`ANNOUNCE_FLAG_GLOBAL`],
-//! docs/milestone-5.md §2.3: an area ID follows the sequence number); writers set the other
+//! and responses the length of the label that follows (`len - 1`);
+//! type 4 uses bit 0 for "refused". Announces use bit 0 for **global** ([`ANNOUNCE_FLAG_GLOBAL`]:
+//! an area ID follows the sequence number); writers set the other
 //! two to 0 and parsers *ignore* them rather than reject them, in the same spirit as ignoring
 //! unknown types (they are covered by the announce signature anyway, because the type byte is
 //! signed).
 //!
 //! **Hop byte.** Initiations, announces and path requests carry one: bits 5–0 count hops,
-//! bit 7 means "an area ID follows" (initiations only, docs/milestone-5.md §4: the
+//! bit 7 means "an area ID follows" (initiations only: the
 //! destination's 8-byte area ID right after the destination address; on announces and path
 //! requests it is [`Error::UnsupportedFeature`]), bit 6 marks a re-route initiation.
 //!
@@ -42,20 +42,19 @@ use super::{Error, Reader, Writer, varint};
 
 /// The only protocol version this implementation speaks.
 pub const VERSION: u8 = 0;
-/// Length of a destination address (§3).
+/// Length of a destination address.
 pub const ADDRESS_LEN: usize = 16;
 /// Length of an X25519 / Ed25519 public key.
 pub const KEY_LEN: usize = 32;
-/// Length of an ML-KEM-768 encapsulation (public) key (FIPS 203, docs/milestone-5.5.md §2.2).
+/// Length of an ML-KEM-768 encapsulation (public) key (FIPS 203).
 pub const KEM_EK_LEN: usize = 1184;
-/// Length of an ML-KEM-768 ciphertext (FIPS 203, docs/milestone-5.5.md §2.2).
+/// Length of an ML-KEM-768 ciphertext (FIPS 203).
 pub const KEM_CT_LEN: usize = 1088;
 /// Length of a signed ML-KEM-768 key record (`ek 1184 ‖ dsa_hash 32 ‖ ed25519 signature 64`).
 pub const KEM_RECORD_LEN: usize = KEM_EK_LEN + 32 + SIGNATURE_LEN;
-/// Where the ML-DSA key hash starts in a KEM record (`ek ‖ dsa_hash ‖ sig`, docs/milestone-5.5.md
-/// §2.7).
+/// Where the ML-DSA key hash starts in a KEM record (`ek ‖ dsa_hash ‖ sig`).
 pub const KEM_DSA_HASH_OFF: usize = KEM_EK_LEN;
-/// Length of a destination's name hash (§3).
+/// Length of a destination's name hash.
 pub const NAME_HASH_LEN: usize = 8;
 /// Length of an Ed25519 signature.
 pub const SIGNATURE_LEN: usize = 64;
@@ -70,7 +69,7 @@ pub const MAX_LINK_ID_LEN: usize = 8;
 /// Longest truncated packet number on the wire.
 pub const MAX_PN_LEN: usize = 4;
 
-/// Length of an area ID (docs/milestone-5.md §2.2).
+/// Length of an area ID.
 pub const AREA_ID_LEN: usize = 8;
 
 /// Raw value of the reserved "routed envelope" packet type.
@@ -80,20 +79,20 @@ pub const TYPE_ROUTED_ENVELOPE: u8 = 5;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub enum PacketType {
-    /// Data on an established session (§4.2).
+    /// Data on an established session.
     Data = 0,
-    /// Noise IK message 1 (§5).
+    /// Noise IK message 1.
     HandshakeInit = 1,
-    /// Noise IK message 2 (§5).
+    /// Noise IK message 2.
     HandshakeResp = 2,
-    /// Signed destination announce (§4.3).
+    /// Signed destination announce.
     Announce = 3,
-    /// Path request or path refused (docs/milestone-3.md §3, §5.1).
+    /// Path request or path refused.
     Path = 4,
-    /// Routed envelope (docs/milestone-5.md §3.3): DHT RPCs routed by area ID over the
+    /// Routed envelope: DHT RPCs routed by area ID over the
     /// backbone (`kin_net::dht::wire` with the `dht` feature).
     Routed = 5,
-    /// Link-local control (docs/milestone-4.md Q7): never relayed. The flags say which:
+    /// Link-local control: never relayed. The flags say which:
     /// [`CONTROL_ECHO_REQUEST`], [`CONTROL_ECHO_REPLY`], [`CONTROL_PUNCH`].
     Control = 6,
 }
@@ -161,7 +160,7 @@ fn check_link_id_len(len: usize) -> Result<(), Error> {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Data packet (§4.2)
+// Data packet
 // ---------------------------------------------------------------------------------------------
 
 /// Data-packet flag bits 1–0: packet-number length minus one (so `0..=3` ↔ 1–4 bytes).
@@ -175,7 +174,7 @@ pub const DATA_FLAG_KEY_PHASE: u8 = 0b100;
 /// we use bits 1–0 for the PN length (minus one) and bit 2 for the key phase.
 ///
 /// The truncated packet number is little-endian on the wire, following the "integers in
-/// headers are little-endian" rule of §4.1 (QUIC itself uses big-endian here). Use
+/// headers are little-endian" rule (QUIC itself uses big-endian here). Use
 /// [`decode_packet_number`] to recover the full 64-bit value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DataPacket<'a> {
@@ -341,29 +340,29 @@ pub fn decode_packet_number(
 }
 
 // ---------------------------------------------------------------------------------------------
-// Hop byte and labels (docs/milestone-3.md §2, §4, §7)
+// Hop byte and labels
 // ---------------------------------------------------------------------------------------------
 
-/// Packets travelling further than this many hops are dropped (docs/milestone-3.md Q2).
+/// Packets travelling further than this many hops are dropped.
 pub const MAX_HOPS: u8 = 32;
 
-/// Highest announce sequence number nodes accept (2⁶³ − 1; docs/milestone-3.5.md Q9). Anything
+/// Highest announce sequence number nodes accept (2⁶³ − 1). Anything
 /// above is dropped, so a forged `u64::MAX` can't lock a destination out, while millisecond
 /// clocks and the MCU scheme `boot_count << 40` stay far below it.
 pub const MAX_ANNOUNCE_SEQUENCE: u64 = (1 << 63) - 1;
 /// Hop byte bits 5–0: the hop count (`0..=63` on the wire).
 const HOPS_MASK: u8 = 0x3f;
-/// Hop byte bit 7: "an area ID follows" (docs/milestone-5.md §4). On an initiation, the
+/// Hop byte bit 7: "an area ID follows". On an initiation, the
 /// destination's area ID ([`AREA_ID_LEN`] bytes) follows the destination address: a boundary
 /// sets it when the initiation enters the backbone, backbone relays route by it. Announces and
 /// path requests with it set are [`Error::UnsupportedFeature`].
 pub const HOP_FLAG_AREA: u8 = 0x80;
 /// Hop byte bit 6, on an initiation only: a **re-route** of an existing session
-/// (docs/milestone-4.md §1 Q2) instead of a handshake. Relays keep it when they rewrite the hop
+/// instead of a handshake. Relays keep it when they rewrite the hop
 /// count.
 pub const HOP_FLAG_REROUTE: u8 = 0x40;
 /// Hop byte bit 6, on an announce's [`PathMetric`] only: at least one hop along the path
-/// recovers lost frames per hop (`arq=on`, docs/milestone-5.5.md §5.2). Old parsers mask it
+/// recovers lost frames per hop (`arq=on`). Old parsers mask it
 /// off with [`HOPS_MASK`] and interoperate unchanged.
 pub const HOP_FLAG_ARQ: u8 = 0x40;
 /// What follows a re-route initiation's header: `[token 8][counter u32 LE][MAC 16]`.
@@ -393,7 +392,7 @@ fn label_len_flags(len: usize) -> Result<u8, Error> {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Handshake (§5; labels: docs/milestone-3.md §4)
+// Handshake (labels:
 // ---------------------------------------------------------------------------------------------
 
 /// Noise IK message 1:
@@ -426,12 +425,12 @@ pub struct HandshakeInit<'a> {
     pub path_mtu: u16,
     /// Address of the destination being contacted.
     pub destination: &'a [u8; ADDRESS_LEN],
-    /// The destination's area ID (hop byte bit 7; docs/milestone-5.md §4): set by the boundary
+    /// The destination's area ID (hop byte bit 7): set by the boundary
     /// that sends the initiation into the backbone. Not authenticated, like the hop count.
     pub area: Option<&'a [u8; AREA_ID_LEN]>,
     /// The label the previous hop wants on packets sent back towards the initiator.
     pub reverse_label: &'a [u8],
-    /// Cipher suite byte (docs/milestone-5.5.md §2.4): 0 = ChaCha20-Poly1305, 1 = hybrid PQ +
+    /// Cipher suite byte: 0 = ChaCha20-Poly1305, 1 = hybrid PQ +
     /// ChaCha20-Poly1305, 2 = AES-256-GCM, 3 = hybrid PQ + AES-256-GCM, 5 and 7 = 1 and 3 with
     /// the initiator authenticated by ML-KEM too (its encrypted key leads `encrypted_payload`).
     /// Bound into the Noise prologue.
@@ -865,24 +864,22 @@ pub fn write_handshake_resp_header(
 }
 
 // ---------------------------------------------------------------------------------------------
-// Path request and path refused (type 4, docs/milestone-3.md §3 and §5.1)
+// Path request and path refused (type 4)
 // ---------------------------------------------------------------------------------------------
 
 /// Type-4 flag bit 0: this is a [`PathRefused`], not a [`PathRequest`].
 pub const PATH_FLAG_REFUSED: u8 = 0b001;
-/// Type-4 flag bit 1: a trace ([`TraceRequest`], or with [`PATH_FLAG_REPLY`] a [`TraceReply`];
-/// docs/milestone-4.5.md §3). Older nodes read trace packets as malformed path requests and
-/// drop them.
+/// Type-4 flag bit 1: a trace ([`TraceRequest`], or with [`PATH_FLAG_REPLY`] a [`TraceReply`]).
+/// Older nodes read trace packets as malformed path requests and drop them.
 pub const PATH_FLAG_TRACE: u8 = 0b010;
 /// Type-4 flag bit 2, with [`PATH_FLAG_TRACE`]: the answer to a trace request.
 pub const PATH_FLAG_REPLY: u8 = 0b100;
-/// Type-4 flags `0b011`: on-demand ML-KEM-768 key request ([`KemRequest`], docs/milestone-5.5.md
-/// §2.2).
+/// Type-4 flags `0b011`: on-demand ML-KEM-768 key request ([`KemRequest`]).
 pub const PATH_FLAG_KEM: u8 = PATH_FLAG_REFUSED | PATH_FLAG_TRACE;
 /// Type-4 flags `0b111`: ML-KEM-768 key reply ([`KemReply`], single packet or chunk).
 pub const PATH_FLAG_KEM_REPLY: u8 = PATH_FLAG_KEM | PATH_FLAG_REPLY;
 /// Type-4 flags `0b101`: a fragment of a PQ [`HandshakeInit`] on a small-MTU path
-/// ([`HandshakeFrag`], docs/milestone-5.5.md §2.3 Q2).
+/// ([`HandshakeFrag`]).
 pub const PATH_FLAG_FRAG: u8 = PATH_FLAG_REFUSED | PATH_FLAG_REPLY;
 
 /// `chunk_idx` value in [`KemRequest`] asking for all chunks of the KEM record.
@@ -966,7 +963,7 @@ pub enum RefuseReason {
     HopLimit = 4,
     /// The next hop's MTU can't carry the initiation.
     TooBig = 5,
-    /// An initiation routed by area (docs/milestone-5.md §4) that this backbone relay can
+    /// An initiation routed by area that this backbone relay can
     /// route only back where it came from: the hop before should route that area another way.
     AreaRoute = 6,
 }
@@ -1035,7 +1032,7 @@ impl<'a> PathRefused<'a> {
 /// Length of a trace probe ID.
 pub const TRACE_PROBE_LEN: usize = 4;
 
-/// A trace probe following a session's labels (docs/milestone-4.5.md §3):
+/// A trace probe following a session's labels:
 /// `[type=4 | TRACE][label: L][ttl 1][probe id 4]`.
 ///
 /// Each relay that knows `label` decrements `ttl`: above 0 it forwards the probe with the next
@@ -1162,7 +1159,7 @@ impl<'a> TraceReply<'a> {
     }
 }
 
-/// On-demand ML-KEM-768 key request (docs/milestone-5.5.md §2.2):
+/// On-demand ML-KEM-768 key request:
 /// `[type=4 | 0b011][hops 1 (bit 7 = area)][dest 16]{[area 8]}[request_id 8][chunk_idx 1][max_chunk u16 LE]`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KemRequest<'a> {
@@ -1241,7 +1238,7 @@ impl<'a> KemRequest<'a> {
     }
 }
 
-/// On-demand ML-KEM-768 key reply chunk (docs/milestone-5.5.md §2.2):
+/// On-demand ML-KEM-768 key reply chunk:
 /// `[type=4 | 0b111][request_id 8][chunk_idx 1][total_chunks 1][offset u16 LE][data...]`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KemReply<'a> {
@@ -1318,7 +1315,7 @@ impl<'a> KemReply<'a> {
 }
 
 /// Fragment of a PQ [`HandshakeInit`] sent on a small-MTU path when the destination requires
-/// post-quantum (docs/milestone-5.5.md §2.3 Q2):
+/// post-quantum:
 /// `[type=4 | 0b101][hops 1 (bit 7 = area)][min_rate 1][path_rate 1][reverse_rate 1][path_mtu u16 LE][dest 16]{[area 8]}[label_len-1: 1][reverse_label: L][frag_idx 1][frag_total 1][offset u16 LE][chunk...]`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HandshakeFrag<'a> {
@@ -1447,9 +1444,9 @@ pub mod param {
     /// frames.
     pub const INITIAL_MAX_STREAMS_UNI: u64 = 0x05;
     /// Optional flag (varint `1`, omitted when false): at least one hop along the path recovers
-    /// frames per hop (`arq=on`, docs/milestone-5.5.md §5.2). Old parsers skip unknown IDs.
+    /// frames per hop (`arq=on`). Old parsers skip unknown IDs.
     pub const HOP_RECOVERY: u64 = 0x06;
-    /// Early data (initiation only, docs/milestone-5.5.md §4): the initiator's Unix time in
+    /// Early data (initiation only): the initiator's Unix time in
     /// milliseconds (u64 LE) ‖ one datagram for the responder's application.
     pub const EARLY_DATA: u64 = 0x07;
     /// The responder delivered the initiation's early data (response only; empty value).
@@ -1643,7 +1640,7 @@ impl<'a> TransportParams<'a> {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Announce (§4.3; path metric: docs/milestone-3.md §2)
+// Announce (path metric:
 // ---------------------------------------------------------------------------------------------
 
 /// What an announce says about the path it came along, up to the node that sent it: relays
@@ -1676,7 +1673,7 @@ impl PathMetric {
     }
 }
 
-/// Announce flag bit 0: a **global** announce (docs/milestone-5.md §2.3): the destination may
+/// Announce flag bit 0: a **global** announce: the destination may
 /// be published beyond its area, and its area ID follows the sequence number (signed, like the
 /// type byte).
 pub const ANNOUNCE_FLAG_GLOBAL: u8 = 0b001;
@@ -1687,28 +1684,27 @@ pub const ANNOUNCE_FLAG_GLOBAL: u8 = 0b001;
 pub const ANNOUNCE_FLAG_CAPS: u8 = 0b010;
 
 /// Signed announce capability bit 0: hardware AES-256-GCM data packets (suites 2 and 3,
-/// docs/milestone-5.5.md §3).
 pub const ANNOUNCE_CAP_AES_GCM: u8 = 0x01;
-/// Signed announce capability bit 1: early data in initiations (docs/milestone-5.5.md §4).
+/// Signed announce capability bit 1: early data in initiations.
 pub const ANNOUNCE_CAP_EARLY_DATA: u8 = 0x02;
 /// Signed announce capability bit 2: hybrid post-quantum ML-KEM-768 key exchange supported
-/// (suites 1 and 3, docs/milestone-5.5.md §2.2).
+/// (suites 1 and 3).
 pub const ANNOUNCE_CAP_PQ: u8 = 0x04;
 /// Signed announce capability bit 3: post-quantum key exchange required even on paths with
-/// MTU < 1 280 B (fragmented handshake; docs/milestone-5.5.md §2.3 Q2).
+/// MTU < 1 280 B (fragmented handshake).
 pub const ANNOUNCE_CAP_PQ_REQUIRED: u8 = 0x08;
 /// Signed announce capability bit 4: the destination has a **version-2 address**: its 32-byte
-/// post-quantum ID follows the capability byte (signed), and the address is
-/// `Address::derive_v2(pk, pq_id, name_hash)` (docs/milestone-5.5.md §2.7, `m55-pq-auth`).
+/// post-quantum ID follows the capability byte (signed), and the address is `Address::derive_v2(pk,
+/// pq_id, name_hash)`.
 pub const ANNOUNCE_CAP_PQ_ID: u8 = 0x10;
 /// Signed announce capability bit 5: the destination accepts the suites that authenticate the
-/// initiator with ML-KEM too (suites 5 and 7, docs/milestone-5.5.md §2.7, `m55-pq-auth`).
+/// initiator with ML-KEM too (suites 5 and 7).
 pub const ANNOUNCE_CAP_PQ_AUTH: u8 = 0x20;
 /// Length of the post-quantum ID in an announce with [`ANNOUNCE_CAP_PQ_ID`].
 pub const PQ_ID_LEN: usize = 32;
 /// Signed announce capability bit 6: a 32-byte hash-chain token for the announce's slot follows
 /// the post-quantum ID (signed), and the sequence is a multiple of [`CHAIN_SLOT_MS`]
-/// (docs/milestone-5.5.md §2.7, "Post-quantum announces").
+/// ("Post-quantum announces").
 pub const ANNOUNCE_CAP_PQ_CHAIN: u8 = 0x40;
 /// Length of an announce's chain token ([`ANNOUNCE_CAP_PQ_CHAIN`]).
 pub const CHAIN_TOKEN_LEN: usize = 32;
@@ -1719,7 +1715,7 @@ pub const CHAIN_SLOT_MS: u64 = 8_000;
 /// `[type=3 | flags][public key 32][name hash 8][sequence u64 LE]{[area ID 8] if G}{[caps 1] if C}{[pq id 32] if caps has PQ_ID}{[chain token 32] if caps has PQ_CHAIN}[app data len varint][app data][signature 64][hops 1][cost varint][rate 1]`.
 ///
 /// The signature covers every byte before it ([`Announce::signed_bytes`]); the [`PathMetric`]
-/// after it is unsigned because relays change it. (docs/milestone-3.md first put the metric
+/// after it is unsigned because relays change it. (An earlier draft put the metric
 /// right after the type byte; at the tail the signed bytes stay one contiguous slice, so
 /// signing needs no copy and a relay rewrites the metric by truncating and appending.) Bytes
 /// after the metric make the packet [`Error::Malformed`].
@@ -1990,7 +1986,7 @@ pub fn rewrite_announce_metric(
 }
 
 // ---------------------------------------------------------------------------------------------
-// Control packets (docs/milestone-4.md Q7): between direct neighbours only, never relayed
+// Control packets: between direct neighbours only, never relayed
 // ---------------------------------------------------------------------------------------------
 
 /// `type | 19 zero bytes`: "which address do you see me at?" Padded so that the reply is
@@ -2003,22 +1999,22 @@ pub const CONTROL_ECHO_REPLY: u8 = 1;
 /// open the sender's NAT; the receiving node checks the token (bound to the session) and
 /// probes the sender's address as a new path (Q3).
 pub const CONTROL_PUNCH: u8 = 2;
-/// `type | version 0 | flags | port u16 BE | network tag (8)`: LAN discovery
-/// (docs/milestone-4.5.md §4), multicast to the discovery group; never seen by a node.
+/// `type | version 0 | flags | port u16 BE | network tag (8)`: LAN discovery,
+/// multicast to the discovery group; never seen by a node.
 pub const CONTROL_BEACON: u8 = 3;
-/// Pairing (docs/milestone-4.5.md §5), link-local: `type | session id (16) | CPace share (32)`.
+/// Pairing, link-local: `type | session id (16) | CPace share (32)`.
 pub const CONTROL_PAIR_SHARE: u8 = 4;
 /// Pairing: `type | session id (16) | confirmation MAC (16)`.
 pub const CONTROL_PAIR_CONFIRM: u8 = 5;
 /// Pairing: `type | session id (16) | AEAD ciphertext and tag`.
 pub const CONTROL_PAIR_DATA: u8 = 6;
-/// Hop recovery on `arq=on` interfaces (docs/milestone-5.5.md §5.2), handled by the node:
+/// Hop recovery on `arq=on` interfaces, handled by the node:
 /// `type | 0 | seq u16 LE | packet` (a wrapped frame) or `type | 1 | largest seq u16 LE |
 /// mask u32 LE` (its acknowledgement; mask bit *i*: `largest - 1 - i` received).
 pub const CONTROL_HOP: u8 = 7;
 /// Length of a beacon.
 pub const BEACON_LEN: usize = 13;
-/// Beacon flag: the sender waits to be paired (docs/milestone-4.5.md §5).
+/// Beacon flag: the sender waits to be paired.
 pub const BEACON_PAIRABLE: u8 = 1;
 
 /// A LAN discovery beacon.

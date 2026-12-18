@@ -1,11 +1,11 @@
-//! Bluetooth LE as a retirust interface: the board advertises as `rtr <name>` and accepts one
+//! Bluetooth LE as a Kin interface: the board advertises as `rtr <name>` and accepts one
 //! L2CAP connection-oriented channel (LE credit-based flow control) on PSM [`PSM`]. Each L2CAP
-//! SDU is one retirust packet, so no framing; credits give flow control. The PC side is
-//! retirust-std's `ble` interface (a Linux `SOCK_SEQPACKET` L2CAP socket), one peer, ID 0.
+//! SDU is one Kin packet, so no framing; credits give flow control. The PC side is
+//! kin-std's `ble` interface (a Linux `SOCK_SEQPACKET` L2CAP socket), one peer, ID 0.
 //!
 //! The BLE host (trouble-host) runs in its own embassy task; packets cross to the main loop
 //! through two small queues ([`RX`], [`TX`]). A full TX queue drops the packet, like a
-//! congested link. No pairing: retirust encrypts and authenticates sessions itself.
+//! congested link. No pairing: Kin encrypts and authenticates sessions itself.
 
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
@@ -21,7 +21,7 @@ use trouble_host::prelude::*;
 
 /// Our L2CAP PSM: the first in the LE dynamic range (0x0080–0x00FF).
 pub const PSM: u16 = 0x0081;
-/// Largest retirust packet: an SDU must fit one buffer of the host's packet pool (512 bytes,
+/// Largest Kin packet: an SDU must fit one buffer of the host's packet pool (512 bytes,
 /// `default-packet-pool-mtu-512`) less 6.
 pub const MTU: usize = 500;
 const QUEUE: usize = 4;

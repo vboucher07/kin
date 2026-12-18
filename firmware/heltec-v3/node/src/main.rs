@@ -1,10 +1,10 @@
-//! retirust node on the Heltec WiFi LoRa 32 V3 (ESP32-S3), and its update service.
+//! Kin node on the Heltec WiFi LoRa 32 V3 (ESP32-S3), and its update service.
 //!
-//! - Link: UART0 through the board's CP2102 (the USB port), 921 600 baud, retirust serial framing
+//! - Link: UART0 through the board's CP2102 (the USB port), 921 600 baud, Kin serial framing
 //!   (`iface heltec serial device=/dev/ttyUSBn baud=921600 mtu=512` on the PC). Board log lines go
 //!   out on the same wire as lone frames `\0text\0`, which the PC's deframer drops as bad frames.
 //! - Destinations: `kin.node` (answers `rtr ping`, prints `rtr msg`) and `kin.fw` (signed updates,
-//!   kin_net::fw; docs/bootloader.md).
+//!   kin_net::fw).
 //! - Boot: confirms a trial image after [`CONFIRM_AFTER`] of healthy running, re-arms the RTC
 //!   watchdog that `esp_hal::init` turns off, marks panics for kinboot's crash count.
 //! - Screen: ui.rs.
@@ -373,7 +373,7 @@ async fn main(spawner: Spawner) {
         .with_scl(p.GPIO18);
     let mut oled = Oled::new(i2c);
 
-    // UART0 (CP2102): the retirust link.
+    // UART0 (CP2102): the Kin link.
     let mut uart = Uart::new(
         p.UART0,
         UartConfig::default()
@@ -408,7 +408,7 @@ async fn main(spawner: Spawner) {
     let owner_x = owner.and_then(|o| PublicKey(o).x25519());
     let name = config.as_ref().and_then(|c| c.get_str(fw::config::NAME)).unwrap_or("heltec");
 
-    // SX1262 on SPI2 (milestone-hw.md §4).
+    // SX1262 on SPI2.
     let preset = config.as_ref().and_then(|c| c.get(fw::config::LORA_PRESET)).and_then(|v| v.first().copied()).unwrap_or(0);
     let (lora_cfg, lora_bps) = lora::preset(preset);
     let spi = Spi::new(p.SPI2, SpiConfig::default().with_frequency(Rate::from_mhz(8)).with_mode(SpiMode::_0))

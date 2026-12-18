@@ -180,7 +180,7 @@ threads)
     ;;
 rr)
     # One cold request-reply with kin (connect, a 9-byte datagram, its answer), in ms:
-    # `rr early` puts the request in the first packet (docs/milestone-5.5.md §4).
+    # `rr early` puts the request in the first packet.
     cfg=$(kin_cfg 10.9.0.1 10.9.0.2 "$(cat $W/rate)")
     $A $R --identity $W/a.id --no-daemon --config "$cfg" ping "$(cat $W/kin-addr)" ${2:-} --count 1 2>&1 \
         | grep -o 'cold request-reply [0-9.]*' | awk '{print "rr_ms=" $3}'

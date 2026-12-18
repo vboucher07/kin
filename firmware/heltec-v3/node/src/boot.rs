@@ -1,4 +1,4 @@
-//! The app's side of kinboot (docs/bootloader.md): what it booted and why (the RTC boot word),
+//! The app's side of kinboot: what it booted and why (the RTC boot word),
 //! confirming a trial image, asking for recovery, rebooting cleanly, and the boot-state records.
 
 use embedded_storage::nor_flash::{NorFlash, ReadNorFlash};

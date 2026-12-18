@@ -1,9 +1,9 @@
-//! The `Noise_IK_25519_ChaChaPoly_BLAKE2s` handshake (docs/milestone-1.md §5).
+//! The `Noise_IK_25519_ChaChaPoly_BLAKE2s` handshake.
 //!
 //! # What Noise IK does
 //!
-//! IK is a one-round-trip handshake where the initiator already knows the responder's static
-//! X25519 key (learned from its announce). In Noise notation (spec rev 34, §7.5):
+//! IK is a one-round-trip handshake where the initiator already knows the responder's static X25519
+//! key (learned from its announce). In Noise notation (spec rev 34):
 //!
 //! ```text
 //! IK:
@@ -27,17 +27,17 @@
 //!   responder learns who is calling.
 //! - each message ends with `EncryptAndHash(payload)`.
 //!
-//! # retirust framing
+//! # Kin framing
 //!
-//! The raw Noise messages are exactly the tails of the wire packets (§5):
+//! The raw Noise messages are exactly the tails of the wire packets:
 //!
 //! ```text
 //! HandshakeInit  [type=1][hops][min rate][dest address 16][reverse label] | e 32 | enc(s) 48 | enc(payload) + 16
 //! HandshakeResp  [type=2][label][forward label] | e 32 | enc(payload) + 16
 //! ```
 //!
-//! The hop count, minimum rate and labels are clear text that relays rewrite
-//! (docs/milestone-3.md §4), so they are deliberately *not* bound into the handshake.
+//! The hop count, minimum rate and labels are clear text that relays rewrite,
+//! so they are deliberately *not* bound into the handshake.
 //!
 //! The **prologue** (hashed into `h` before anything else, never sent) is
 //! `b"kin/0" ‖ name_hash(8) ‖ dest_address(16)`: it binds the protocol version, the
@@ -49,7 +49,7 @@
 //! The handshake **payload** plaintext is a [`crate::wire::packet::TransportParams`] encoding;
 //! this module only carries the bytes.
 //!
-//! # Early data (docs/milestone-5.5.md §4)
+//! # Early data
 //!
 //! IK's message-1 payload is already encrypted (after `es` and `ss`), so early application data
 //! rides in it as a transport parameter (`EARLY_DATA`, with the initiator's Unix time), opt-in
@@ -78,19 +78,17 @@ use kin_crypto::x25519::{dh, x25519_base};
 
 /// The Noise protocol name for classical suites (0, 2); its hash is the initial `h` and `ck`.
 pub const PROTOCOL_NAME: &[u8] = b"Noise_IK_25519_ChaChaPoly_BLAKE2s";
-/// The Noise protocol name for hybrid PQ suites (1, 3: X25519 + ML-KEM-768, docs/milestone-5.5.md
-/// §2.2).
+/// The Noise protocol name for hybrid PQ suites (1, 3: X25519 + ML-KEM-768).
 pub const PROTOCOL_NAME_PQ: &[u8] = b"Noise_IK_25519+MLKEM768_ChaChaPoly_BLAKE2s";
 /// The Noise protocol name for the suites that also authenticate the initiator with ML-KEM (5,
-/// 7, docs/milestone-5.5.md §2.7).
+/// 7).
 pub const PROTOCOL_NAME_PQ_AUTH: &[u8] = b"Noise_IK_25519+MLKEM768+MLKEMAUTH_ChaChaPoly_BLAKE2s";
 /// Start of the prologue: protocol label and version.
 pub const PROLOGUE_LABEL: &[u8] = b"kin/0";
 /// Full prologue length: label ‖ suite byte ‖ name hash ‖ destination address.
 const PROLOGUE_LEN: usize = PROLOGUE_LABEL.len() + 1 + NAME_HASH_LEN + ADDRESS_LEN;
 
-/// Cipher suite carried in [`HandshakeInit::suite`] and bound into the handshake prologue
-/// (docs/milestone-5.5.md §2.2, §2.4, §3).
+/// Cipher suite carried in [`HandshakeInit::suite`] and bound into the handshake prologue.
 ///
 /// Every suite is fixed: unknown or disabled suite numbers are refused, never downgraded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -107,8 +105,7 @@ pub enum Suite {
     /// hardware AES).
     HybridAes256Gcm = 3,
     /// Suite 1, and the initiator authenticated by ML-KEM too: it sends its ML-KEM key in
-    /// message 1 (encrypted) and the responder encapsulates to it in message 2
-    /// (docs/milestone-5.5.md §2.7).
+    /// message 1 (encrypted) and the responder encapsulates to it in message 2.
     HybridAuthChaCha20Poly1305 = 5,
     /// Suite 3 with the initiator authenticated by ML-KEM too.
     HybridAuthAes256Gcm = 7,
@@ -292,7 +289,7 @@ impl Drop for HandshakeResult {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Noise SymmetricState (spec §5.2) with the CipherState (§5.1) folded in
+// Noise SymmetricState with the CipherState folded in
 // ---------------------------------------------------------------------------------------------
 
 /// The Noise `SymmetricState`: chaining key `ck`, transcript hash `h`, and the current
@@ -415,7 +412,7 @@ impl SymmetricState {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Noise IK core on raw messages (no retirust framing; checked against the Noise test vectors)
+// Noise IK core on raw messages (no Kin framing; checked against the Noise test vectors)
 // ---------------------------------------------------------------------------------------------
 
 /// Start of either side: `InitializeSymmetric`, `MixHash(prologue)`, then the pre-message
@@ -789,7 +786,7 @@ mod alloc_or_inline {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Public API with retirust framing
+// Public API with Kin framing
 // ---------------------------------------------------------------------------------------------
 
 /// The initiating side of a handshake.
@@ -1070,7 +1067,7 @@ impl Responder {
     /// Accepts suite 0 always, and suite 2 when this build and CPU support hardware AES-256-GCM.
     /// Unknown or disabled suites return [`Error::UnsupportedSuite`] without downgrading.
     ///
-    /// The DoS note of §5 applies: this costs the responder three DH operations, so rate-limit
+    /// This costs the responder three DH operations, so rate-limit
     /// before calling.
     pub fn read_init(
         local_static_secret: &[u8; 32],

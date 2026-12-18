@@ -1,4 +1,4 @@
-//! Sites and names (docs/rtr-web.md §13, docs/rtr-web-spec.md §8): `kin site` and the resolver
+//! Sites and names: `kin site` and the resolver
 //! `kin fetch` uses.
 //!
 //! ```text
@@ -11,15 +11,11 @@
 //! A spec is text, one item per line (`#` comments):
 //!
 //! ```text
-//! expires 7d                                  s, m, h or d; default 7d
-//! version 42                                  default: now (unix seconds), so newer is higher
-//! domain example.com
-//! name Example Café                           display name, shown next to the name (naming.md §2.2)
-//! moved example.qc.ca                          renamed: clients follow to the new name (§5.2)
-//! serve <NODE KEY> [weight=N] [expires=UNIX] [pq=PQ-ID] [at=udp:HOST:PORT] [at=tcp:HOST:PORT] [at=mesh]
-//! label @ <NODE KEY>...                       `@` is the site itself
-//! label mail <NODE KEY>...
-//! delegate blog <SITE ID> [<NODE KEY>@HOST:PORT]...
+//! expires 7d s, m, h or d; default 7d version 42 default: now (unix seconds), so newer is higher domain
+//! example.com name Example Café display name, shown next to the name moved example.qc.ca renamed:
+//! clients follow to the new name serve <NODE KEY> [weight=N] [expires=UNIX] [pq=PQ-ID]
+//! [at=udp:HOST:PORT] [at=tcp:HOST:PORT] [at=mesh] label @ <NODE KEY>... `@` is the site itself label
+//! mail <NODE KEY>... delegate blog <SITE ID> [<NODE KEY>@HOST:PORT]...
 //! ```
 //! Node keys are the Ed25519 public keys of `kin id show` (64 hex digits) or 52 base32
 //! characters.
@@ -30,7 +26,7 @@
 //! 1. classify it: a site ID, a petname (alias file) or a domain;
 //! 2. for a domain, query `_kin.<name>` TXT records, most specific name first;
 //! 3. get the site record: from the cache (`~/.config/kin/sites/`) if still valid, else
-//!    over `kin.web` (`/.site`) from the hints, else from the DHT (rtr-web-spec §8.6);
+//!    over `kin.web` (`/.site`) from the hints, else from the DHT;
 //! 4. check it (signature, site ID, expiry, the domain claim) and the pin
 //!    (`~/.config/kin/pins`);
 //! 5. walk the labels, following delegations;

@@ -6,16 +6,16 @@ version = 4
 name = "footprint"
 version = "0.1.0"
 dependencies = [
- "retirust",
+ "kin-net",
 ]
 
 [[package]]
-name = "retirust"
+name = "kin-crypto"
+version = "0.1.0"
+
+[[package]]
+name = "kin-net"
 version = "0.1.0"
 dependencies = [
- "retirust-crypto",
+ "kin-crypto",
 ]
-
-[[package]]
-name = "retirust-crypto"
-version = "0.1.0"

@@ -1,18 +1,16 @@
-//! Native `kin://` pages (docs/rtr-web.md): the pieces a browser and a server share.
+//! Native `kin://` pages: the pieces a browser and a server share.
 //!
 //! * [`url`]: `kin://` and `kin+http://` URLs.
-//! * [`names`]: site IDs, signed site records, `_kin` TXT records, name resolution, pins
-//!   (docs/rtr-web.md §13, docs/rtr-web-spec.md §8); [`dns`]: the TXT query codec.
-//! * [`page`]: RWP documents (pages, themes, patches): model, binary codec, validation, patches
-//!   (docs/rtr-web-page-spec.md).
-//! * [`proto`]: the `kin.web` protocol: request/response headers, live frames, form data
-//!   (docs/rtr-web-spec.md).
+//! * [`names`]: site IDs, signed site records, `_kin` TXT records, name resolution, pins;
+//!   [`dns`]: the TXT query codec.
+//! * [`page`]: RWP documents (pages, themes, patches): model, binary codec, validation, patches.
+//! * [`proto`]: the `kin.web` protocol: request/response headers, live frames, form data.
 //! * [`syntax`]: the `.rwt` text syntax compiler.
 //! * [`wire`]: varints, string table and fields under [`page`].
 //!
-//! Service names: [`SERVICE_WEB`] serves the `kin.web` protocol (being specified, docs/rtr-web.md
-//! §9); [`SERVICE_HTTP`] carries plain HTTP/1.1, one request/response exchange per stream, to an
-//! existing web app (`kin serve-http`).
+//! Service names: [`SERVICE_WEB`] serves the `kin.web` protocol (being specified); [`SERVICE_HTTP`]
+//! carries plain HTTP/1.1, one request/response exchange per stream, to an existing web app
+//! (`kin serve-http`).
 
 pub mod dns;
 pub mod live;
@@ -26,10 +24,10 @@ pub mod wire;
 
 /// Destination app name of the native `kin.web` protocol.
 pub const SERVICE_WEB: &str = "kin.web";
-/// Destination app name of HTTP/1.1 over retirust streams.
+/// Destination app name of HTTP/1.1 over Kin streams.
 pub const SERVICE_HTTP: &str = "kin.http";
 
-/// The standard theme (docs/rtr-web-page-spec.md §5.3) in the text syntax: every token name a
+/// The standard theme in the text syntax: every token name a
 /// page may rely on. Browsers fill tokens a page's theme lacks from this.
 pub const DEFAULT_THEME: &str = include_str!("default-theme.rwt");
 
