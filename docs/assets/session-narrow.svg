@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 900" width="640" height="900" role="img" aria-label="A session from node A to node B through two relays. The relays swap labels and never see the session keys.">
+  <style>
+    text { font-family: Inter, 'Segoe UI', Helvetica, Arial, sans-serif; }
+    .t { font-size: 30px; font-weight: 600; fill: #ffffff; }
+    .s { font-size: 25px; fill: #d9cde3; }
+    .m { font-family: ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace; font-size: 25px; fill: #ff8fa3; }
+    .l { font-size: 23px; fill: #b9a9cb; }
+  </style>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#22142a"/><stop offset="1" stop-color="#140b18"/></linearGradient>
+  </defs>
+  <rect width="640" height="900" rx="24" fill="url(#bg)"/>
+  <path d="M90 90 V810" stroke="#ff8fa3" stroke-width="3" stroke-dasharray="10 9"/>
+  <g stroke="#8f7aa8" stroke-width="6"><path d="M250 160 V300"/><path d="M250 380 V520"/><path d="M250 600 V740"/></g>
+  <circle cx="250" cy="110" r="52" fill="#ff8fa3"/><text x="250" y="121" text-anchor="middle" class="t" style="fill:#1a0f1f">A</text>
+  <rect x="170" y="300" width="160" height="80" rx="18" fill="#3a2747" stroke="#8f7aa8" stroke-width="2"/><text x="250" y="351" text-anchor="middle" class="t">relay</text>
+  <rect x="170" y="520" width="160" height="80" rx="18" fill="#3a2747" stroke="#8f7aa8" stroke-width="2"/><text x="250" y="571" text-anchor="middle" class="t">relay</text>
+  <circle cx="250" cy="790" r="52" fill="#ffffff"/><text x="250" y="801" text-anchor="middle" class="t" style="fill:#1a0f1f">B</text>
+  <text x="280" y="225" class="m">label 3a91c0e2</text><text x="280" y="258" class="l">UDP</text>
+  <text x="280" y="445" class="m">label b7204f1d</text><text x="280" y="478" class="l">TCP backbone</text>
+  <text x="280" y="665" class="m">label 5c</text><text x="280" y="698" class="l">LoRa</text>
+  <text x="320" y="100" class="s">address = hash</text><text x="320" y="130" class="s">of its public keys</text>
+  <g transform="rotate(-90 52 450)"><text x="52" y="450" text-anchor="middle" class="s" style="fill:#ffd7df">session keys only at A and B</text></g>
+  <text x="350" y="335" class="s">swaps the label,</text><text x="350" y="365" class="s">cannot decrypt</text>
+  <text x="320" y="780" class="s">1 byte labels on</text><text x="320" y="810" class="s">small endpoints</text>
+</svg>

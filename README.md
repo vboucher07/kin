@@ -1,14 +1,40 @@
-# Kin
+<p align="center">
+  <img src="docs/assets/banner.svg" alt="Kin" width="100%">
+</p>
 
-[![CI](https://github.com/vboucher07/kin/actions/workflows/ci.yml/badge.svg)](https://github.com/vboucher07/kin/actions/workflows/ci.yml)
-[![crates.io](https://img.shields.io/crates/v/kin-net.svg)](https://crates.io/crates/kin-net)
-[![docs.rs](https://img.shields.io/docsrs/kin-net)](https://docs.rs/kin-net)
-[![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
+<p align="center">
+  <a href="https://github.com/vboucher07/kin/actions/workflows/ci.yml"><img src="https://github.com/vboucher07/kin/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://crates.io/crates/kin-net"><img src="https://img.shields.io/crates/v/kin-net.svg" alt="crates.io"></a>
+  <a href="https://docs.rs/kin-net"><img src="https://img.shields.io/docsrs/kin-net" alt="docs.rs"></a>
+  <a href="#license"><img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg" alt="License: MIT OR Apache-2.0"></a>
+</p>
+
+<p align="center">
+  <a href="https://vboucher07.github.io/kin/">Website</a> ·
+  <a href="https://vboucher07.github.io/kin/book/">The Kin book</a> ·
+  <a href="docs/spec/README.md">Specification</a> ·
+  <a href="https://docs.rs/kin-net">API docs</a> ·
+  <a href="CHANGELOG.md">Changelog</a>
+</p>
 
 Kin is a network protocol and a Rust implementation of it. A node's address is a hash of its public keys, not
 an IP address. Every session is end-to-end encrypted and authenticated. Relays forward packets by a short label
 and never hold session keys. The same core library runs on Linux and on microcontrollers, over UDP, TCP,
 serial, Bluetooth LE and LoRa.
+
+<p align="center">
+  <img src="docs/assets/session.svg" alt="A session from node A to node B through two relays: the relays swap labels and never see the session keys." width="100%">
+</p>
+
+| | |
+|---|---|
+| Addresses from keys | No DNS, certificate authority or fixed IP. A session keeps going when a node changes network. |
+| Post-quantum by default | Hybrid X25519 + ML-KEM-768 handshake on PCs, ML-DSA-signed records, LMS-signed firmware. |
+| Relays without keys | Relays swap a 4-byte label and forward. A failed relay is routed around without a new handshake. |
+| Any link | UDP, TCP, serial, Bluetooth LE and LoRa, down to 40 bit/s, with multipath and per-hop retransmission. |
+| Runs on microcontrollers | The `no_std` core fits in about 114 KiB of flash and 23 KiB of RAM on a Cortex-M0+. |
+| Existing programs work | `kin tun` gives every node an IPv6 address derived from its key, so `ssh` and `curl` run over Kin. |
+| Checked by machine | Tamarin models of the handshake, Kani proofs for every network decoder, Lean proofs of the replay window. |
 
 Kin started as a Rust reimplementation of the ideas in [Reticulum](https://reticulum.network/). It is not
 wire-compatible with Reticulum.
@@ -20,6 +46,79 @@ Not released yet: the first release will be 1.0.0. Until then the wire format ma
 The cryptography in `kin-crypto` is written for this project and has not been audited by a third party. Parts
 of the protocol are machine-checked (see [Verification](#verification)), but that does not replace an audit.
 Do not use Kin where a security bug would cause serious harm. See [SECURITY.md](SECURITY.md).
+
+## Installing
+
+The `kin` command is in the `kin-cli` crate. Requires Rust 1.89 or later.
+
+```sh
+cargo install kin-cli --locked
+```
+
+From a clone of this repository:
+
+```sh
+cargo build --release -p kin-cli        # target/release/kin
+cargo install --path crates/kin-cli     # or install it into ~/.cargo/bin
+```
+
+Each [GitHub release](https://github.com/vboucher07/kin/releases) also has static `kin` binaries for Linux
+on x86_64 and aarch64.
+
+To use Kin from your own program, add the crate you need (see [Crates](#crates)), for example:
+
+```sh
+cargo add kin-std          # Kin on Linux: interfaces, daemon, blocking Endpoint API
+cargo add kin-net          # the protocol only, no I/O, no_std
+```
+
+The protocol core and crypto also build for `no_std` targets:
+
+```sh
+cargo build -p kin-crypto -p kin-net --target thumbv6m-none-eabi
+```
+
+## Quick start
+
+On two machines on the same LAN:
+
+```sh
+# machine A
+kin id new
+kin listen --dir ./inbox        # prints the kin.files address
+
+# machine B
+kin id new
+kin peers                       # lists destinations heard on the LAN
+kin ping <address>
+kin msg <address> "hello"
+kin send <address> ./file.tar
+```
+
+Machines find each other with UDP broadcast and a multicast beacon on UDP port 4244. Data uses UDP port 4243.
+If the network blocks broadcast, pass `--peer <ip>:4243`.
+
+To use existing programs over Kin on Linux, run `sudo kin tun` on both machines. Each node gets an IPv6
+address in `fd00::/8` derived from its Kin address (`kin tun addr` prints it), and `ssh`, `curl` and similar
+work over it.
+
+For a permanent setup (a system daemon, relays, links over the internet, NAT traversal), see
+[A home network](docs/book/src/getting-started/home-network.md).
+
+## Performance
+
+Measured with [`tools/netcmp`](tools/netcmp/README.md) between two network namespaces on one 6-core Linux
+machine:
+
+| | Kin | TCP + TLS 1.3 | QUIC (quinn) | WireGuard + TCP |
+|---|---:|---:|---:|---:|
+| 1 Gbit/s link | 118.5 MB/s | 119.3 MB/s | 116.1 MB/s | 114.4 MB/s |
+| 100 Mbit/s, 40 ms, 5 % loss | 8.33 MB/s | 0.18 MB/s | 8.46 MB/s | 0.13 MB/s |
+| No link limit, one connection | 2 222 MB/s | 4 626 MB/s | 1 013 MB/s | 696 MB/s |
+| Request and reply, 40 ms RTT, cold | 41 ms | ~121 ms | ~82 ms | ~80 ms |
+
+The full table, the conditions, and how to reproduce it are in
+[Comparison with other protocols](docs/book/src/comparison.md).
 
 ## How it works
 
@@ -57,66 +156,8 @@ location numbers and signed path segments extend this further; those have only b
 **Names.** Destinations can be given local aliases, signed site records, and global names granted down from a
 threshold-signed root list, with each zone keeping an append-only log. The real root list does not exist yet.
 
-The [Kin book](docs/book/src/SUMMARY.md) describes each of these in detail, and [docs/spec/](docs/spec/README.md)
+The [Kin book](https://vboucher07.github.io/kin/book/) describes each of these in detail, and [docs/spec/](docs/spec/README.md)
 specifies the wire format.
-
-## Installing
-
-The `kin` command is in the `kin-cli` crate. Requires Rust 1.89 or later.
-
-```sh
-cargo install kin-cli --locked
-```
-
-From a clone of this repository:
-
-```sh
-cargo build --release -p kin-cli        # target/release/kin
-cargo install --path crates/kin-cli     # or install it into ~/.cargo/bin
-```
-
-Each [GitHub release](https://github.com/vboucher07/kin/releases) also has static `kin` binaries for Linux
-on x86_64 and aarch64.
-
-To use Kin from your own program, add the crate you need (see [Crates](#crates)), for example:
-
-```sh
-cargo add kin-std          # Kin on Linux: interfaces, daemon, blocking Endpoint API
-cargo add kin-net          # the protocol only, no I/O, no_std
-```
-
-The protocol core and crypto also build for `no_std` targets:
-
-```sh
-cargo build -p kin-crypto -p kin-net --target thumbv6m-none-eabi
-```
-
-## Usage
-
-On two machines on the same LAN:
-
-```sh
-# machine A
-kin id new
-kin listen --dir ./inbox        # prints the kin.files address
-
-# machine B
-kin id new
-kin peers                       # lists destinations heard on the LAN
-kin ping <address>
-kin msg <address> "hello"
-kin send <address> ./file.tar
-```
-
-Machines find each other with UDP broadcast and a multicast beacon on UDP port 4244. Data uses UDP port 4243.
-If the network blocks broadcast, pass `--peer <ip>:4243`.
-
-To use existing programs over Kin on Linux, run `sudo kin tun` on both machines. Each node gets an IPv6
-address in `fd00::/8` derived from its Kin address (`kin tun addr` prints it), and `ssh`, `curl` and similar
-work over it.
-
-For a permanent setup (a system daemon, relays, links over the internet, NAT traversal), see
-[A home network](docs/book/src/getting-started/home-network.md).
 
 ## Crates
 
@@ -155,21 +196,6 @@ Cortex-M0+ is about 114 KiB of flash and 23 KiB of RAM.
   specification; it reproduces the spec's test vectors.
 
 What these cover and what they do not is in [Security model](docs/book/src/security/model-and-proofs.md).
-
-## Performance
-
-Measured with [`tools/netcmp`](tools/netcmp/README.md) between two network namespaces on one 6-core Linux
-machine:
-
-| | Kin | TCP + TLS 1.3 | QUIC (quinn) | WireGuard + TCP |
-|---|---:|---:|---:|---:|
-| 1 Gbit/s link | 118.5 MB/s | 119.3 MB/s | 116.1 MB/s | 114.4 MB/s |
-| 100 Mbit/s, 40 ms, 5 % loss | 8.33 MB/s | 0.18 MB/s | 8.46 MB/s | 0.13 MB/s |
-| No link limit, one connection | 2 222 MB/s | 4 626 MB/s | 1 013 MB/s | 696 MB/s |
-| Request and reply, 40 ms RTT, cold | 41 ms | ~121 ms | ~82 ms | ~80 ms |
-
-The full table, the conditions, and how to reproduce it are in
-[Comparison with other protocols](docs/book/src/comparison.md).
 
 ## Contributing
 

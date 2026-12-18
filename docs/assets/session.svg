@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 400" width="1280" height="400" role="img" aria-label="A Kin session from node A to node B through two relays. The relays swap 4-byte labels and never see the session keys.">
+  <style>
+    text { font-family: Inter, 'Segoe UI', Helvetica, Arial, sans-serif; }
+    .t { font-size: 24px; font-weight: 600; fill: #ffffff; }
+    .s { font-size: 18px; fill: #d9cde3; }
+    .m { font-family: ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace; font-size: 18px; fill: #ff8fa3; }
+    .l { font-size: 17px; fill: #b9a9cb; }
+  </style>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#22142a"/>
+      <stop offset="1" stop-color="#140b18"/>
+    </linearGradient>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" orient="auto">
+      <path d="M0 0 L10 5 L0 10 Z" fill="#ff8fa3"/>
+    </marker>
+  </defs>
+  <rect width="1280" height="400" rx="20" fill="url(#bg)"/>
+
+  <!-- the encrypted session, end to end -->
+  <path d="M150 92 H1130" stroke="#ff8fa3" stroke-width="3" stroke-dasharray="10 9" fill="none"/>
+  <rect x="470" y="70" width="340" height="44" rx="22" fill="#2c1a35" stroke="#ff8fa3" stroke-width="2"/>
+  <text x="640" y="99" text-anchor="middle" class="s" style="fill:#ffd7df">session keys only at A and B</text>
+
+  <!-- links -->
+  <g stroke="#8f7aa8" stroke-width="5">
+    <path d="M190 220 H380"/><path d="M520 220 H760"/><path d="M900 220 H1090"/>
+  </g>
+  <text x="285" y="256" text-anchor="middle" class="l">UDP</text>
+  <text x="640" y="256" text-anchor="middle" class="l">TCP backbone</text>
+  <text x="995" y="256" text-anchor="middle" class="l">LoRa</text>
+
+  <!-- nodes -->
+  <g>
+    <circle cx="150" cy="220" r="46" fill="#ff8fa3"/>
+    <text x="150" y="229" text-anchor="middle" class="t" style="fill:#1a0f1f">A</text>
+    <rect x="380" y="180" width="140" height="80" rx="16" fill="#3a2747" stroke="#8f7aa8" stroke-width="2"/>
+    <text x="450" y="228" text-anchor="middle" class="t">relay</text>
+    <rect x="760" y="180" width="140" height="80" rx="16" fill="#3a2747" stroke="#8f7aa8" stroke-width="2"/>
+    <text x="830" y="228" text-anchor="middle" class="t">relay</text>
+    <circle cx="1130" cy="220" r="46" fill="#ffffff"/>
+    <text x="1130" y="229" text-anchor="middle" class="t" style="fill:#1a0f1f">B</text>
+  </g>
+
+  <!-- labels swapped hop by hop -->
+  <text x="285" y="205" text-anchor="middle" class="m">label 3a91c0e2</text>
+  <text x="640" y="205" text-anchor="middle" class="m">label b7204f1d</text>
+  <text x="995" y="205" text-anchor="middle" class="m">label 5c</text>
+
+  <!-- captions -->
+  <text x="150" y="312" text-anchor="middle" class="s">address = hash of</text>
+  <text x="150" y="336" text-anchor="middle" class="s">A's public keys</text>
+  <text x="640" y="312" text-anchor="middle" class="s">Relays swap the label and forward. They cannot decrypt</text>
+  <text x="640" y="336" text-anchor="middle" class="s">and need no new handshake when a path is repaired.</text>
+  <text x="1130" y="312" text-anchor="middle" class="s">1 byte labels on</text>
+  <text x="1130" y="336" text-anchor="middle" class="s">small endpoints</text>
+</svg>

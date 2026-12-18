@@ -1,5 +1,5 @@
 # Standalone (not a member of the kin workspace, which keeps its library crates free of
-# third-party dependencies): the other side of the comparison in docs/overview. Plain TCP,
+# third-party dependencies): the other side of the comparison in docs/book/src/comparison.md. Plain TCP,
 # TCP + TLS 1.3 (rustls) and QUIC (quinn) with the same three measurements `rtr` makes: connect
 # time, one bulk transfer, 64-byte request/response round trips. `compare.sh` runs everything.
 [package]

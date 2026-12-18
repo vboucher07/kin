@@ -1,0 +1,52 @@
+name: Website
+
+# Builds the website (docs/site/ with docs/assets/) and the Kin book (docs/book/, under /book/) and
+# publishes them to GitHub Pages: https://vboucher07.github.io/kin/
+on:
+  push:
+    branches: [main]
+    paths: ["docs/site/**", "docs/assets/**", "docs/book/**", ".github/workflows/pages.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build the site
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install mdBook
+        uses: peaceiris/actions-mdbook@v2
+        with:
+          mdbook-version: "0.4.44"
+      - name: Build
+        run: |
+          set -euo pipefail
+          mdbook build docs/book
+          mkdir _site
+          cp -r docs/site/. _site/
+          cp -r docs/assets _site/assets
+          cp -r docs/book/book _site/book
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+
+  deploy:
+    name: Publish to GitHub Pages
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v5

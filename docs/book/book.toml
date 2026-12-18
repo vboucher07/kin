@@ -9,7 +9,9 @@ src = "src"
 build-dir = "book"
 
 [output.html]
+additional-css = ["theme/kin.css"]
 default-theme = "light"
 preferred-dark-theme = "navy"
+site-url = "/kin/book/"
 git-repository-url = "https://github.com/vboucher07/kin"
 edit-url-template = "https://github.com/vboucher07/kin/edit/main/docs/book/{path}"
