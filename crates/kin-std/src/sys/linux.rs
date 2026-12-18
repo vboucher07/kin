@@ -245,6 +245,10 @@ const _: () = {
 
 unsafe extern "C" {
     fn sendmmsg(fd: c_int, msgvec: *mut mmsghdr, vlen: c_uint, flags: c_int) -> c_int;
+    #[cfg_attr(
+        all(target_pointer_width = "32", target_env = "musl"),
+        link_name = "__recvmmsg_time64"
+    )]
     fn recvmmsg(
         fd: c_int,
         msgvec: *mut mmsghdr,
@@ -254,6 +258,12 @@ unsafe extern "C" {
     ) -> c_int;
     fn setsockopt(fd: c_int, level: c_int, name: c_int, val: *const c_void, len: u32) -> c_int;
     fn getsockopt(fd: c_int, level: c_int, name: c_int, val: *mut c_void, len: *mut u32) -> c_int;
+    // On 32-bit musl 1.2+, `ppoll` in libc.a is the legacy 32-bit-time_t symbol; C headers redirect
+    // to `__ppoll_time64` for 64-bit `struct timespec`.
+    #[cfg_attr(
+        all(target_pointer_width = "32", target_env = "musl"),
+        link_name = "__ppoll_time64"
+    )]
     fn ppoll(
         fds: *mut pollfd,
         nfds: usize,

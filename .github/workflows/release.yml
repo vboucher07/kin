@@ -133,11 +133,12 @@ jobs:
       - name: Install Rust toolchain (esp)
         if: matrix.toolchain == 'esp'
         uses: esp-rs/xtensa-toolchain@v1.7.0
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         with:
           buildtargets: esp32s3
           default: true
           override: false
-          github-token: ${{ github.token }}
       - name: Cache elf2uf2-rs
         if: matrix.board == 'rp2040'
         id: elf2uf2-cache
