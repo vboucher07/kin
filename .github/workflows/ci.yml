@@ -17,8 +17,40 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # Which jobs a pull request can affect. Pushes to main and release runs (workflow_call) run everything.
+  changes:
+    name: Changed files
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.f.outputs.code }}
+      firmware: ${{ steps.f.outputs.firmware }}
+      book: ${{ steps.f.outputs.book }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: f
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" != pull_request ]; then
+            printf 'code=true\nfirmware=true\nbook=true\n' >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          git diff --name-only "origin/${{ github.base_ref }}...HEAD" > changed.txt
+          cat changed.txt
+          # Paths that can't change what Rust code builds or tests do: Markdown, the book, the website,
+          # images, licences, issue and pull request templates, and other workflows.
+          docs='(\.md$|^docs/(book|site|assets)/|^LICENSE|^\.github/(ISSUE_TEMPLATE/|pull_request_template\.md$|dependabot\.yml$|workflows/pages\.yml$))'
+          any() { grep -qE "$1" changed.txt && echo true || echo false; }
+          # Firmware is its own Cargo workspaces, built by the firmware job.
+          code=$(grep -vE "$docs" changed.txt | grep -vqE '^(firmware/|scripts/build-firmware\.sh$)' && echo true || echo false)
+          firmware=$(any '^(firmware/|crates/kin-(net|crypto)/|scripts/build-firmware\.sh$|\.github/workflows/ci\.yml$)')
+          book=$(any '^(docs/book/|\.github/workflows/ci\.yml$)')
+          printf 'code=%s\nfirmware=%s\nbook=%s\n' "$code" "$firmware" "$book" | tee -a "$GITHUB_OUTPUT"
+
   fmt:
     name: Formatting
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -32,6 +64,8 @@ jobs:
 
   rust:
     name: Test, clippy & no_std builds
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -64,6 +98,8 @@ jobs:
 
   msrv:
     name: Minimum Rust version (1.89)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -76,6 +112,8 @@ jobs:
 
   docs:
     name: Build mdBook documentation
+    needs: changes
+    if: needs.changes.outputs.book == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -88,6 +126,8 @@ jobs:
 
   firmware:
     name: Firmware (${{ matrix.board }})
+    needs: changes
+    if: needs.changes.outputs.firmware == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -164,6 +204,8 @@ jobs:
 
   cross:
     name: Cross-test (${{ matrix.target }})
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -187,13 +229,19 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends qemu-user
-      - name: Workspace tests under QEMU (release)
+      - name: Workspace tests under QEMU (release; pushes to main and releases)
+        if: github.event_name != 'pull_request'
         env:
           RUSTFLAGS: "-C linker=rust-lld -C linker-flavor=ld.lld -C link-self-contained=yes -C target-feature=+crt-static"
           RUSTDOCFLAGS: "-C linker=rust-lld -C linker-flavor=ld.lld -C link-self-contained=yes -C target-feature=+crt-static"
         run: |
           export "${{ matrix.runner_env }}=${{ matrix.qemu }}"
           cargo test --workspace --exclude kintv --release --locked --target "${{ matrix.target }}"
+      - name: Build workspace tests (release; pull requests, not run under QEMU)
+        if: github.event_name == 'pull_request'
+        env:
+          RUSTFLAGS: "-C linker=rust-lld -C linker-flavor=ld.lld -C link-self-contained=yes -C target-feature=+crt-static"
+        run: cargo test --workspace --exclude kintv --release --locked --target "${{ matrix.target }}" --no-run
       - name: Build and smoke-test static kin binary
         env:
           RUSTFLAGS: "-C linker=rust-lld -C linker-flavor=ld.lld -C link-self-contained=yes -C target-feature=+crt-static"
@@ -205,6 +253,8 @@ jobs:
 
   macos:
     name: macOS (aarch64 & x86_64)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
@@ -227,6 +277,8 @@ jobs:
 
   freebsd:
     name: FreeBSD (x86_64)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -249,6 +301,8 @@ jobs:
 
   windows:
     name: Windows (x86_64)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
@@ -267,12 +321,10 @@ jobs:
   ci-ok:
     name: CI passed
     if: always()
-    needs: [fmt, rust, msrv, docs, firmware, cross, macos, freebsd, windows]
+    needs: [changes, fmt, rust, msrv, docs, firmware, cross, macos, freebsd, windows]
     runs-on: ubuntu-latest
     steps:
+      # Every job passed or was skipped as not affected; none failed or was cancelled.
       - run: |
-          [ "${{ needs.fmt.result }}" = success ] && [ "${{ needs.rust.result }}" = success ] \
-            && [ "${{ needs.msrv.result }}" = success ] && [ "${{ needs.docs.result }}" = success ] \
-            && [ "${{ needs.firmware.result }}" = success ] && [ "${{ needs.cross.result }}" = success ] \
-            && [ "${{ needs.macos.result }}" = success ] && [ "${{ needs.freebsd.result }}" = success ] \
-            && [ "${{ needs.windows.result }}" = success ]
+          echo '${{ toJSON(needs) }}' | jq -e 'all(.[]; .result == "success" or .result == "skipped")
+            and .changes.result == "success"'
