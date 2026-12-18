@@ -19,8 +19,8 @@
 
 Kin is a network protocol and a Rust implementation of it. A node's address is a hash of its public keys, not
 an IP address. Every session is end-to-end encrypted and authenticated. Relays forward packets by a short label
-and never hold session keys. The same core library runs on Linux and on microcontrollers, over UDP, TCP,
-serial, Bluetooth LE and LoRa.
+and never hold session keys. The same core library runs on Linux, macOS, Windows, FreeBSD and microcontrollers,
+over UDP, TCP, serial, Bluetooth LE and LoRa.
 
 <p align="center">
   <img src="docs/assets/session.svg" alt="A session from node A to node B through two relays: the relays swap labels and never see the session keys." width="100%">
@@ -62,13 +62,14 @@ cargo build --release -p kin-cli        # target/release/kin
 cargo install --path crates/kin-cli     # or install it into ~/.cargo/bin
 ```
 
-Each [GitHub release](https://github.com/vboucher07/kin/releases) also has static `kin` binaries for Linux
-on x86_64 and aarch64.
+Each [GitHub release](https://github.com/vboucher07/kin/releases) also attaches `kin` binaries for Linux
+(`x86_64`, `aarch64`, `armv7` and `riscv64`, static musl), macOS (`aarch64` and `x86_64`), Windows (`x86_64`,
+`.zip`) and FreeBSD (`x86_64`), plus ready-to-flash firmware images for the supported boards.
 
 To use Kin from your own program, add the crate you need (see [Crates](#crates)), for example:
 
 ```sh
-cargo add kin-std          # Kin on Linux: interfaces, daemon, blocking Endpoint API
+cargo add kin-std          # Kin on Linux, macOS, Windows and FreeBSD: interfaces, daemon, blocking Endpoint API
 cargo add kin-net          # the protocol only, no I/O, no_std
 ```
 
@@ -177,9 +178,30 @@ version number and are released together.
 `kin-apps` depends on three Unicode crates for name handling and `kintv` on `eframe` and `serde_json`. The other
 crates have no dependencies outside this workspace.
 
-Firmware for the RP2040, Heltec WiFi LoRa 32 V3 (ESP32-S3 + SX1262) and Seeed XIAO ESP32-C6 is in
-[`firmware/`](firmware/README.md), one Cargo workspace per board. The endpoint build of `kin-net` for a
-Cortex-M0+ is about 114 KiB of flash and 23 KiB of RAM.
+## Where it runs
+
+**Linux, macOS, Windows and FreeBSD.** The `kin` command, daemon, TUN bridge and blocking Rust API (`kin-std`)
+build for all four OSes, with release binaries for each:
+
+| Platform | Architectures | How it is tested |
+|---|---|---|
+| Linux (static musl) | `x86_64`, `aarch64` | Real hardware and natively in CI |
+| Linux (static musl) | `armv7`, `riscv64` | Full test suite under QEMU in CI |
+| macOS | `aarch64`, `x86_64` | `aarch64` natively in CI; `x86_64` cross-built and checked in CI |
+| Windows | `x86_64` | Natively in CI (`kin tun` uses `wintun.dll`, not yet tested on a live adapter in CI) |
+| FreeBSD | `x86_64` | FreeBSD 14.2 VM in CI |
+
+**Microcontrollers.** Firmware is in [`firmware/`](firmware/README.md), one Cargo workspace per board, with
+ready-to-flash images attached to each release. The endpoint build of `kin-net` for a Cortex-M0+ is about
+114 KiB of flash and 23 KiB of RAM.
+
+| Board | Target | Links | How it is tested |
+|---|---|---|---|
+| RP2040 (Raspberry Pi Pico) | `thumbv6m-none-eabi` | USB, two UARTs | Real hardware and built in CI |
+| Heltec WiFi LoRa 32 V3 (ESP32-S3 + SX1262) | `xtensa-esp32s3-none-elf` | USB, LoRa, Wi-Fi, BLE, signed OTA | Real hardware and built in CI |
+| Seeed XIAO ESP32-C6 | `riscv32imac-unknown-none-elf` | USB-Serial-JTAG, Wi-Fi | Real hardware and built in CI |
+| RP2350 (Raspberry Pi Pico 2) | `thumbv8m.main-none-eabihf` | USB, two UARTs | Built in CI; not yet tested on a board |
+| nRF52840 (RAK4631 WisBlock) | `thumbv7em-none-eabihf` | USB, SX1262 LoRa, BLE | Built in CI; not yet tested on a board |
 
 ## Verification
 

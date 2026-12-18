@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Kin network protocol</title>
-<meta name="description" content="Kin is a network protocol and its Rust implementation: addresses derived from public keys, end-to-end encrypted sessions, relays that forward by label without session keys. Runs on Linux and microcontrollers over UDP, TCP, serial, BLE and LoRa.">
+<meta name="description" content="Kin is a network protocol and its Rust implementation: addresses derived from public keys, end-to-end encrypted sessions, relays that forward by label without session keys. Runs on Linux, macOS, Windows, FreeBSD and microcontrollers over UDP, TCP, serial, BLE and LoRa.">
 <link rel="icon" href="assets/mark.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -154,8 +154,8 @@ footer a{color:var(--soft)}
 <section class="band"><div class="wrap">
   <h2>Where it runs</h2>
   <div class="where">
-    <div><h3>Linux</h3><p>The <code>kin</code> command, a system daemon, a TUN device, and a blocking Rust API in <code>kin-std</code>. Static binaries for x86_64 and aarch64 with each release.</p></div>
-    <div><h3>Microcontrollers</h3><p>Firmware for the RP2040, the Heltec WiFi LoRa 32 V3 (ESP32-S3 + SX1262) and the Seeed XIAO ESP32-C6, with signed over-the-air updates.</p></div>
+    <div><h3>Linux, macOS, Windows and FreeBSD</h3><p>The <code>kin</code> command, daemon, TUN device and blocking Rust API in <code>kin-std</code>. Release binaries for Linux (x86_64, aarch64, armv7, riscv64), macOS (aarch64, x86_64), Windows (x86_64) and FreeBSD (x86_64). Tested on real hardware on Linux, natively in CI on Linux, macOS (aarch64) and Windows, under QEMU for Linux armv7/riscv64, and in a FreeBSD VM (macOS x86_64 is cross-built).</p></div>
+    <div><h3>Microcontrollers</h3><p>Firmware for the RP2040, Heltec WiFi LoRa 32 V3 (ESP32-S3 + SX1262, with signed over-the-air updates) and Seeed XIAO ESP32-C6 (tested on real hardware), plus RP2350 (Pico 2) and nRF52840 (RAK4631) (built in CI; not yet tested on a board).</p></div>
     <div><h3>Your program</h3><p>Six crates on crates.io, from the cryptography in <code>kin-crypto</code> up to the daemon. <code>kin-net</code> is the protocol as a state machine with no I/O.</p></div>
   </div>
 </div></section>
