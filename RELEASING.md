@@ -9,7 +9,7 @@ says which part of the version a change bumps. All published crates (`kin-crypto
 From an up-to-date clone, logged in to `gh` with an account that may push release tags:
 
 ```sh
-scripts/release.sh major            # or minor, patch, or an exact version: 1.0.0, 1.1.0-rc.1
+scripts/release.sh minor            # or major, patch, or an exact version: 0.2.0, 0.3.0-rc.1
 ```
 
 It shows the version change and the release notes (the `[Unreleased]` section of `CHANGELOG.md`) and asks
@@ -75,6 +75,9 @@ list in the `publish` job and in step 4 above.
 ## Version 0.1.0 and the first release
 
 All six crates were published by hand at 0.1.0 from commit `eaadd43`, to reserve their names and set up
-Trusted Publishing. 0.1.0 has no tag and no GitHub release. The first release is 1.0.0: follow the steps
-above with `1.0.0`; the `CHANGELOG.md` section is `## [1.0.0] - YYYY-MM-DD` and its link points to the
-`v1.0.0` tag.
+Trusted Publishing. 0.1.0 has no tag and no GitHub release. The first release is 0.2.0
+(`scripts/release.sh minor`); its `CHANGELOG.md` section is `## [0.2.0] - YYYY-MM-DD` and its link points to
+the `v0.2.0` tag.
+
+Which part of the version to raise is in [CONTRIBUTING.md](CONTRIBUTING.md#versioning): in 0.x, `minor` for
+a release with breaking changes, `patch` otherwise.

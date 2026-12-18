@@ -36,27 +36,34 @@ documentation, CI or tests alone need no entry.
 
 Issues are labeled by type (`bug`, `enhancement`, `task`), by area (`area: protocol`, `area: crypto`,
 `area: routing`, `area: apps`, `area: cli`, `area: firmware`, `area: docs`, `area: ci`) and, where it applies,
-`breaking` (a change that needs a new minor version before 1.0, a new major version after) and
+`breaking` (a change that needs a new minor version in 0.x, a new major version from 1.0) and
 `good first issue`.
 
 ## Versioning
 
 Kin follows [Semantic Versioning 2.0.0](https://semver.org/). All published crates share the workspace
-version. The first release will be 1.0.0; until then the workspace stays at 0.1.0, which is on crates.io
-only to reserve the crate names. From 1.0.0 on:
+version.
 
-- the **major** version goes up for any breaking change: the wire format or handshake (old and new nodes no
-  longer interoperate), a public Rust API, a CLI command or a config directive;
-- the **minor** version goes up for new features that keep compatibility, and for raising the minimum Rust
-  version;
-- the **patch** version goes up for fixes and performance changes that change no behaviour on purpose.
+A **breaking change** is one to the wire format or handshake (old and new nodes no longer interoperate), a
+public Rust API, a CLI command or a config directive.
+
+Kin is in 0.x: releases are real and published, but nothing is promised to stay stable. As Cargo treats 0.x
+versions:
+
+- the **minor** version (0.2 to 0.3) goes up for any breaking change;
+- the **patch** version (0.2.0 to 0.2.1) goes up for everything else: new features that keep compatibility,
+  fixes, performance changes, and raising the minimum Rust version.
+
+1.0.0 will come when the wire format and API are meant to stay stable. From then on, the **major** version
+goes up for a breaking change, the **minor** version for compatible features and for raising the minimum
+Rust version, and the **patch** version for fixes.
 
 How a release is made is in [RELEASING.md](RELEASING.md).
 
 ## Constraints
 
 - **Rust version.** The published crates build with Rust 1.89 (`rust-version` in `Cargo.toml`; CI checks
-  it). Raising it needs an issue and a minor version.
+  it). Raising it needs an issue (and, from 1.0, a minor version).
 - **Dependencies.** `kin-crypto`, `kin-net`, `kin-std`, `kin-web` and `kin-cli` have no dependencies outside
   this workspace; `kin-apps` has three Unicode crates. Do not add others. Tests that need other crates go in
   the separate workspaces under `tools/`.
