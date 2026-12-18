@@ -593,10 +593,12 @@ fn message_deadlines() {
     for i in 0..5 {
         conn.send_message(&message(i), past).unwrap();
     }
-    // Large messages with a deadline far too short to deliver them all: some or all are
-    // abandoned; whatever arrives is intact.
-    for i in 0..8 {
-        let opts = MessageOpts::urgency(2).deadline_in(Duration::from_millis(3));
+    // Large messages with a deadline far too short to deliver them all (9.6 MB within about
+    // 1 ms of being queued would take ~10 GB/s): some or all are abandoned; whatever arrives
+    // is intact.
+    const LARGE: usize = 32;
+    for i in 0..LARGE as u32 {
+        let opts = MessageOpts::urgency(2).deadline_in(Duration::from_millis(1));
         conn.send_message(&message(4 * i + 3), opts).unwrap();
     }
     conn.send_message(b"last", MessageOpts::urgency(7)).unwrap();
@@ -609,19 +611,19 @@ fn message_deadlines() {
     let (data, dropped) = h.join().unwrap();
     assert!(st.messages_expired >= 5, "{st:?}");
     assert!(
-        data.len() < 8,
-        "every 300 KB message made its 3 ms deadline"
+        data.len() < LARGE,
+        "every 300 KB message made its 1 ms deadline"
     );
     for d in &data {
         let i = u32::from_le_bytes(d[..4].try_into().unwrap());
         assert!(*d == message(i), "message {i} corrupted");
     }
-    // Each of the 8 was delivered, dropped here, or abandoned by the transport (and then
+    // Each large message was delivered, dropped here, or abandoned by the transport (and then
     // reported to the receiver).
     assert_eq!(dropped, st.transport.messages_expired as usize);
     assert_eq!(
         data.len() + dropped + st.messages_expired as usize - 5,
-        8,
+        LARGE,
         "{st:?}"
     );
 }
