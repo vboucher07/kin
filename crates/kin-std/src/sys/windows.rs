@@ -502,11 +502,8 @@ fn sddl_dacl_is_private(sddl: &str, owner_sid: &str) -> bool {
         if parts[0] == "A" {
             any_ace = true;
             let trustee = parts[5];
-            if trustee != owner_sid
-                && trustee != "SY"
-                && trustee != "BA"
-                && trustee != "CO"
-                && trustee != "OW"
+            let is_owner = trustee == owner_sid || (trustee == "LA" && owner_sid.ends_with("-500"));
+            if !is_owner && trustee != "SY" && trustee != "BA" && trustee != "CO" && trustee != "OW"
             {
                 return false;
             }
@@ -1354,11 +1351,15 @@ mod tests {
     #[test]
     fn sddl_privacy_parser() {
         let me = "S-1-5-21-100-200-300-1001";
+        let admin = "S-1-5-21-100-200-300-500";
         assert!(sddl_dacl_is_private(&format!("D:P(A;;FA;;;{me})"), me));
         assert!(sddl_dacl_is_private(
             &format!("D:P(A;;FA;;;{me})(A;;FA;;;SY)(A;;FA;;;BA)"),
             me
         ));
+        // Windows abbreviates the built-in Administrator RID (-500) as `LA`.
+        assert!(sddl_dacl_is_private("D:PAI(A;;FA;;;LA)", admin));
+        assert!(!sddl_dacl_is_private("D:PAI(A;;FA;;;LA)", me));
         assert!(!sddl_dacl_is_private(
             &format!("D:(A;;FA;;;{me})(A;;FR;;;WD)"),
             me

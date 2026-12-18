@@ -377,7 +377,7 @@ mod tests {
         fs::write(root.join("Sub/b.txt"), b"hello").unwrap();
         fs::write(base.join("secret"), b"top secret").unwrap();
         let has_symlinks = make_symlink(&root.join("a.bin"), &root.join("inside"))
-            && make_symlink(Path::new("../secret"), &root.join("outside"));
+            && make_symlink(&Path::new("..").join("secret"), &root.join("outside"));
 
         let client = bind(11, Vec::new());
         let lo = SocketAddr::from((Ipv4Addr::LOCALHOST, client.local_addr().port()));
@@ -527,17 +527,21 @@ mod tests {
             ask(&st.conn, Request::new(Op::List, "..")).0,
             Status::Denied
         );
-        assert_eq!(
-            ask(&st.conn, Request::new(Op::Stat, "outside")).0,
-            Status::Denied
-        );
+        if st.has_symlinks {
+            assert_eq!(
+                ask(&st.conn, Request::new(Op::Stat, "outside")).0,
+                Status::Denied
+            );
+        }
         assert_eq!(ask(&st.conn, read("a\0b")).0, Status::BadRequest);
         // Resolution itself: an absolute-looking path is relative to the root.
         assert_eq!(
             st.cfg.resolve("/Sub/b.txt").unwrap(),
-            st.cfg.root.join("Sub/b.txt")
+            st.cfg.root.join("Sub").join("b.txt")
         );
-        assert_eq!(st.cfg.resolve("outside"), Err(Status::Denied));
+        if st.has_symlinks {
+            assert_eq!(st.cfg.resolve("outside"), Err(Status::Denied));
+        }
         let _ = fs::remove_dir_all(&st.base);
     }
 
