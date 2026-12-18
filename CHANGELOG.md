@@ -36,11 +36,21 @@ First public release.
 - `kin-net`: the protocol as a `no_std` state machine with no I/O and no `unsafe`.
 - `kin-std`: UDP (with Linux GSO and GRO), TCP, serial and Bluetooth LE interfaces, LAN discovery, network keys,
   the multi-threaded driver, the daemon, and the IPv6 TUN bridge.
+- Desktop and server platforms (release binaries with `.sha256` checksums):
+  - Linux (`x86_64`, `aarch64`): tested on real hardware and natively in CI (static musl binaries).
+  - Linux (`armv7`, `riscv64`, static musl): full test suite run under QEMU in CI.
+  - macOS (`aarch64`, `x86_64`): `aarch64` tested natively in CI; `x86_64` cross-compiled and checked in CI.
+  - Windows (`x86_64`, `.zip`): tested natively in CI; TUN via `wintun.dll` is built and not yet tested on a
+    live adapter in CI.
+  - FreeBSD (`x86_64`): tested in a FreeBSD 14.2 VM in CI.
 - `kin-apps`, `kin-web`, `kin-cli`: file transfer, messages, ping, `kin trace`, device pairing with CPace, port
   forwarding, a SOCKS5 proxy, live video (`kin pipe`), HTTP and native web pages over `kin://`, `kin dump`.
 - `kintv`: a desktop video player.
-- Firmware for the RP2040, Heltec WiFi LoRa 32 V3 (with the `kinboot` A/B bootloader and signed updates) and
-  Seeed XIAO ESP32-C6.
+- Firmware (ready-to-flash release images with `.sha256` checksums):
+  - RP2040, Heltec WiFi LoRa 32 V3 (with the `kinboot` A/B bootloader and signed updates), and Seeed XIAO
+    ESP32-C6: tested on real hardware and built in CI.
+  - RP2350 (Pico 2) and nRF52840 (RAK4631: USB, SX1262 LoRa and Bluetooth LE): built and clippy-checked in CI;
+    not yet tested on real hardware.
 
 ### Documentation and verification
 
