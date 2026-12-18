@@ -125,13 +125,16 @@ jobs:
       - name: Cache elf2uf2-rs
         if: matrix.board == 'rp2040'
         id: elf2uf2-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: ~/.cargo/bin/elf2uf2-rs
           key: elf2uf2-rs-2.2.0-${{ runner.os }}-${{ runner.arch }}
       - name: Install elf2uf2-rs
         if: matrix.board == 'rp2040' && steps.elf2uf2-cache.outputs.cache-hit != 'true'
-        run: cargo install --locked elf2uf2-rs --version 2.2.0
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libudev-dev pkg-config
+          cargo install --locked elf2uf2-rs --version 2.2.0
       - name: Install espflash
         if: matrix.board != 'rp2040'
         run: |
