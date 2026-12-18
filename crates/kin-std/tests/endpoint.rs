@@ -580,6 +580,17 @@ fn message_deadlines() {
                 }
             }
         }
+        // "last" is more urgent than the large messages, so it can overtake the notices of the
+        // last ones abandoned: collect those that are still on their way.
+        while let Ok(m) = conn.recv_message_timeout(Duration::from_millis(300)) {
+            match m {
+                Message::Dropped { error_code, .. } => {
+                    assert_eq!(error_code, kin_net::stream::reset_code::EXPIRED);
+                    dropped += 1;
+                }
+                m => panic!("unexpected after last: {m:?}"),
+            }
+        }
         conn.send_message(b"ok", MessageOpts::default()).unwrap();
         conn.wait_closed(Some(T)).unwrap();
         (data, dropped)
