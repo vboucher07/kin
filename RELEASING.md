@@ -4,7 +4,26 @@ Releases follow [Semantic Versioning](https://semver.org/); [CONTRIBUTING.md](CO
 says which part of the version a change bumps. All published crates (`kin-crypto`, `kin-net`, `kin-std`,
 `kin-apps`, `kin-web`, `kin-cli`) are released together at the workspace version.
 
+## Making a release
+
+From an up-to-date clone, logged in to `gh` with an account that may push release tags:
+
+```sh
+scripts/release.sh major            # or minor, patch, or an exact version: 1.0.0, 1.1.0-rc.1
+```
+
+It shows the version change and the release notes (the `[Unreleased]` section of `CHANGELOG.md`) and asks
+before doing anything. Then it carries out the steps below on its own: it opens the release issue and pull
+request, waits for CI and the merge, tags the merge commit, and follows the release workflow until the
+crates are published. `--dry-run` shows the changes without creating anything. If it is interrupted, run it
+again with the same version: it picks up the open pull request, or only tags if the release commit is
+already on `main`. Its commits and the tag use your GitHub `noreply` address.
+
+Write the release notes before running it: everything under `## [Unreleased]` becomes the release's notes.
+
 ## Steps
+
+These are what `scripts/release.sh` does, for reference or for doing a release by hand.
 
 1. **Open a release issue** ("Release 1.2.0") and collect the pull requests that go in.
 2. **Prepare the release in one pull request** linked to that issue:
