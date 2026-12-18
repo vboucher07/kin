@@ -2,11 +2,12 @@
 //! `ppoll` for receive timeouts with microsecond precision, and `eventfd` for waking a thread
 //! blocked in `ppoll` (see [`super::Signal`]).
 //!
-//! The only `unsafe` code in kin-std. No crates: the six libc functions are declared
-//! here (std already links libc) and the structs follow the 64-bit Linux kernel ABI
-//! (`struct user_msghdr` etc.), which is what glibc and musl pass through on x86_64 and
-//! aarch64. Layouts are checked at compile time below. Everything else (planning batches,
-//! encoding addresses, parsing cmsgs) is safe code working on plain bytes and fields.
+//! The only `unsafe` code in kin-std. No crates: the libc functions are declared
+//! here (std already links libc) and the structs follow the Linux kernel/libc ABI
+//! (`struct user_msghdr` etc.) on 64-bit Linux (x86_64, aarch64, riscv64) and 32-bit
+//! little-endian musl 1.2+ (armv7, 64-bit `time_t`). Layouts are checked at compile time
+//! below. Everything else (planning batches, encoding addresses, parsing cmsgs) is safe
+//! code working on plain bytes and fields.
 
 #![allow(unsafe_code, non_camel_case_types)]
 
@@ -21,7 +22,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::{Capabilities, MAX_BATCH, MAX_GSO_BYTES, MAX_GSO_SEGMENTS, RecvBuffers, Transmit};
 
-// --- Kernel ABI (identical on x86_64 and aarch64) -------------------------------------------
+// --- Kernel ABI (64-bit Linux and 32-bit little-endian musl 1.2+) ---------------------------
 
 #[repr(C)]
 struct pollfd {
@@ -30,6 +31,8 @@ struct pollfd {
     revents: i16,
 }
 
+/// `struct timespec` with 64-bit `time_t` (64-bit Linux and 32-bit little-endian musl 1.2+, where
+/// `tv_nsec` is a 32-bit `long` followed by 4 zero-padded bytes, matching `i64` in little-endian).
 #[repr(C)]
 struct timespec {
     tv_sec: i64,
@@ -66,8 +69,12 @@ const EFD_CLOEXEC: c_int = 0o2_000_000;
 const IFNAMSIZ: usize = 16;
 const IFF_TUN: u16 = 0x0001;
 const IFF_NO_PI: u16 = 0x1000;
-/// `_IOW('T', 202, int)` — identical on x86_64 and aarch64 Linux.
-const TUNSETIFF: std::ffi::c_ulong = 0x4004_54ca;
+#[cfg(target_env = "musl")]
+type IoctlReq = c_int;
+#[cfg(not(target_env = "musl"))]
+type IoctlReq = std::ffi::c_ulong;
+/// `_IOW('T', 202, int)` — identical on x86_64, aarch64, riscv64 and armv7 Linux.
+const TUNSETIFF: IoctlReq = 0x4004_54ca;
 const EPERM: i32 = 1;
 const EINTR: i32 = 4;
 const EIO: i32 = 5;
@@ -153,21 +160,28 @@ union SockAddr {
     v6: sockaddr_in6,
 }
 
+const GSO_PAD: usize = size_of::<usize>() - size_of::<u16>();
+
 /// `CMSG_SPACE(sizeof(u16))` bytes holding one `UDP_SEGMENT` control message.
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct GsoCmsg {
     hdr: cmsghdr,
     segment: u16,
-    _pad: [u8; 6],
+    _pad: [u8; GSO_PAD],
 }
 
-/// `struct ifreq` subset for `TUNSETIFF` (`sizeof(struct ifreq) == 40` on 64-bit Linux).
+#[cfg(target_pointer_width = "64")]
+const IFREQ_PAD: usize = 22;
+#[cfg(target_pointer_width = "32")]
+const IFREQ_PAD: usize = 14;
+
+/// `struct ifreq` subset for `TUNSETIFF` (`sizeof(struct ifreq)` is 40 on 64-bit, 32 on 32-bit).
 #[repr(C)]
 struct ifreq_tun {
     ifr_name: [u8; IFNAMSIZ],
     ifr_flags: u16,
-    _pad: [u8; 22],
+    _pad: [u8; IFREQ_PAD],
 }
 
 /// Receive control buffer (room for the `UDP_GRO` cmsg and a little more).
@@ -178,19 +192,8 @@ struct CmsgBuf([u8; 64]);
 const CMSG_HDR: usize = size_of::<cmsghdr>();
 
 const _: () = {
-    assert!(size_of::<iovec>() == 16 && align_of::<iovec>() == 8);
-    assert!(size_of::<msghdr>() == 56 && align_of::<msghdr>() == 8);
-    assert!(offset_of!(msghdr, msg_namelen) == 8);
-    assert!(offset_of!(msghdr, msg_iov) == 16);
-    assert!(offset_of!(msghdr, msg_iovlen) == 24);
-    assert!(offset_of!(msghdr, msg_control) == 32);
-    assert!(offset_of!(msghdr, msg_controllen) == 40);
-    assert!(offset_of!(msghdr, msg_flags) == 48);
-    assert!(size_of::<mmsghdr>() == 64 && offset_of!(mmsghdr, msg_len) == 56);
-    assert!(CMSG_HDR == 16);
     assert!(size_of::<pollfd>() == 8 && offset_of!(pollfd, revents) == 6);
     assert!(size_of::<timespec>() == 16 && offset_of!(timespec, tv_nsec) == 8);
-    assert!(offset_of!(cmsghdr, cmsg_level) == 8 && offset_of!(cmsghdr, cmsg_type) == 12);
     assert!(size_of::<sockaddr_in>() == 16 && align_of::<sockaddr_in>() == 4);
     assert!(offset_of!(sockaddr_in, sin_port) == 2 && offset_of!(sockaddr_in, sin_addr) == 4);
     assert!(size_of::<sockaddr_in6>() == 28 && align_of::<sockaddr_in6>() == 4);
@@ -201,14 +204,51 @@ const _: () = {
     assert!(size_of::<sockaddr_storage>() == 128 && align_of::<sockaddr_storage>() == 8);
     assert!(offset_of!(sockaddr_storage, data) == 2);
     assert!(size_of::<SockAddr>() == 28);
-    // CMSG_LEN(2) == 18 at offset 0, CMSG_DATA at 16, CMSG_SPACE(2) == 24.
-    assert!(offset_of!(GsoCmsg, segment) == CMSG_HDR && size_of::<GsoCmsg>() == 24);
     assert!(align_of::<CmsgBuf>() >= align_of::<cmsghdr>());
-    assert!(size_of::<ifreq_tun>() == 40 && offset_of!(ifreq_tun, ifr_flags) == IFNAMSIZ);
+    assert!(offset_of!(GsoCmsg, segment) == CMSG_HDR);
+    assert!(offset_of!(ifreq_tun, ifr_flags) == IFNAMSIZ);
+    #[cfg(target_pointer_width = "64")]
+    {
+        assert!(size_of::<iovec>() == 16 && align_of::<iovec>() == 8);
+        assert!(size_of::<msghdr>() == 56 && align_of::<msghdr>() == 8);
+        assert!(offset_of!(msghdr, msg_namelen) == 8);
+        assert!(offset_of!(msghdr, msg_iov) == 16);
+        assert!(offset_of!(msghdr, msg_iovlen) == 24);
+        assert!(offset_of!(msghdr, msg_control) == 32);
+        assert!(offset_of!(msghdr, msg_controllen) == 40);
+        assert!(offset_of!(msghdr, msg_flags) == 48);
+        assert!(size_of::<mmsghdr>() == 64 && offset_of!(mmsghdr, msg_len) == 56);
+        assert!(CMSG_HDR == 16);
+        assert!(offset_of!(cmsghdr, cmsg_level) == 8 && offset_of!(cmsghdr, cmsg_type) == 12);
+        // CMSG_LEN(2) == 18 at offset 0, CMSG_DATA at 16, CMSG_SPACE(2) == 24.
+        assert!(size_of::<GsoCmsg>() == 24);
+        assert!(size_of::<ifreq_tun>() == 40);
+    }
+    #[cfg(target_pointer_width = "32")]
+    {
+        assert!(size_of::<iovec>() == 8 && align_of::<iovec>() == 4);
+        assert!(size_of::<msghdr>() == 28 && align_of::<msghdr>() == 4);
+        assert!(offset_of!(msghdr, msg_namelen) == 4);
+        assert!(offset_of!(msghdr, msg_iov) == 8);
+        assert!(offset_of!(msghdr, msg_iovlen) == 12);
+        assert!(offset_of!(msghdr, msg_control) == 16);
+        assert!(offset_of!(msghdr, msg_controllen) == 20);
+        assert!(offset_of!(msghdr, msg_flags) == 24);
+        assert!(size_of::<mmsghdr>() == 32 && offset_of!(mmsghdr, msg_len) == 28);
+        assert!(CMSG_HDR == 12);
+        assert!(offset_of!(cmsghdr, cmsg_level) == 4 && offset_of!(cmsghdr, cmsg_type) == 8);
+        // CMSG_LEN(2) == 14 at offset 0, CMSG_DATA at 12, CMSG_SPACE(2) == 16.
+        assert!(size_of::<GsoCmsg>() == 16);
+        assert!(size_of::<ifreq_tun>() == 32);
+    }
 };
 
 unsafe extern "C" {
     fn sendmmsg(fd: c_int, msgvec: *mut mmsghdr, vlen: c_uint, flags: c_int) -> c_int;
+    #[cfg_attr(
+        all(target_pointer_width = "32", target_env = "musl"),
+        link_name = "__recvmmsg_time64"
+    )]
     fn recvmmsg(
         fd: c_int,
         msgvec: *mut mmsghdr,
@@ -218,9 +258,15 @@ unsafe extern "C" {
     ) -> c_int;
     fn setsockopt(fd: c_int, level: c_int, name: c_int, val: *const c_void, len: u32) -> c_int;
     fn getsockopt(fd: c_int, level: c_int, name: c_int, val: *mut c_void, len: *mut u32) -> c_int;
+    // On 32-bit musl 1.2+, `ppoll` in libc.a is the legacy 32-bit-time_t symbol; C headers redirect
+    // to `__ppoll_time64` for 64-bit `struct timespec`.
+    #[cfg_attr(
+        all(target_pointer_width = "32", target_env = "musl"),
+        link_name = "__ppoll_time64"
+    )]
     fn ppoll(
         fds: *mut pollfd,
-        nfds: u64,
+        nfds: usize,
         timeout: *const timespec,
         sigmask: *const c_void,
     ) -> c_int;
@@ -228,7 +274,7 @@ unsafe extern "C" {
     fn socket(domain: c_int, ty: c_int, protocol: c_int) -> c_int;
     fn bind(fd: c_int, addr: *const c_void, len: u32) -> c_int;
     fn connect(fd: c_int, addr: *const c_void, len: u32) -> c_int;
-    fn ioctl(fd: c_int, request: std::ffi::c_ulong, ...) -> c_int;
+    fn ioctl(fd: c_int, request: IoctlReq, ...) -> c_int;
 }
 
 const IOVEC_ZERO: iovec = iovec {
@@ -270,7 +316,7 @@ impl GsoCmsg {
                 cmsg_type: UDP_SEGMENT,
             },
             segment,
-            _pad: [0; 6],
+            _pad: [0; GSO_PAD],
         }
     }
 }
@@ -422,8 +468,15 @@ const SOL_BLUETOOTH: c_int = 274;
 const BT_RCVMTU: c_int = 13;
 const BDADDR_LE_PUBLIC: u8 = 1;
 const BDADDR_LE_RANDOM: u8 = 2;
+// On 32-bit musl 1.2+, `timeval` has 64-bit fields so `SO_*TIMEO` is `SO_*TIMEO_NEW` (66 / 67).
+#[cfg(target_pointer_width = "64")]
 const SO_RCVTIMEO: c_int = 20;
+#[cfg(target_pointer_width = "64")]
 const SO_SNDTIMEO: c_int = 21;
+#[cfg(all(target_pointer_width = "32", target_env = "musl"))]
+const SO_RCVTIMEO: c_int = 66;
+#[cfg(all(target_pointer_width = "32", target_env = "musl"))]
+const SO_SNDTIMEO: c_int = 67;
 
 /// `struct sockaddr_l2`.
 #[repr(C)]
@@ -545,11 +598,11 @@ pub(super) fn tun_open(name: &str) -> io::Result<(File, String)> {
     let mut req = ifreq_tun {
         ifr_name: [0u8; IFNAMSIZ],
         ifr_flags: IFF_TUN | IFF_NO_PI,
-        _pad: [0u8; 22],
+        _pad: [0u8; IFREQ_PAD],
     };
     req.ifr_name[..bytes.len()].copy_from_slice(bytes);
     // SAFETY: `file` is a valid open `/dev/net/tun` fd and `req` is a properly sized, aligned
-    // `struct ifreq` (`size_of::<ifreq_tun>() == 40`, checked at compile time) live for the call.
+    // `struct ifreq` (checked at compile time) live for the call.
     if unsafe { ioctl(file.as_raw_fd(), TUNSETIFF, &raw mut req) } < 0 {
         return Err(io::Error::last_os_error());
     }
@@ -642,12 +695,13 @@ fn decode_addr(s: &sockaddr_storage, len: u32) -> Option<SocketAddr> {
 
 /// Finds the `UDP_GRO` segment size in a received control buffer.
 fn parse_gro(ctrl: &[u8]) -> Option<usize> {
+    const LEN_SZ: usize = size_of::<usize>();
     const LEVEL: usize = offset_of!(cmsghdr, cmsg_level);
     const TYPE: usize = offset_of!(cmsghdr, cmsg_type);
     let rd4 = |o: usize| i32::from_ne_bytes([ctrl[o], ctrl[o + 1], ctrl[o + 2], ctrl[o + 3]]);
     let mut off = 0;
     while off + CMSG_HDR <= ctrl.len() {
-        let len = usize::from_ne_bytes(ctrl[off..off + 8].try_into().ok()?);
+        let len = usize::from_ne_bytes(ctrl[off..off + LEN_SZ].try_into().ok()?);
         if len < CMSG_HDR || off + len > ctrl.len() {
             return None;
         }
@@ -952,14 +1006,7 @@ pub(super) fn poll(fds: &mut [super::PollFd], timeout: std::time::Duration) -> i
     // SAFETY: `raw` is an initialised Vec of `raw.len()` pollfds and `ts` a live local; both
     // outlive the call, nfds matches the Vec's length, and the kernel only writes the
     // `revents` fields. A null sigmask leaves the signal mask unchanged.
-    let r = unsafe {
-        ppoll(
-            raw.as_mut_ptr(),
-            raw.len() as u64,
-            &raw const ts,
-            ptr::null(),
-        )
-    };
+    let r = unsafe { ppoll(raw.as_mut_ptr(), raw.len(), &raw const ts, ptr::null()) };
     if r < 0 {
         let e = io::Error::last_os_error();
         return if e.raw_os_error() == Some(EINTR) {
@@ -1070,21 +1117,26 @@ mod tests {
 
     #[test]
     fn gro_cmsg_parse() {
+        const L: usize = size_of::<usize>();
+        const LEVEL: usize = offset_of!(cmsghdr, cmsg_level);
+        const TYPE: usize = offset_of!(cmsghdr, cmsg_type);
+        const MSG_LEN: usize = CMSG_HDR + 4;
+        const STEP: usize = MSG_LEN.next_multiple_of(L);
         let mut buf = [0u8; 64];
-        // An unrelated cmsg first (len 20 -> padded to 24), then UDP_GRO with an int.
-        buf[0..8].copy_from_slice(&20usize.to_ne_bytes());
-        buf[8..12].copy_from_slice(&0i32.to_ne_bytes());
-        buf[12..16].copy_from_slice(&1i32.to_ne_bytes());
-        buf[24..32].copy_from_slice(&20usize.to_ne_bytes());
-        buf[32..36].copy_from_slice(&SOL_UDP.to_ne_bytes());
-        buf[36..40].copy_from_slice(&UDP_GRO.to_ne_bytes());
-        buf[40..44].copy_from_slice(&1400i32.to_ne_bytes());
-        assert_eq!(parse_gro(&buf[..48]), Some(1400));
-        assert_eq!(parse_gro(&buf[..24]), None);
+        // An unrelated cmsg first, then UDP_GRO with an int.
+        buf[0..L].copy_from_slice(&MSG_LEN.to_ne_bytes());
+        buf[LEVEL..LEVEL + 4].copy_from_slice(&0i32.to_ne_bytes());
+        buf[TYPE..TYPE + 4].copy_from_slice(&1i32.to_ne_bytes());
+        buf[STEP..STEP + L].copy_from_slice(&MSG_LEN.to_ne_bytes());
+        buf[STEP + LEVEL..STEP + LEVEL + 4].copy_from_slice(&SOL_UDP.to_ne_bytes());
+        buf[STEP + TYPE..STEP + TYPE + 4].copy_from_slice(&UDP_GRO.to_ne_bytes());
+        buf[STEP + CMSG_HDR..STEP + CMSG_HDR + 4].copy_from_slice(&1400i32.to_ne_bytes());
+        assert_eq!(parse_gro(&buf[..STEP * 2]), Some(1400));
+        assert_eq!(parse_gro(&buf[..STEP]), None);
         assert_eq!(parse_gro(&[]), None);
         // Bogus length must not loop or panic.
         let mut bad = [0u8; 32];
-        bad[0..8].copy_from_slice(&4usize.to_ne_bytes());
+        bad[0..L].copy_from_slice(&4usize.to_ne_bytes());
         assert_eq!(parse_gro(&bad), None);
     }
 

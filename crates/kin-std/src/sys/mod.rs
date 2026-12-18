@@ -31,7 +31,17 @@ use std::net::{SocketAddr, UdpSocket};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
-#[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+#[cfg(all(
+    target_os = "linux",
+    any(
+        target_pointer_width = "64",
+        all(
+            target_pointer_width = "32",
+            target_endian = "little",
+            target_env = "musl"
+        )
+    )
+))]
 mod linux;
 mod portable;
 
@@ -47,13 +57,33 @@ pub(crate) fn tcp_liveness(
     interval: Duration,
     count: u32,
 ) -> io::Result<()> {
-    #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+    #[cfg(all(
+        target_os = "linux",
+        any(
+            target_pointer_width = "64",
+            all(
+                target_pointer_width = "32",
+                target_endian = "little",
+                target_env = "musl"
+            )
+        )
+    ))]
     {
         let ms = u32::try_from(user_timeout.as_millis()).unwrap_or(u32::MAX);
         let secs = |d: Duration| u32::try_from(d.as_secs()).unwrap_or(u32::MAX).max(1);
         linux::tcp_liveness(s, ms, secs(idle), secs(interval), count)
     }
-    #[cfg(not(all(target_os = "linux", target_pointer_width = "64")))]
+    #[cfg(not(all(
+        target_os = "linux",
+        any(
+            target_pointer_width = "64",
+            all(
+                target_pointer_width = "32",
+                target_endian = "little",
+                target_env = "musl"
+            )
+        )
+    )))]
     {
         let _ = (s, user_timeout, idle, interval, count);
         Ok(())
@@ -63,11 +93,31 @@ pub(crate) fn tcp_liveness(
 /// A UDP socket on `addr` that other sockets can bind too (`SO_REUSEADDR` + `SO_REUSEPORT` on
 /// Linux), for the LAN discovery port; a plain bind elsewhere.
 pub(crate) fn udp_bind_shared(addr: SocketAddr) -> io::Result<UdpSocket> {
-    #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+    #[cfg(all(
+        target_os = "linux",
+        any(
+            target_pointer_width = "64",
+            all(
+                target_pointer_width = "32",
+                target_endian = "little",
+                target_env = "musl"
+            )
+        )
+    ))]
     {
         linux::udp_bind_shared(addr)
     }
-    #[cfg(not(all(target_os = "linux", target_pointer_width = "64")))]
+    #[cfg(not(all(
+        target_os = "linux",
+        any(
+            target_pointer_width = "64",
+            all(
+                target_pointer_width = "32",
+                target_endian = "little",
+                target_env = "musl"
+            )
+        )
+    )))]
     {
         UdpSocket::bind(addr)
     }
@@ -85,11 +135,31 @@ pub(crate) fn l2cap_connect(
     timeout: Duration,
     read_timeout: Duration,
 ) -> io::Result<std::fs::File> {
-    #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+    #[cfg(all(
+        target_os = "linux",
+        any(
+            target_pointer_width = "64",
+            all(
+                target_pointer_width = "32",
+                target_endian = "little",
+                target_env = "musl"
+            )
+        )
+    ))]
     {
         linux::l2cap_connect(addr, random, psm, mtu, timeout, read_timeout)
     }
-    #[cfg(not(all(target_os = "linux", target_pointer_width = "64")))]
+    #[cfg(not(all(
+        target_os = "linux",
+        any(
+            target_pointer_width = "64",
+            all(
+                target_pointer_width = "32",
+                target_endian = "little",
+                target_env = "musl"
+            )
+        )
+    )))]
     {
         let _ = (addr, random, psm, mtu, timeout, read_timeout);
         Err(io::Error::new(
@@ -102,16 +172,36 @@ pub(crate) fn l2cap_connect(
 /// Opens a Linux TUN device (`IFF_TUN | IFF_NO_PI`, docs/milestone-5.5.md §8).
 /// Returns the open device file and its kernel-assigned interface name.
 pub(crate) fn tun_open(name: &str) -> io::Result<(std::fs::File, String)> {
-    #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+    #[cfg(all(
+        target_os = "linux",
+        any(
+            target_pointer_width = "64",
+            all(
+                target_pointer_width = "32",
+                target_endian = "little",
+                target_env = "musl"
+            )
+        )
+    ))]
     {
         linux::tun_open(name)
     }
-    #[cfg(not(all(target_os = "linux", target_pointer_width = "64")))]
+    #[cfg(not(all(
+        target_os = "linux",
+        any(
+            target_pointer_width = "64",
+            all(
+                target_pointer_width = "32",
+                target_endian = "little",
+                target_env = "musl"
+            )
+        )
+    )))]
     {
         let _ = name;
         Err(io::Error::new(
             io::ErrorKind::Unsupported,
-            "TUN interfaces are only supported on 64-bit Linux",
+            "TUN interfaces are only supported on Linux",
         ))
     }
 }
@@ -305,12 +395,32 @@ impl BatchSocket {
         self.set_buffer_size(false, bytes)
     }
 
-    #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+    #[cfg(all(
+        target_os = "linux",
+        any(
+            target_pointer_width = "64",
+            all(
+                target_pointer_width = "32",
+                target_endian = "little",
+                target_env = "musl"
+            )
+        )
+    ))]
     fn set_buffer_size(&self, recv: bool, bytes: usize) -> io::Result<Option<usize>> {
         linux::set_buffer_size(&self.socket, recv, bytes).map(Some)
     }
 
-    #[cfg(not(all(target_os = "linux", target_pointer_width = "64")))]
+    #[cfg(not(all(
+        target_os = "linux",
+        any(
+            target_pointer_width = "64",
+            all(
+                target_pointer_width = "32",
+                target_endian = "little",
+                target_env = "musl"
+            )
+        )
+    )))]
     fn set_buffer_size(&self, _recv: bool, _bytes: usize) -> io::Result<Option<usize>> {
         Ok(None)
     }
@@ -318,7 +428,17 @@ impl BatchSocket {
     /// Unwraps the socket, switching GRO back off first so plain `recv_from` sees single
     /// datagrams again.
     pub fn into_inner(self) -> UdpSocket {
-        #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+        #[cfg(all(
+            target_os = "linux",
+            any(
+                target_pointer_width = "64",
+                all(
+                    target_pointer_width = "32",
+                    target_endian = "little",
+                    target_env = "musl"
+                )
+            )
+        ))]
         if self.gro {
             let _ = linux::set_gro(&self.socket, false);
         }
@@ -358,7 +478,17 @@ impl BatchSocket {
     }
 
     fn send_valid(&self, txs: &[Transmit<'_>]) -> io::Result<usize> {
-        #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+        #[cfg(all(
+            target_os = "linux",
+            any(
+                target_pointer_width = "64",
+                all(
+                    target_pointer_width = "32",
+                    target_endian = "little",
+                    target_env = "musl"
+                )
+            )
+        ))]
         if self.sendmmsg {
             return linux::send(&self.socket, txs, &self.gso);
         }
@@ -390,7 +520,17 @@ impl BatchSocket {
             ));
         }
         let mut dontwait = timeout == Some(Duration::ZERO);
-        #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+        #[cfg(all(
+            target_os = "linux",
+            any(
+                target_pointer_width = "64",
+                all(
+                    target_pointer_width = "32",
+                    target_endian = "little",
+                    target_env = "musl"
+                )
+            )
+        ))]
         if let Some(d) = timeout
             && !dontwait
             && self.recvmmsg
@@ -421,7 +561,17 @@ impl BatchSocket {
     }
 
     fn recv_inner(&self, bufs: &mut RecvBuffers, dontwait: bool) -> io::Result<()> {
-        #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+        #[cfg(all(
+            target_os = "linux",
+            any(
+                target_pointer_width = "64",
+                all(
+                    target_pointer_width = "32",
+                    target_endian = "little",
+                    target_env = "musl"
+                )
+            )
+        ))]
         if self.recvmmsg {
             return linux::recv(&self.socket, bufs, dontwait);
         }
@@ -447,11 +597,31 @@ impl BatchSocket {
     /// `recvmmsg`). Elsewhere it ignores the signal, and a waker has to send this socket a
     /// datagram instead (an empty one: drivers skip those).
     pub fn signal_wait_supported(&self, signal: &Signal) -> bool {
-        #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+        #[cfg(all(
+            target_os = "linux",
+            any(
+                target_pointer_width = "64",
+                all(
+                    target_pointer_width = "32",
+                    target_endian = "little",
+                    target_env = "musl"
+                )
+            )
+        ))]
         {
             self.recvmmsg && matches!(signal.inner, SignalInner::EventFd(_))
         }
-        #[cfg(not(all(target_os = "linux", target_pointer_width = "64")))]
+        #[cfg(not(all(
+            target_os = "linux",
+            any(
+                target_pointer_width = "64",
+                all(
+                    target_pointer_width = "32",
+                    target_endian = "little",
+                    target_env = "musl"
+                )
+            )
+        )))]
         {
             let _ = signal;
             false
@@ -467,7 +637,17 @@ impl BatchSocket {
         timeout: Duration,
         signal: &Signal,
     ) -> io::Result<usize> {
-        #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+        #[cfg(all(
+            target_os = "linux",
+            any(
+                target_pointer_width = "64",
+                all(
+                    target_pointer_width = "32",
+                    target_endian = "little",
+                    target_env = "musl"
+                )
+            )
+        ))]
         if self.signal_wait_supported(signal) && !timeout.is_zero() {
             use std::os::fd::AsRawFd;
             let (sock, woke) = linux::wait_readable_or(&self.socket, signal.as_raw_fd(), timeout)?;
@@ -499,7 +679,17 @@ pub struct Signal {
 
 #[derive(Debug)]
 enum SignalInner {
-    #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+    #[cfg(all(
+        target_os = "linux",
+        any(
+            target_pointer_width = "64",
+            all(
+                target_pointer_width = "32",
+                target_endian = "little",
+                target_env = "musl"
+            )
+        )
+    ))]
     EventFd(std::fs::File),
     Pair {
         rx: UdpSocket,
@@ -510,7 +700,17 @@ enum SignalInner {
 impl Signal {
     /// A new, unset signal.
     pub fn new() -> io::Result<Self> {
-        #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+        #[cfg(all(
+            target_os = "linux",
+            any(
+                target_pointer_width = "64",
+                all(
+                    target_pointer_width = "32",
+                    target_endian = "little",
+                    target_env = "musl"
+                )
+            )
+        ))]
         if let Ok(f) = linux::new_eventfd() {
             return Ok(Signal {
                 inner: SignalInner::EventFd(f),
@@ -531,7 +731,17 @@ impl Signal {
     /// keep their own "already notified" flag.
     pub fn notify(&self) {
         match &self.inner {
-            #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+            #[cfg(all(
+                target_os = "linux",
+                any(
+                    target_pointer_width = "64",
+                    all(
+                        target_pointer_width = "32",
+                        target_endian = "little",
+                        target_env = "musl"
+                    )
+                )
+            ))]
             SignalInner::EventFd(f) => {
                 use std::io::Write;
                 // Only fails if the counter would overflow, i.e. it is already set.
@@ -547,7 +757,17 @@ impl Signal {
     /// Resets the signal (the fd is no longer readable until the next `notify`).
     pub fn drain(&self) {
         match &self.inner {
-            #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+            #[cfg(all(
+                target_os = "linux",
+                any(
+                    target_pointer_width = "64",
+                    all(
+                        target_pointer_width = "32",
+                        target_endian = "little",
+                        target_env = "musl"
+                    )
+                )
+            ))]
             SignalInner::EventFd(f) => {
                 use std::io::Read;
                 let mut b = [0u8; 8];
@@ -565,7 +785,17 @@ impl Signal {
 impl std::os::fd::AsRawFd for Signal {
     fn as_raw_fd(&self) -> std::os::fd::RawFd {
         match &self.inner {
-            #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+            #[cfg(all(
+                target_os = "linux",
+                any(
+                    target_pointer_width = "64",
+                    all(
+                        target_pointer_width = "32",
+                        target_endian = "little",
+                        target_env = "musl"
+                    )
+                )
+            ))]
             SignalInner::EventFd(f) => f.as_raw_fd(),
             SignalInner::Pair { rx, .. } => rx.as_raw_fd(),
         }
@@ -604,18 +834,48 @@ impl PollFd {
 /// elsewhere); used by the local daemon.
 #[cfg(unix)]
 pub fn poll(fds: &mut [PollFd], timeout: Duration) -> io::Result<usize> {
-    #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+    #[cfg(all(
+        target_os = "linux",
+        any(
+            target_pointer_width = "64",
+            all(
+                target_pointer_width = "32",
+                target_endian = "little",
+                target_env = "musl"
+            )
+        )
+    ))]
     {
         linux::poll(fds, timeout)
     }
-    #[cfg(not(all(target_os = "linux", target_pointer_width = "64")))]
+    #[cfg(not(all(
+        target_os = "linux",
+        any(
+            target_pointer_width = "64",
+            all(
+                target_pointer_width = "32",
+                target_endian = "little",
+                target_env = "musl"
+            )
+        )
+    )))]
     {
         let _ = (fds, timeout);
         Err(io::ErrorKind::Unsupported.into())
     }
 }
 
-#[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+#[cfg(all(
+    target_os = "linux",
+    any(
+        target_pointer_width = "64",
+        all(
+            target_pointer_width = "32",
+            target_endian = "little",
+            target_env = "musl"
+        )
+    )
+))]
 fn probe(socket: &UdpSocket, config: Config) -> Capabilities {
     if config.batch_syscalls {
         linux::probe(socket, config.gso, config.gro)
@@ -624,7 +884,17 @@ fn probe(socket: &UdpSocket, config: Config) -> Capabilities {
     }
 }
 
-#[cfg(not(all(target_os = "linux", target_pointer_width = "64")))]
+#[cfg(not(all(
+    target_os = "linux",
+    any(
+        target_pointer_width = "64",
+        all(
+            target_pointer_width = "32",
+            target_endian = "little",
+            target_env = "musl"
+        )
+    )
+)))]
 fn probe(_socket: &UdpSocket, _config: Config) -> Capabilities {
     Capabilities::default()
 }

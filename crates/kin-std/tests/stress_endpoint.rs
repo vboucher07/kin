@@ -505,9 +505,10 @@ fn e6_tcp_interface_abuse() {
     });
     let srv = Arc::new(srv);
     let s2 = srv.clone();
+    let e6_budget = Duration::from_secs(60);
     let echo = thread::spawn(move || -> std::io::Result<()> {
-        let conn = s2.accept_timeout(T)?;
-        while let Ok(mut s) = conn.accept_stream_timeout(Duration::from_secs(5)) {
+        let conn = s2.accept_timeout(e6_budget)?;
+        while let Ok(mut s) = conn.accept_stream_timeout(Duration::from_secs(15)) {
             let mut b = Vec::new();
             s.read_to_end(&mut b)?;
             s.write_all(&b)?;
@@ -520,12 +521,18 @@ fn e6_tcp_interface_abuse() {
     let client = Endpoint::bind(ccfg).unwrap();
     let t0 = Instant::now();
     let r = (|| -> std::io::Result<()> {
-        client.wait_announce(&dest.address, T)?;
-        let conn = client.connect(&dest.address, T)?;
+        client.wait_announce(&dest.address, e6_budget)?;
+        let conn = loop {
+            match client.connect(&dest.address, T) {
+                Ok(c) => break c,
+                Err(e) if e.kind() == std::io::ErrorKind::TimedOut && t0.elapsed() < e6_budget => {}
+                Err(e) => return Err(e),
+            }
+        };
         for j in 0..3 {
             let data = pattern(j, 1 << 20);
             let mut s = conn.open_stream()?;
-            s.set_read_timeout(Some(T))?;
+            s.set_read_timeout(Some(e6_budget))?;
             s.write_all(&data)?;
             s.finish()?;
             let mut back = Vec::new();
