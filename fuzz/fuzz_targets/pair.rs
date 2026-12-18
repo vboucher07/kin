@@ -1,4 +1,4 @@
-//! Pairing (docs/milestone-4.5.md §5): a new device and a home node, each fed packets from
+//! Pairing: a new device and a home node, each fed packets from
 //! anyone on the LAN. The input is a list of `[side][len][bytes]` records. Nothing may panic, a
 //! device must never pair with a home node that doesn't know its code, and wrong confirmations
 //! must never raise the device's tries.

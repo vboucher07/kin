@@ -1,4 +1,4 @@
-//! The hash chain behind post-quantum announces (docs/milestone-5.5.md §2.7, "Post-quantum
+//! The hash chain behind post-quantum announces ("Post-quantum
 //! announces"): one value per time slot, each the hash of the next, released in slot order.
 //!
 //! `v_s = BLAKE2s-256("kin/announce-chain/1" ‖ ctx ‖ s (u32 LE) ‖ v_{s+1})`, where `ctx` is

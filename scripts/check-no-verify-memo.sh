@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Fails if the dev-only `verify-memo` feature is enabled in the release `kin` build
-# (docs/milestone-5.md §6). `cargo tree` lists normal dependency features only; dev-dependencies
+# Fails if the dev-only `verify-memo` feature is enabled in the release `kin` build.
+# `cargo tree` lists normal dependency features only; dev-dependencies
 # (which turn it on for tests) are excluded.
 set -euo pipefail
 cd "$(dirname "$0")/.."

@@ -45,7 +45,7 @@ pub const KEY_LEN: usize = 32;
 /// `aarch64` ARMv8 AES + PMULL).
 ///
 /// Always `false` on MCUs and on builds without `feature = "std"` or compile-time AES target
-/// features. Used by `retirust` to choose suite 2 only when both endpoints have hardware AES.
+/// features. Used by Kin to choose suite 2 only when both endpoints have hardware AES.
 pub fn has_hardware_aes() -> bool {
     #[cfg(any(
         target_arch = "x86_64",

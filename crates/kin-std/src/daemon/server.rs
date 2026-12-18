@@ -914,7 +914,7 @@ impl Server {
             op::CONNECT => {
                 let addr = d.address()?;
                 let timeout = Duration::from_millis(d.u64()?).min(MAX_CONNECT_TIMEOUT);
-                // Optional (M3 step 7): minimum path rate in bit/s.
+                // Optional: minimum path rate in bit/s.
                 let min_rate = d.rest().try_into().map_or(0, u64::from_le_bytes);
                 if c.connecting >= MAX_CONNECTING {
                     c.respond_err(

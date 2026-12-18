@@ -1,4 +1,4 @@
-//! Reliable streams, ACKs, loss recovery, flow and congestion control (docs/milestone-1.md §6).
+//! Reliable streams, ACKs, loss recovery, flow and congestion control.
 //!
 //! [`Transport`] is the per-session transport state, modelled on QUIC (RFC 9000 / RFC 9002),
 //! simplified. It is sans-I/O and knows nothing about crypto: the session layer feeds it
@@ -47,7 +47,7 @@
 //! for streams opened by the handshake initiator and 1 for the responder, `uni_bit` is 1 for
 //! unidirectional streams (only the opener sends). Indexes count up per (opener, kind).
 //!
-//! **Open credit** (docs/milestone-2.md §2): each side tells the other how many streams of each
+//! **Open credit**: each side tells the other how many streams of each
 //! kind it may open, first in the handshake (`Params::max_streams`,
 //! `Params::max_streams_uni`), then with MAX_STREAMS frames, as cumulative counts (RFC 9000
 //! §4.6). Credit is a promise of a slot: we only grant as many peer streams as we keep slots
@@ -75,14 +75,13 @@
 //! reset (STOP_SENDING) and discards what arrives meanwhile; a received STOP_SENDING resets our
 //! direction with the peer's code.
 //!
-//! **Messages** (§4): [`Transport::send_message`] is one unidirectional stream, written whole
-//! and finished at once, with an optional deadline: if it isn't fully acknowledged by then, it
-//! is reset ([`reset_code::EXPIRED`]). The receiver gets it from
-//! [`Transport::poll_stream_event`] once complete and reads it with
-//! [`Transport::read_message`]; a message still arriving is reported once before
-//! ([`StreamEvent::MessageStarted`]), so the receiver can refuse it early.
+//! **Messages**: [`Transport::send_message`] is one unidirectional stream, written whole and
+//! finished at once, with an optional deadline: if it isn't fully acknowledged by then, it is reset
+//! ([`reset_code::EXPIRED`]). The receiver gets it from [`Transport::poll_stream_event`] once
+//! complete and reads it with [`Transport::read_message`]; a message still arriving is reported
+//! once before ([`StreamEvent::MessageStarted`]), so the receiver can refuse it early.
 //!
-//! # Scheduling (§3)
+//! # Scheduling
 //!
 //! Sender-local, nothing on the wire: every stream and every queued datagram has an urgency
 //! 0–7 (0 = most urgent, default 3) and streams an incremental flag (RFC 9218's model). Each
@@ -97,9 +96,9 @@
 //!
 //! # Recovery and congestion
 //!
-//! RFC 9002: RTT estimation (§5), packet- and time-threshold loss detection (§6), PTO with
-//! exponential backoff (two probes; they carry the oldest in-flight data again, or PING).
-//! Persistent congestion is not implemented.
+//! RFC 9002: RTT estimation, packet- and time-threshold loss detection, PTO with exponential
+//! backoff (two probes; they carry the oldest in-flight data again, or PING). Persistent congestion
+//! is not implemented.
 //!
 //! Loss thresholds start at RFC 9002's 3 packets and 9/8 RTT and adapt to reordering: when a
 //! packet declared lost is acknowledged after all (a spurious loss: every lost packet stays in
@@ -107,16 +106,15 @@
 //! and the time threshold by 1/8 RTT (at most 2 RTT). NewReno also undoes the window reduction
 //! that loss caused.
 //!
-//! Congestion control is chosen by [`Config::congestion`]: BBR (default; see `bbr.rs`) or
-//! NewReno in bytes (§7), both starting from a window of 10 × `max_payload`. Both are paced
-//! when [`Config::pacing`] is set (default): `poll_payload` holds ack-eliciting packets back
-//! until the pacer allows them and `poll_timeout` reports when that is (per-packet send times
-//! with a small burst allowance, see `cc.rs`). Probes and pure ACKs are not paced. Every in-flight packet
-//! records delivery-rate state (bytes delivered, times, app-limited) for BBR's bandwidth
-//! samples. Lost *stream byte ranges* are retransmitted, not packets (never after a reset);
-//! MAX_DATA / MAX_STREAM_DATA / MAX_STREAMS are re-sent with fresh values when a packet
-//! carrying them is lost, RESET_STREAM and STOP_SENDING until acknowledged (or moot);
-//! datagrams are never retransmitted.
+//! Congestion control is chosen by [`Config::congestion`]: BBR (default; see `bbr.rs`) or NewReno in
+//! bytes, both starting from a window of 10 × `max_payload`. Both are paced when [`Config::pacing`] is
+//! set (default): `poll_payload` holds ack-eliciting packets back until the pacer allows them and
+//! `poll_timeout` reports when that is (per-packet send times with a small burst allowance, see `cc.rs`).
+//! Probes and pure ACKs are not paced. Every in-flight packet records delivery-rate state (bytes
+//! delivered, times, app-limited) for BBR's bandwidth samples. Lost *stream byte ranges* are
+//! retransmitted, not packets (never after a reset); MAX_DATA / MAX_STREAM_DATA / MAX_STREAMS are re-sent
+//! with fresh values when a packet carrying them is lost, RESET_STREAM and STOP_SENDING until
+//! acknowledged (or moot); datagrams are never retransmitted.
 //!
 //! ACKs: received packet numbers are kept as ranges; an ACK is sent after 2 ack-eliciting
 //! packets, on reordering or a gap, or `max_ack_delay` (25 ms) after the first unacknowledged
@@ -294,8 +292,8 @@ impl Config {
     }
 }
 
-/// Transport parameters exchanged in the handshake (§4.4): ours from
-/// [`Transport::local_params`], the peer's passed to [`Transport::new`].
+/// Transport parameters exchanged in the handshake: ours from [`Transport::local_params`], the
+/// peer's passed to [`Transport::new`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Params {
     /// Connection-level credit (MAX_DATA's initial value).
@@ -484,8 +482,7 @@ pub struct Stats {
     pub bytes_retransmitted: u64,
     /// Probe timeouts fired.
     pub ptos: u64,
-    /// Paths found dead while another worked; their data went to the others
-    /// (docs/milestone-5.5.md §7).
+    /// Paths found dead while another worked; their data went to the others.
     pub paths_suspected: u64,
     /// Received datagrams dropped because the receive queue was full.
     pub datagrams_dropped: u64,
@@ -788,16 +785,16 @@ fn put_stream(out: &mut [u8], id: u64, off: u64, a: &[u8], b: &[u8], fin: bool) 
     w.bytes(b).ok()?;
     Some(w.len())
 }
-/// Paths a session may use at once besides the first (docs/milestone-5.5.md §7). None without
+/// Paths a session may use at once besides the first. None without
 /// `alloc` (microcontrollers): a [`PathCc`] is ~700 bytes in every session, and the Heltec node
 /// builds its sessions on the stack once at boot, so it would cost twice that in RAM.
 pub const ALT_PATHS: usize = if cfg!(feature = "alloc") { 3 } else { 0 };
 
-/// One path's congestion, RTT and loss-detection state (docs/milestone-5.5.md §7). Packet
+/// One path's congestion, RTT and loss-detection state. Packet
 /// numbers, streams and ACKs are per session; everything that measures a path is here.
 #[derive(Debug, Clone)]
 struct PathCc {
-    /// Seemingly dead (docs/milestone-5.5.md §7): its packets went unacknowledged while
+    /// Seemingly dead: its packets went unacknowledged while
     /// another path worked. Its data was handed to the other paths; it sends only PINGs until
     /// one is acknowledged.
     suspect: bool,
@@ -833,7 +830,7 @@ struct PathCc {
     /// jitter at a high rate reorders thousands of packets.
     reorder_us: u64,
     /// Extra loss-detection delay (µs) on paths where a hop recovers frames per hop
-    /// (`arq=on`, docs/milestone-5.5.md §5.2): covers a hop resend so the endpoint doesn't
+    /// (`arq=on`): covers a hop resend so the endpoint doesn't
     /// declare a packet lost and retransmit it while a slow radio hop is still resending it.
     /// Non-zero also disables packet-threshold loss detection (hop fast-resend reorders by at
     /// least `FAST_RESEND` frames).
@@ -917,7 +914,7 @@ pub struct Transport<B: Storage, const N: usize, const P: usize, const R: usize>
     conn_recv_highest: u64,
     conn_read: u64,
     need_max_data: bool,
-    /// A PATH_HINT to send (docs/milestone-4.md Q7), and the last one received.
+    /// A PATH_HINT to send, and the last one received.
     hint_out: Option<([u8; MAX_PATH_HINT], usize)>,
     hint_in: Option<([u8; MAX_PATH_HINT], usize)>,
     // ACK generation.
@@ -940,7 +937,7 @@ pub struct Transport<B: Storage, const N: usize, const P: usize, const R: usize>
     last_active_recv: Option<Instant>,
     /// The time between the peer's last two active packets, in ms.
     active_gap_ms: u64,
-    /// The congestion and loss state of the path being served (docs/milestone-5.5.md §7);
+    /// The congestion and loss state of the path being served;
     /// the other paths' are in `alt`, swapped in by `switch_path`.
     pc: PathCc,
     alt: [Option<PathCc>; ALT_PATHS],
@@ -1147,8 +1144,7 @@ impl<B: Storage, const N: usize, const P: usize, const R: usize> Transport<B, N,
     /// Seeds the RTT with the handshake's round trip, `us` (the initiator's initiation →
     /// response, when the initiation went out once), if no packet of ours was acknowledged
     /// yet. Without it the first window is paced and timed by the configured initial RTT
-    /// (333 ms): on a 40 ms path at 0.11 MB/s, so it took 120 ms to send ten packets
-    /// (docs/milestone-5.5.md §5.1).
+    /// (333 ms): on a 40 ms path at 0.11 MB/s, so it took 120 ms to send ten packets.
     pub fn set_handshake_rtt(&mut self, us: u64) {
         if us > 0 && !self.pc.rtt.has_sample() {
             self.pc.rtt.update(us, 0, 0);
@@ -1156,14 +1152,14 @@ impl<B: Storage, const N: usize, const P: usize, const R: usize> Transport<B, N,
     }
 
     /// Caps the pacing rate at `bytes_per_s` (0: no cap): the slowest hop of the path, or what
-    /// a relay on it forwards (docs/milestone-3.md §5.1). On a slow path this keeps even the
+    /// a relay on it forwards. On a slow path this keeps even the
     /// first window from arriving at once. Pacing must be on for it to matter.
     pub fn set_max_rate(&mut self, bytes_per_s: u64) {
         self.max_rate = bytes_per_s;
     }
 
     /// Tells loss detection that at least one hop on the current path recovers frames per hop
-    /// (`arq=on`, docs/milestone-5.5.md §5.2). `extra_us` is the extra wait (beyond the path's
+    /// (`arq=on`). `extra_us` is the extra wait (beyond the path's
     /// smoothed RTT) needed for a hop resend to arrive; `0` disables the adjustment.
     pub fn set_hop_recovery(&mut self, extra_us: u64) {
         self.pc.hop_recovery_us = extra_us;
@@ -1187,7 +1183,7 @@ impl<B: Storage, const N: usize, const P: usize, const R: usize> Transport<B, N,
     }
 
     /// Sends `hint` (at most [`MAX_PATH_HINT`] bytes, longer is cut) in a PATH_HINT frame with
-    /// the next packet (docs/milestone-4.md Q7). Not retransmitted: the caller repeats it.
+    /// the next packet. Not retransmitted: the caller repeats it.
     pub fn send_path_hint(&mut self, hint: &[u8]) {
         let n = hint.len().min(MAX_PATH_HINT);
         let mut b = [0u8; MAX_PATH_HINT];
@@ -1202,7 +1198,7 @@ impl<B: Storage, const N: usize, const P: usize, const R: usize> Transport<B, N,
 
     /// Remember packet `pn` (replacing any earlier one; `None` forgets it):
     /// [`Self::take_watched_ack`] reports when an ACK covers it, even after it was declared
-    /// lost. Used to validate a new peer address (docs/milestone-4.md §1, Q3).
+    /// lost. Used to validate a new peer address.
     pub fn watch_ack(&mut self, pn: Option<u64>) {
         self.watched = pn;
         self.watched_acked = false;
@@ -1213,7 +1209,7 @@ impl<B: Storage, const N: usize, const P: usize, const R: usize> Transport<B, N,
         core::mem::take(&mut self.watched_acked)
     }
 
-    /// The path in `pc` seems dead while another works (docs/milestone-5.5.md §7): what it
+    /// The path in `pc` seems dead while another works: what it
     /// has in flight is lost, to be sent on the others, and it sends only a PING per PTO
     /// until one is acknowledged. False (and nothing done) with no other working path.
     fn suspect_path(&mut self, now: Instant) -> bool {
@@ -1264,7 +1260,7 @@ impl<B: Storage, const N: usize, const P: usize, const R: usize> Transport<B, N,
         }
     }
 
-    /// Adds a path (docs/milestone-5.5.md §7): its own congestion control, starting from path
+    /// Adds a path: its own congestion control, starting from path
     /// 0's RTT. `None` if [`ALT_PATHS`] are in use.
     pub fn add_path(&mut self) -> Option<u8> {
         let j = self.alt.iter().position(Option::is_none)?;
@@ -1359,7 +1355,7 @@ impl<B: Storage, const N: usize, const P: usize, const R: usize> Transport<B, N,
         r
     }
 
-    /// The session moved to another path (a re-route, docs/milestone-4.md §1): everything in
+    /// The session moved to another path (a re-route): everything in
     /// flight on the old one counts as lost (its data is sent again), congestion control and
     /// the RTT estimate start over, the PTO backoff is dropped and a probe goes out at once.
     pub fn path_changed(&mut self, now: Instant) {
@@ -1962,7 +1958,7 @@ impl<B: Storage, const N: usize, const P: usize, const R: usize> Transport<B, N,
     }
 
     /// Drops the datagrams still queued to send (early data the peer already got in the
-    /// handshake, docs/milestone-5.5.md §4).
+    /// handshake).
     pub fn discard_datagrams(&mut self) {
         self.dg_out.clear();
     }

@@ -1,4 +1,4 @@
-//! RWP documents: pages, themes and patches (docs/rtr-web-page-spec.md). Model, encoder,
+//! RWP documents: pages, themes and patches. Model, encoder,
 //! decoder, validation and patch application.
 //!
 //! The model is generic on purpose: a node is a type ID, fields and children, so a decoder
@@ -15,7 +15,7 @@ pub const MAGIC: [u8; 4] = *b"RWP\0";
 /// The format version this code writes and reads.
 pub const VERSION: u64 = 0;
 
-/// Node types (spec §3).
+/// Node types.
 pub mod ty {
     pub const SECTION: u64 = 1;
     pub const STACK: u64 = 2;
@@ -87,7 +87,7 @@ pub mod ty {
     ];
 }
 
-/// Content fields (spec §4), IDs 1–63.
+/// Content fields, IDs 1–63.
 pub mod f {
     pub const ID: u64 = 1;
     pub const STYLE: u64 = 2;
@@ -127,7 +127,7 @@ pub mod f {
     pub const WIDTH: u64 = 36;
     pub const HEIGHT: u64 = 37;
     pub const CAPTION: u64 = 38;
-    /// Page field: the hash of the page's WebAssembly module (docs/rtr-web-wasm-spec.md).
+    /// Page field: the hash of the page's WebAssembly module.
     pub const MODULE: u64 = 39;
     /// Page field, repeatable: a capability the module asks for (`session`, `store`, `draw`…).
     pub const CAPABILITY: u64 = 40;
@@ -175,7 +175,7 @@ pub mod f {
     ];
 }
 
-/// Style properties (spec §5), IDs 64–127. Allowed in style entries and directly on nodes.
+/// Style properties, IDs 64–127. Allowed in style entries and directly on nodes.
 pub mod p {
     pub const DIRECTION: u64 = 64;
     pub const GAP: u64 = 65;
@@ -206,7 +206,7 @@ pub mod p {
     pub const MIN_HEIGHT: u64 = 90;
     pub const MAX_HEIGHT: u64 = 91;
 
-    /// How a property's value is written (spec §5.2).
+    /// How a property's value is written.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum Kind {
         /// An enumeration (`int`), named by the listed words in the text syntax.
@@ -223,7 +223,7 @@ pub mod p {
         TypeSize,
         /// `str` font token.
         Font,
-        /// `int` size: `n << 2 | unit` (spec §5.2). Repeatable for tracks.
+        /// `int` size: `n << 2 | unit`. Repeatable for tracks.
         Size,
     }
 
@@ -315,7 +315,7 @@ pub const BREAKPOINTS: &[&str] = &["narrow", "medium", "wide"];
 /// Token kinds of a theme.
 pub const TOKEN_KINDS: &[&str] = &["color", "space", "type", "radius", "font"];
 
-/// Decoder limits (spec §6). [`Limits::DEFAULT`] is what browsers must accept at least.
+/// Decoder limits. [`Limits::DEFAULT`] is what browsers must accept at least.
 #[derive(Debug, Clone, Copy)]
 pub struct Limits {
     pub document: usize,
@@ -453,7 +453,7 @@ pub struct Theme {
     pub tokens: Vec<Token>,
 }
 
-/// One patch operation (spec §7).
+/// One patch operation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Op {
     Replace(String, Node),
@@ -966,7 +966,7 @@ fn check_node(n: &Node, path: &mut Vec<usize>, ids: &mut Vec<String>, out: &mut 
     }
 }
 
-/// Checks a page against the spec's rules (§3–5). Unknown node types and fields are allowed.
+/// Checks a page against the spec's rules. Unknown node types and fields are allowed.
 pub fn validate(page: &Page) -> Vec<Invalid> {
     let mut out = Vec::new();
     check_fields(&page.fields, &[], &mut out);
@@ -1021,7 +1021,7 @@ impl core::fmt::Display for PatchError {
 }
 
 impl Page {
-    /// Applies `patch` in order (spec §7). Stops at the first operation whose target isn't found.
+    /// Applies `patch` in order. Stops at the first operation whose target isn't found.
     pub fn apply(&mut self, patch: &Patch) -> Result<(), PatchError> {
         for (i, op) in patch.ops.iter().enumerate() {
             let err = |what| PatchError { op: i, what };

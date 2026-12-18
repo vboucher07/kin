@@ -1,5 +1,5 @@
-//! Prints the milestone 5 step 0 baseline table: a flat network at the given sizes
-//! (default 1000 2000 5000). `cargo run --release -p retirust --features relay --example scale
+//! Prints the baseline table: a flat network at the given sizes
+//! (default 1000 2000 5000). `cargo run --release -p kin-net --features relay --example scale
 //! -- [nodes…]`. Env: `SEED`, `WARM` (warm-up announce periods, default 2), `TRIALS` (30).
 
 #![allow(dead_code, unused_imports)]
@@ -24,7 +24,7 @@ fn main() {
             .unwrap_or(d)
     };
     println!(
-        "flat network baseline (docs/milestone-5.md §1); per-node figures are per hour, from one measured 5-minute period"
+        "flat network baseline; per-node figures are per hour, from one measured 5-minute period"
     );
     print_baseline_header();
     for n in sizes {

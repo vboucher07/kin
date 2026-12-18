@@ -1,5 +1,5 @@
-//! Poly1305 against RFC 8439 (§2.5.2, Appendix A.3 #1–#11), plus incremental-update checks and a
-//! comparison with a slow, obviously-correct big-integer reference on stress inputs.
+//! Poly1305 against RFC 8439 (Appendix A.3 #1–#11), plus incremental-update checks and a comparison
+//! with a slow, obviously-correct big-integer reference on stress inputs.
 
 #[path = "vectors/chacha20/rfc8439.rs"]
 mod rfc8439;

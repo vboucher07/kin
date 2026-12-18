@@ -1,5 +1,5 @@
-//! Times, on the ESP32-S3, what a node would spend on post-quantum records and announce chains
-//! (docs/milestone-5.5.md §2.7): checking a pq-dest (`pqrec::verify_dest`: Ed25519 + ML-DSA-65),
+//! Times, on the ESP32-S3, what a node would spend on post-quantum records and announce chains:
+//! checking a pq-dest (`pqrec::verify_dest`: Ed25519 + ML-DSA-65),
 //! its parts, and hash-chain steps. `pq-dest.bin` is a real record, made on the desktop from a
 //! fixed seed. Prints over the USB serial port, then repeats every 10 s.
 #![no_std]

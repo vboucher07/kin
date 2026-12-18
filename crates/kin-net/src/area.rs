@@ -1,4 +1,4 @@
-//! Areas (docs/milestone-5.md §2): area IDs, area certificates and the `kin.area` announce.
+//! Areas: area IDs, area certificates and the `kin.area` announce.
 //!
 //! An **area** is owned by an Ed25519 *area key*; its ID is
 //! `BLAKE2s("kin/area" ‖ area public key)[..8]`. A **boundary** node holds an
@@ -23,7 +23,7 @@ use crate::wire::packet::{AREA_ID_LEN, KEY_LEN, SIGNATURE_LEN};
 const AREA_DOMAIN: &[u8] = b"kin/area";
 /// Domain separator for what an area certificate's signature covers.
 const CERT_DOMAIN: &[u8] = b"kin/area-cert";
-/// Domain separator for hierarchical location grants (docs/milestone-5.5.md §9).
+/// Domain separator for hierarchical location grants.
 const GRANT_DOMAIN: &[u8] = b"kin/loc-grant";
 
 /// The well-known application name a boundary announces its area under.
@@ -42,19 +42,18 @@ pub const AREA_HASH_LEN: usize = 32;
 /// Longest `kin.area` app data (certificate + flags + optional location grant + optional area
 /// hash + IP hint).
 pub const MAX_AREA_APP: usize = CERT_LEN + 1 + GRANT_LEN + AREA_HASH_LEN + MAX_HINT;
-/// [`AreaInfo::flags`] bit 0: the boundary runs a DHT node (docs/milestone-5.md §3.1).
+/// [`AreaInfo::flags`] bit 0: the boundary runs a DHT node.
 pub const AREA_FLAG_DHT: u8 = 0b1;
-/// [`AreaInfo::flags`] bit 1: a [`LocationGrant`] follows the flags byte (docs/milestone-5.5.md §9).
+/// [`AreaInfo::flags`] bit 1: a [`LocationGrant`] follows the flags byte.
 pub const AREA_FLAG_LOCATION: u8 = 0b10;
 /// [`AreaInfo::flags`] bit 2: the area has a post-quantum certificate (a pq-area record in the
-/// DHT) and requires one of each of its global destinations; its area hash follows the grant
-/// (docs/milestone-5.5.md §2.7).
+/// DHT) and requires one of each of its global destinations; its area hash follows the grant.
 pub const AREA_FLAG_PQ: u8 = 0b100;
 
 /// Leading magic byte of a hierarchical [`Location`] encoded inside an 8-byte [`AreaId`].
 pub const LOC_MAGIC: u8 = 0xfe;
 
-/// Hierarchical area number (`region.provider.area`, docs/milestone-5.5.md §9 & Q5).
+/// Hierarchical area number (`region.provider.area`).
 ///
 /// Encodes into the existing 8-byte [`AreaId`] wire field as
 /// `[LOC_MAGIC, depth, region_be(2), provider_be(2), area_be(2)]`, so every existing wire packet
@@ -211,7 +210,7 @@ impl fmt::Display for Location {
 }
 
 /// Signed delegation of a hierarchical [`Location`] from a parent authority (`parent_key`) to an
-/// area's key (`AreaCert::area_key`) until `expires` (docs/milestone-5.5.md §9).
+/// area's key (`AreaCert::area_key`) until `expires`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct LocationGrant {
     /// Ed25519 public key of the assigning parent area (or network root for depth-1 regions).
@@ -314,7 +313,7 @@ impl AreaId {
     }
 }
 
-/// Domain separator of DHT node IDs (docs/milestone-5.md §3.1).
+/// Domain separator of DHT node IDs.
 pub const DHT_DOMAIN: &[u8] = b"kin/dht";
 
 /// The DHT node ID of a node key, `BLAKE2s("kin/dht" ‖ key)[0..16]`: backbone relays
@@ -422,10 +421,10 @@ pub struct AreaInfo<'a> {
     pub cert: AreaCert,
     /// [`AREA_FLAG_DHT`], [`AREA_FLAG_LOCATION`]; other bits are reserved (sent 0, ignored).
     pub flags: u8,
-    /// Optional hierarchical location grant ([`AREA_FLAG_LOCATION`], docs/milestone-5.5.md §9).
+    /// Optional hierarchical location grant ([`AREA_FLAG_LOCATION`]).
     pub grant: Option<LocationGrant>,
-    /// The area hash of its post-quantum certificate ([`AREA_FLAG_PQ`], docs/milestone-5.5.md
-    /// §2.7): the hash of the area's Ed25519 and ML-DSA keys.
+    /// The area hash of its post-quantum certificate ([`AREA_FLAG_PQ`]): the hash of the area's
+    /// Ed25519 and ML-DSA keys.
     pub pq_hash: Option<[u8; AREA_HASH_LEN]>,
     /// The boundary's public IP address and port, if it accepts direct backbone links (the
     /// driver's encoding; empty: none).

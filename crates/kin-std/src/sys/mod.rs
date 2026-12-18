@@ -64,7 +64,7 @@ pub(crate) const INVALID_POLL_HANDLE: PollHandle = -1;
 pub(crate) const INVALID_POLL_HANDLE: PollHandle = u64::MAX;
 
 /// Makes a dead TCP connection fail within seconds instead of the kernel's ~15 minutes, so a
-/// TCP interface reconnects while sessions over it can still repair (docs/milestone-4.md §1):
+/// TCP interface reconnects while sessions over it can still repair:
 /// on Linux `TCP_USER_TIMEOUT` (`user_timeout`: data unacknowledged that long closes it) and
 /// keepalives after `idle` of silence, every `interval`, `count` of them. A no-op elsewhere
 /// (std has no portable way).
@@ -340,7 +340,7 @@ pub struct Capabilities {
 }
 
 /// Whether `send_batch` coalesces equal-size datagrams to **non-loopback** destinations into GSO
-/// messages. On by default since µs pacing (milestone 2 step 1) made it lossless on NICs without
+/// messages. On by default since µs pacing made it lossless on NICs without
 /// UDP segmentation offload; clear it to coalesce toward loopback only. Pre-built GSO buffers
 /// (`segment_size: Some`) are unaffected.
 pub static GSO_REMOTE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(true);

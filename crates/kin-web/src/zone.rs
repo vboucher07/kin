@@ -1,23 +1,21 @@
-//! Global names over the network (docs/naming.md): walks a name down its grants, zone by zone,
+//! Global names over the network: walks a name down its grants, zone by zone,
 //! with [`kin_apps::zone::resolve::Walk`] deciding and this module fetching.
 //!
-//! Each zone is a site: its record (found from the hints in the root list or the parent's
-//! grant, the cache, or the DHT) claims the zone's name, and its serving nodes answer
-//! `get /.grant/<label>` with the label's [`Proven`] grant (or `not found`). Proven grants are
-//! cached in `<config>/grants/` while valid, so a cut-off place keeps resolving names it has
-//! seen (§5.7).
+//! Each zone is a site: its record (found from the hints in the root list or the parent's grant,
+//! the cache, or the DHT) claims the zone's name, and its serving nodes answer `get
+//! /.grant/<label>` with the label's [`Proven`] grant (or `not found`). Proven grants are cached in
+//! `<config>/grants/` while valid, so a cut-off place keeps resolving names it has seen.
 //!
-//! **Through the boundary** (§5.9): a client first asks the area's [`SERVICE_NAMES`] nodes
-//! (usually its boundary, `names on` in the daemon's config), which walk for it, cache, and
-//! answer with every grant and the holder's record ([`Bundle`]). The client checks all of it
-//! itself; a boundary that is down or answers wrongly is skipped and the zones are asked
-//! directly.
+//! **Through the boundary**: a client first asks the area's [`SERVICE_NAMES`] nodes (usually its
+//! boundary, `names on` in the daemon's config), which walk for it, cache, and answer with every
+//! grant and the holder's record ([`Bundle`]). The client checks all of it itself; a boundary that
+//! is down or answers wrongly is skipped and the zones are asked directly.
 //!
-//! **Log gossip** (§5.5): every grant carries the zone's signed tree head. The newest head seen
-//! of each zone is kept in `<config>/heads/`; a different one must come with a consistency
-//! proof (`/.log/consistency/<from>/<to>` from the zone, or through the boundary), so a zone
-//! that shows different histories to different people, or to the same person over time, is
-//! caught. Both heads are then kept in `<config>/forks/` as evidence and the name refused.
+//! **Log gossip**: every grant carries the zone's signed tree head. The newest head seen of each
+//! zone is kept in `<config>/heads/`; a different one must come with a consistency proof
+//! (`/.log/consistency/<from>/<to>` from the zone, or through the boundary), so a zone that shows
+//! different histories to different people, or to the same person over time, is caught. Both heads
+//! are then kept in `<config>/forks/` as evidence and the name refused.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -37,7 +35,7 @@ use kin_std::endpoint::{Connection, Endpoint, Stream};
 use crate::Result;
 use crate::names::{Resolved, Store, connect_serving, fetch_record, now};
 
-/// The area-local destination that resolves names for the area's clients (§5.9).
+/// The area-local destination that resolves names for the area's clients.
 pub const SERVICE_NAMES: &str = "kin.names";
 /// A zone's consistency proof between two sizes of its log.
 pub const CONSISTENCY_PATH: &str = "/.log/consistency/";
@@ -241,9 +239,9 @@ fn hashes(b: &[u8]) -> Option<Vec<Hash>> {
     )
 }
 
-/// Checks a head seen for `zone` against the one kept (§5.5) and keeps the newer. `proof`
-/// fetches a consistency proof between two sizes. A fork is an error; a proof that can't be
-/// fetched leaves the kept head as it was (offline is not evidence).
+/// Checks a head seen for `zone` against the one kept and keeps the newer. `proof` fetches a
+/// consistency proof between two sizes. A fork is an error; a proof that can't be fetched leaves
+/// the kept head as it was (offline is not evidence).
 fn check_head(
     store: &Store,
     zone: &str,
@@ -492,7 +490,7 @@ fn holder(
     Ok((f, rec, notes))
 }
 
-/// A pinned name that looks like `name` without being it (§5.3: same skeleton, label by label).
+/// A pinned name that looks like `name` without being it (same skeleton, label by label).
 fn look_alike(pins: &Pins, name: &str) -> Option<String> {
     use kin_apps::zone::label::skeleton;
     let sk = |n: &str| n.split('.').map(skeleton).collect::<Vec<_>>();
@@ -504,9 +502,9 @@ fn look_alike(pins: &Pins, name: &str) -> Option<String> {
         .cloned()
 }
 
-/// Resolves a global name for `service` (§4.3): the grants, the holder's record and its claim,
-/// the pin, then the holder's own labels (the service's label first, then the name itself).
-/// A record that says the site moved (§5.2) is followed to its new name, with a notice.
+/// Resolves a global name for `service`: the grants, the holder's record and its claim, the pin,
+/// then the holder's own labels (the service's label first, then the name itself). A record that
+/// says the site moved is followed to its new name, with a notice.
 pub fn resolve(
     ep: &Endpoint,
     root: &RootList,

@@ -1,4 +1,4 @@
-//! Identities (Ed25519 key, X25519 derived) and destinations/addresses (docs/milestone-1.md §3).
+//! Identities (Ed25519 key, X25519 derived) and destinations/addresses.
 //!
 //! An [`Identity`] owns the Ed25519 signing key. A [`Destination`] is an identity's public key
 //! plus an application [`NameHash`]; its [`Address`] is a hash of both, so anyone holding
@@ -20,7 +20,7 @@ pub const ADDRESS_LEN: usize = 16;
 const NAME_DOMAIN: &[u8] = b"kin/name";
 /// Domain separator for addresses.
 const DEST_DOMAIN: &[u8] = b"kin/dest";
-/// Domain separator for version-2 addresses (docs/milestone-5.5.md §2.7, `m55-pq-auth`).
+/// Domain separator for version-2 addresses.
 const DEST_V2_DOMAIN: &[u8] = b"kin/dest/2";
 /// Domain separator for the post-quantum identity commitment ([`PqId`]).
 const PQ_ID_DOMAIN: &[u8] = b"kin/pq-id/1";
@@ -32,7 +32,7 @@ const MLDSA_SEED_DOMAIN: &[u8] = b"kin/mldsa65-v1";
 /// Domain separator for deterministic ML-KEM-768 key derivation from the identity seed.
 #[cfg(feature = "pq")]
 const MLKEM_SEED_DOMAIN: &[u8] = b"kin/mlkem768-v1";
-/// Domain separator for signed ML-KEM-768 key records (docs/milestone-5.5.md §2.2, §2.7).
+/// Domain separator for signed ML-KEM-768 key records.
 #[cfg(feature = "pq")]
 pub(crate) const KEM_RECORD_DOMAIN: &[u8] = b"kin/kem/1";
 /// Length of the signed part of a KEM record after the domain: `pk ‖ ek ‖ dsa_hash`.
@@ -43,9 +43,8 @@ const KEM_RECORD_MSG_LEN: usize =
 /// Length of a [`PqId`] and of the ML-DSA key hash it commits to.
 pub const PQ_ID_LEN: usize = 32;
 
-/// An identity's post-quantum keys, committed to as one 32-byte value (docs/milestone-5.5.md
-/// §2.7, `m55-pq-auth`): `BLAKE2s("kin/pq-id/1" ‖ ml_kem_ek ‖ dsa_hash)`, where
-/// `dsa_hash = BLAKE2s("kin/dsa-hash/1" ‖ ml_dsa65_vk)`.
+/// An identity's post-quantum keys, committed to as one 32-byte value: `BLAKE2s("kin/pq-id/1"
+/// ‖ ml_kem_ek ‖ dsa_hash)`, where `dsa_hash = BLAKE2s("kin/dsa-hash/1" ‖ ml_dsa65_vk)`.
 ///
 /// A version-2 address hashes it ([`Address::derive_v2`]), so the post-quantum keys are tied
 /// to the address by a hash, not by an Ed25519 signature a quantum computer could forge.
@@ -134,8 +133,7 @@ impl Identity {
         self.key.to_x25519_secret()
     }
 
-    /// Derives this identity's deterministic ML-KEM-768 keypair (FIPS 203, docs/milestone-5.5.md
-    /// §2.2).
+    /// Derives this identity's deterministic ML-KEM-768 keypair (FIPS 203).
     #[cfg(feature = "pq")]
     pub fn ml_kem_keypair(
         &self,
@@ -151,7 +149,7 @@ impl Identity {
     }
 
     /// Derives this identity's deterministic ML-DSA-65 key pair (FIPS 204), the key its
-    /// post-quantum records are signed with (docs/milestone-5.5.md §2.7).
+    /// post-quantum records are signed with.
     #[cfg(feature = "pq")]
     pub fn ml_dsa_keypair(
         &self,
@@ -295,7 +293,7 @@ impl Address {
     }
 
     /// Derives the version-2 address of `(public_key, pq_id, name_hash)`:
-    /// `BLAKE2s("kin/dest/2" ‖ pk ‖ pq_id ‖ name_hash)[..16]` (docs/milestone-5.5.md §2.7).
+    /// `BLAKE2s("kin/dest/2" ‖ pk ‖ pq_id ‖ name_hash)[..16]`.
     pub fn derive_v2(public_key: &PublicKey, pq_id: &PqId, name_hash: &NameHash) -> Address {
         let mut h = Blake2s::new(32);
         h.update(DEST_V2_DOMAIN);

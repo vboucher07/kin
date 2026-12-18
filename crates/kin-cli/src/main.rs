@@ -1,4 +1,4 @@
-//! `rtr`: command-line tool for retirust (docs/milestone-1.md §8), built on
+//! `kin`: the command-line tool for Kin, built on
 //! [`kin_std::endpoint`] (each command binds an `Endpoint`; the listener serves each
 //! connection and stream on its own thread).
 //!
@@ -29,7 +29,7 @@
 //!                     for `listen` 1 + min(4, cores - 1). Client commands use at most 2
 //!                     (one session gains nothing from more: its crypto runs on one core),
 //!                     except `send`: 1 + its sessions.
-//!   --no-gso          send without UDP GSO (see docs/milestone-1.md, performance results)
+//!   --no-gso          send without UDP GSO
 //!   --gso-loopback    use GSO only towards loopback peers (default: all peers)
 //!   --socket PATH     the daemon's socket (default $XDG_RUNTIME_DIR/kin/daemon.sock,
 //!                     then the system daemon's /run/kin/daemon.sock)
@@ -211,9 +211,9 @@ pub(crate) struct Opts {
     device: Option<SocketAddr>,
     /// Areas and the DHT, from the config file (M5).
     area: AreaSetup,
-    /// `emergency <TOWN>` in the config: serve `kin.emergency` for the area (naming.md §4.4).
+    /// `emergency <TOWN>` in the config: serve `kin.emergency` for the area.
     emergency: Option<String>,
-    /// `names on` in the config: serve `kin.names` for the area (naming.md §5.9).
+    /// `names on` in the config: serve `kin.names` for the area.
     names: bool,
     /// `--global`: the destinations this command hosts are global (published in the DHT).
     global: bool,
@@ -807,8 +807,8 @@ fn msg(o: &Opts, addr: &str, text: &str) -> Result<()> {
     Err("no acknowledgement".into())
 }
 
-/// `kin trace`: 3 probes per relay on the session's path, then the far end
-/// (docs/milestone-4.5.md §3). A relay with traces off or over its budget shows as `*`, and 3
+/// `kin trace`: 3 probes per relay on the session's path, then the far end.
+/// A relay with traces off or over its budget shows as `*`, and 3
 /// of those in a row end the trace.
 fn trace(o: &Opts, addr: &str) -> Result<()> {
     let addr = parse_addr(addr)?;
@@ -889,7 +889,7 @@ fn si(v: u64) -> String {
 }
 
 /// `kin ping ADDR [early]`: datagram round trips. With `early`, the first ping goes in the
-/// handshake's first packet (docs/milestone-5.5.md §4). Either way the first line after the
+/// handshake's first packet. Either way the first line after the
 /// handshake is the time from starting the connect to the first reply (`cold`).
 fn ping(o: &Opts, addr: &str, early: bool) -> Result<()> {
     let addr = parse_addr(addr)?;

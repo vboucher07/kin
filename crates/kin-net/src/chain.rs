@@ -1,4 +1,4 @@
-//! Post-quantum announces (docs/milestone-5.5.md §2.7, "Post-quantum announces"): each
+//! Post-quantum announces ("Post-quantum announces"): each
 //! announce of a chain destination carries the hash-chain value of its time slot
 //! ([`ANNOUNCE_CAP_PQ_CHAIN`]), so a node that has heard the destination accepts a newer
 //! sequence only from whoever knows the next chain value: the destination. A quantum computer
@@ -213,8 +213,8 @@ mod tests {
         assert!(c.token(s0 + EPOCH_SLOTS).is_none());
     }
 
-    /// Timings for docs/milestone-5.5.md §2.7: building an epoch, a token, a one-slot check
-    /// and a day-long gap. `cargo test --release -p retirust --features alloc --lib
+    /// Timings: building an epoch, a token, a one-slot check
+    /// and a day-long gap. `cargo test --release -p kin-net --features alloc --lib
     /// chain::tests::timings -- --ignored --nocapture`.
     #[cfg(all(feature = "alloc", feature = "std"))]
     #[test]

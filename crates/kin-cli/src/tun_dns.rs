@@ -1,5 +1,5 @@
-//! DNS on `kin tun` (docs/naming.md §4.2, §6.11): legacy apps (`ssh nas.home`, `curl café.qc.ca`)
-//! get the `fd…` address of a retirust node from a name.
+//! DNS on `kin tun`: legacy apps (`ssh nas.home`, `curl café.qc.ca`)
+//! get the `fd…` address of a Kin node from a name.
 //!
 //! A UDP server on the TUN's own address, port 53, answers AAAA questions:
 //! - `<alias>.home`: a node or site in the alias file;
@@ -32,7 +32,7 @@ const TTL: u32 = 60;
 const CACHE: Duration = Duration::from_secs(60);
 const WAIT: Duration = Duration::from_secs(5);
 
-/// The upstream server for names that aren't retirust's: `$KIN_DNS`, else the first nameserver of
+/// The upstream server for names that aren't Kin's: `$KIN_DNS`, else the first nameserver of
 /// systemd-resolved's upstream list, else of `/etc/resolv.conf` that isn't a local stub.
 fn upstream() -> Option<SocketAddr> {
     if let Ok(s) = std::env::var("KIN_DNS") {
@@ -66,7 +66,7 @@ pub(crate) fn ip_of(key: &[u8; 32], pq: Option<&[u8; 32]>) -> Ipv6Addr {
     ))
 }
 
-/// The `fd…` address for a name, or `None` if it isn't a retirust name we can resolve.
+/// The `fd…` address for a name, or `None` if it isn't a Kin name we can resolve.
 pub(crate) fn lookup(
     ep: &Endpoint,
     name: &str,

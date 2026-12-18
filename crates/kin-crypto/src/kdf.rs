@@ -1,7 +1,7 @@
 //! HMAC-BLAKE2s and the HKDF of the Noise Protocol Framework.
 //!
-//! Noise (rev 34, §4.3) defines its key derivation with HMAC rather than with BLAKE2s's own
-//! keyed mode. With `HASH = BLAKE2s`, `HASHLEN = 32` and `BLOCKLEN = 64`:
+//! Noise (rev 34) defines its key derivation with HMAC rather than with BLAKE2s's own keyed mode.
+//! With `HASH = BLAKE2s`, `HASHLEN = 32` and `BLOCKLEN = 64`:
 //!
 //! ```text
 //! HMAC-HASH(key, data) = HASH((K ^ opad) || HASH((K ^ ipad) || data))      (RFC 2104)

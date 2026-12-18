@@ -886,9 +886,8 @@ fn bench_pq_handshake() {
     run_loopback("suite 3 (hybrid PQ AES-GCM, warm)", cfg_suite3, false);
 }
 
-/// `address_v2` and `pq_auth` through the endpoint (docs/milestone-5.5.md §2.7, `m55-pq-ids`):
-/// version-2 addresses, the announcer's post-quantum ID in `Announce`, and the initiator's in
-/// the responder's `ConnectionInfo`.
+/// `address_v2` and `pq_auth` through the endpoint: version-2 addresses, the announcer's
+/// post-quantum ID in `Announce`, and the initiator's in the responder's `ConnectionInfo`.
 #[test]
 fn pq_ids_through_the_endpoint() {
     use kin_net::identity::{Identity, NameHash};

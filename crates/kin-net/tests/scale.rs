@@ -1,7 +1,7 @@
-//! Scale simulator tests (docs/milestone-5.md §6, step 0). The fast one checks the simulator on
-//! 200 nodes; the `#[ignore = "scale"]` ones print the §1 flat baseline at 1 000 / 2 000 /
-//! 5 000 nodes: `cargo test --release -p retirust --features relay --test scale -- --include-ignored
-//! --nocapture`. `cargo run --release -p retirust --features relay --example scale` prints the
+//! Scale simulator tests. The fast one checks the simulator on
+//! 200 nodes; the `#[ignore = "scale"]` ones print the flat-network baseline at 1 000 / 2 000 /
+//! 5 000 nodes: `cargo test --release -p kin-net --features relay --test scale -- --include-ignored
+//! --nocapture`. `cargo run --release -p kin-net --features relay --example scale` prints the
 //! same table.
 
 #![cfg(feature = "relay")]
@@ -22,7 +22,7 @@ fn small_flat_network_converges() {
     assert_eq!(b.cold.up, b.cold.trials, "cold connects: {:?}", b.cold);
 }
 
-/// The step-0 finding (docs/milestone-5.md §7): in a warm flat network, a relay others route
+/// The step-0 finding: in a warm flat network, a relay others route
 /// through restarts cold (down 2 s, back with no routes, silent); then nodes whose route to a
 /// destination went through it connect to it. Returns (connects up, trials).
 fn relay_restart_run(n: usize, seed: u64, report_lost: bool) -> (usize, usize) {
@@ -176,8 +176,8 @@ fn small_area_network_connects_across_areas() {
     assert_eq!(r.cross.up, r.cross.trials, "{:?}", r.cross);
 }
 
-/// Scenario S (docs/milestone-5.md §7): 100 areas × 50, 2 boundaries each, a 30-relay
-/// backbone, 10 % global: `cargo test --release -p retirust --features relay --test scale --
+/// Scenario S: 100 areas × 50, 2 boundaries each, a 30-relay
+/// backbone, 10 % global: `cargo test --release -p kin-net --features relay --test scale --
 /// --ignored scenario_s --nocapture`.
 #[test]
 #[ignore = "scale"]
@@ -199,8 +199,8 @@ fn scenario_s() {
     let r = area_scenario_opts(p, 42, 2, 100, true, o);
     print_area_run(&r);
     assert_eq!(r.nonglobal, (20, 0), "non-global destinations reached");
-    // §7 targets, against the flat 5 000-node baseline (§1: 22 924 announce KB/h, 81 356
-    // signature checks/h per node).
+    // Targets, against the flat 5 000-node baseline (22 924 announce KB/h, 81 356 signature
+    // checks/h per node).
     assert!(
         r.announce_bytes_h / 1024.0 * 50.0 <= 22_924.0,
         "announce KB/h {:.1}",
@@ -247,8 +247,8 @@ fn sybil_run(role: Sybil) -> AreaRun {
     r
 }
 
-/// §7: scenario S with 20 % of the DHT nodes Sybils (50 more backbone DHT nodes) that drop
-/// every request but PINGs: ≥ 95 % of cross-area connects succeed.
+/// Scenario S with 20 % of the DHT nodes Sybils (50 more backbone DHT nodes) that drop every
+/// request but PINGs: ≥ 95 % of cross-area connects succeed.
 #[test]
 #[ignore = "scale"]
 fn scenario_s_sybil_drop() {
@@ -262,8 +262,8 @@ fn scenario_s_sybil_misroute() {
     sybil_run(Sybil::Misroute);
 }
 
-/// §7: scenario S while 10 % of the DHT nodes (boundaries) leave each hour and as many come back
-/// empty; the 100 connects are spread over the hour: ≥ 99 % succeed.
+/// Scenario S while 10 % of the DHT nodes (boundaries) leave each hour and as many come back empty;
+/// the 100 connects are spread over the hour: ≥ 99 % succeed.
 #[test]
 #[ignore = "scale"]
 fn scenario_s_churn() {
@@ -277,10 +277,10 @@ fn scenario_s_churn() {
     assert!(r.cross.up * 100 >= r.cross.trials * 99, "{:?}", r.cross);
 }
 
-/// §7: scenario S where one area's only way to the backbone is a 50 kbit/s link: connects out
-/// of it and into it succeed, and the area announces and DHT envelopes on that link stay
-/// within the 2 % announce budget each way. Its boundary runs its DHT node in client mode
-/// and routes areas it hasn't heard to its one backbone neighbour.
+/// Scenario S where one area's only way to the backbone is a 50 kbit/s link: connects out of it and
+/// into it succeed, and the area announces and DHT envelopes on that link stay within the 2 %
+/// announce budget each way. Its boundary runs its DHT node in client mode and routes areas it
+/// hasn't heard to its one backbone neighbour.
 #[test]
 #[ignore = "scale"]
 fn scenario_s_slow_link() {
@@ -308,8 +308,8 @@ fn scenario_s_slow_link() {
     assert_eq!(r.stub_in.up, r.stub_in.trials, "{:?}", r.stub_in);
 }
 
-/// §7: a backbone with 1 000 areas (of 5 nodes, 2 boundaries each) and 100 relays: the area
-/// announce load per backbone relay, and area tables within 2 048.
+/// A backbone with 1 000 areas (of 5 nodes, 2 boundaries each) and 100 relays: the area announce
+/// load per backbone relay, and area tables within 2 048.
 #[test]
 #[ignore = "scale"]
 fn backbone_1000_areas() {
@@ -329,7 +329,7 @@ fn backbone_1000_areas() {
     assert!(r.cross.up * 100 >= r.cross.trials * 99, "{:?}", r.cross);
 }
 
-/// Roaming (§7 "destination moves areas"): `moves` times, a global destination that an
+/// Roaming (a destination moves areas): `moves` times, a global destination that an
 /// ordinary node in a third area has just reached moves to another area and announces there;
 /// the ms until that node reaches it again (as a client would: path request, connect, again a
 /// second later).
@@ -411,7 +411,7 @@ fn small_roaming() {
     assert_eq!(ok, r.len(), "{r:?}");
 }
 
-/// §7 roaming on scenario S: 20 moves; reachable again < 5 s after the announce.
+/// Roaming on scenario S: 20 moves; reachable again < 5 s after the announce.
 #[test]
 #[ignore = "scale"]
 fn scenario_s_roaming() {
@@ -440,7 +440,7 @@ struct DeathRun {
     new_connects: Vec<Option<u64>>,
 }
 
-/// §7 "one boundary of an area dies", `sessions` times: a cross-area session (into area B)
+/// One boundary of an area dies, `sessions` times: a cross-area session (into area B)
 /// sends a message every 100 ms; the boundary of B carrying it dies; the session must repair
 /// through B's other boundary (M4) and go on, and a new connect from a fresh node into B
 /// comes up within 2 s. The boundary then comes back before the next round.
@@ -609,7 +609,7 @@ fn small_boundary_death() {
     );
 }
 
-/// §7 on scenario S: 20 sessions, each into a different area whose carrying boundary dies.
+/// The boundary-death test on scenario S: 20 sessions, each into a different area whose carrying boundary dies.
 #[test]
 #[ignore = "scale"]
 fn scenario_s_boundary_death() {
@@ -657,7 +657,7 @@ fn small_hierarchical_location_network() {
     assert_eq!(r.cross.up, r.cross.trials, "{:?}", r.cross);
 }
 
-/// M5.5 §9 target: 100 000 leaf areas (20 regions × 50 providers × 100 leaves) with 2 redundant
+/// Target: 100 000 leaf areas (20 regions × 50 providers × 100 leaves) with 2 redundant
 /// borders/boundaries per prefix; every backbone relay keeps ≤ 1 000 entries and cross-area
 /// connects succeed ≥ 99 % with p95 within 1.5× of M5's (1.38 s Scenario S / 2.2 s 1 000-area).
 #[test]
@@ -753,7 +753,7 @@ fn small_signed_paths_network() {
     assert_eq!(r.cross.up, r.cross.trials, "{:?}", r.cross);
 }
 
-/// M5.5 §9 (part 2) target: 100 000 leaf areas with signed inter-region path segments, forged
+/// Target with signed paths: 100 000 leaf areas with signed inter-region path segments, forged
 /// and out-of-policy decoys rejected, backbone tables ≤ 1 000, connect rate ≥ 99 %, p95 ≤ 2 070 ms.
 #[test]
 #[ignore = "scale"]

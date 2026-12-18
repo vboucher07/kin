@@ -1,9 +1,9 @@
-//! The SX1262 as a retirust interface: one LoRa packet per retirust packet; the radio gives
+//! The SX1262 as a Kin interface: one LoRa packet per Kin packet; the radio gives
 //! boundaries and a CRC, so no framing. LoRa is a shared medium, so each packet starts with a
 //! 4-byte link header, destination and source link IDs (u16 LE, [`BROADCAST`] for everyone): the
 //! node sees each board in range as its own peer (the source ID is the [`PeerId`]), unicasts reach
 //! only their board, and a relay doesn't take packets addressed to someone else for itself. Link
-//! IDs are the low 16 bits of the board's MAC. The retirust MTU is 255 − 4 = [`MTU`] bytes.
+//! IDs are the low 16 bits of the board's MAC. The Kin MTU is 255 − 4 = [`MTU`] bytes.
 //!
 //! [`PeerId`]: kin_net::node::PeerId The radio sits in
 //! continuous RX; queued packets go out with listen-before-talk: not while a packet is arriving
@@ -21,7 +21,7 @@ use sx1262::{Bandwidth, CodingRate, Config, Sx1262, TcxoVoltage, irq};
 /// Largest LoRa payload.
 const FRAME: usize = 255;
 const HEADER: usize = 4;
-/// Largest retirust packet.
+/// Largest Kin packet.
 pub const MTU: usize = FRAME - HEADER;
 pub const BROADCAST: u16 = 0xFFFF;
 const QUEUE: usize = 8;
@@ -32,7 +32,7 @@ const TX_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// Modem presets (config tag LORA_PRESET: 0 default SF7, 1 long range SF10, 2 fast SF5), all on
 /// one fixed 500 kHz channel at 915 MHz: the width FCC 15.247 / RSS-247 needs for a single channel
-/// without hopping (milestone-hw.md, Q2). Both ends must use the same one.
+/// without hopping. Both ends must use the same one.
 pub fn preset(n: u8) -> (Config, u32) {
     let mut c = Config {
         frequency_hz: 915_000_000,

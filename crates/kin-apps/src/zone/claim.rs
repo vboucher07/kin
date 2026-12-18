@@ -1,4 +1,4 @@
-//! Claiming a name by proof of control (docs/naming.md §4.5, §8 Q1): while DNS and the phone
+//! Claiming a name by proof of control: while DNS and the phone
 //! network exist, whoever controls `example.ca` in DNS, or the phone number 514 555 1234, can
 //! claim the same name here, so the namespaces agree.
 //!
@@ -12,7 +12,7 @@
 //!   registry keeps no secret state; a few wrong codes lock the number for the window.
 //!
 //! A claim proven this way wins over a label held natively by another key: the grant is a
-//! reassignment (§5.2), so clients that pinned the old holder get the full warning.
+//! reassignment, so clients that pinned the old holder get the full warning.
 
 use kin_crypto::blake2s::blake2s;
 use kin_crypto::ed25519::{self, SigningKey};

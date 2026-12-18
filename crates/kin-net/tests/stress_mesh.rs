@@ -1,7 +1,7 @@
-//! Stress tests on the N-node simulator (docs/stress-tests.md, the `M` entries): faulty
+//! Stress tests on the N-node simulator (the `M` entries): faulty
 //! links, random topologies, churn, partitions, floods, exhaustion and long uptime. Meant to
 //! find bugs. The fast ones are normal tests; the slow or known-failing ones are
-//! `#[ignore = "stress"]`: `cargo test --release -p retirust --features relay --test stress_mesh --
+//! `#[ignore = "stress"]`: `cargo test --release -p kin-net --features relay --test stress_mesh --
 //! --include-ignored --nocapture` runs all. Each prints a `STRESS` line with what it measured.
 
 #![cfg(feature = "relay")]
@@ -252,7 +252,7 @@ fn m1b_loss_5pct() {
     faulty_line("M1b loss 5%", 10, 2 << 20, |s| s.loss_ppm = 50_000);
 }
 
-/// The M1c seeds that ended as `PathLost` before milestone 3.5 step 4 (B4), as a regular
+/// The M1c seeds that ended as `PathLost` before labels were bound to their hops, as a regular
 /// test.
 #[test]
 fn m1c_loss_20pct_failed_seeds() {
@@ -280,7 +280,7 @@ fn m1e_duplicates_10pct() {
     faulty_line("M1e dup 10%", 10, 2 << 20, |s| s.dup_ppm = 100_000);
 }
 
-/// 0–20 ms of reordering per hop (milestone 3.5 step 7, L2): 2 MiB took 4.5 s before
+/// 0–20 ms of reordering per hop (L2): 2 MiB took 4.5 s before
 /// (spurious losses and a window sized from min_rtt), 0.38 s with the same mean delay and no
 /// reordering.
 #[test]
@@ -324,7 +324,7 @@ fn m1g_bitflip_scan() {
     let (sa, _sb) = try_connect(&mut m, 0, 2, 10_000).unwrap();
     let st = m.nodes[0].open_stream(sa).unwrap();
     // The bytes `xfer` sends: the injected sessions are identical (same seed, same keys), so a
-    // flip the receiver can undo (a label it recognises since milestone 3.5 step 4) delivers
+    // flip the receiver can undo (a label it recognises) delivers
     // the captured data, which must then be what the transfer expects there.
     let data: Vec<u8> = (0..200_000u64).map(|k| k.wrapping_mul(7) as u8).collect();
     m.nodes[0].stream_write(sa, st, &data).unwrap();
@@ -693,7 +693,7 @@ fn m4_partition_and_heal() {
 
 // ---------------------------------------------------------------- M5: far relay dies (B3)
 
-/// Fast: a regular test since milestone 3.5 step 2 (relays fail a route whose next hop went
+/// Fast: a regular test (relays fail a route whose next hop went
 /// quiet while the initiator kept sending).
 #[test]
 fn m5_far_relay_dies() {
@@ -724,7 +724,7 @@ fn m5_far_relay_dies() {
     assert_eq!(st.reroutes_done, 1);
 }
 
-// ---------------------------------------------------------------- M14: path repair (M4 §1)
+// ---------------------------------------------------------------- M14: path repair
 
 /// The relay a session goes through dies mid-transfer; a detour exists. The session moves to
 /// it (a re-route, no new handshake) and the transfer finishes on the same session.
@@ -882,7 +882,7 @@ fn m15_initiator_changes_address_behind_a_relay() {
     eprintln!("STRESS M15 initiator changes address behind a relay: {out:?}");
 }
 
-/// M4 §4 "migration under 5 % loss": the initiator changes address mid-transfer with 5 % loss
+/// Migration under 5 % loss: the initiator changes address mid-transfer with 5 % loss
 /// on every link, 5 seeds each: directly connected and not told (Q3 path validation moves the
 /// session) and behind a relay (told by its driver, it re-routes). Every transfer must finish on the same
 /// session.
@@ -1197,7 +1197,7 @@ fn m9b_mutated_replay_during_transfer() {
 
 // ---------------------------------------------------------------- M10: MTU mismatch
 
-/// A link too small for a handshake (milestone 3.5 §7, L5): the relay before it refuses with
+/// A link too small for a handshake (L5): the relay before it refuses with
 /// `TooBig` at once (it used to time out after 5 drops for size), and an endpoint whose own
 /// link is too small fails `connect` itself.
 #[test]
@@ -1420,8 +1420,8 @@ fn m12_one_day_uptime() {
 }
 
 /// M12's failure alone: the relay next to the destination restarts (empty tables, no
-/// announce yet), then the far end connects through it. Fast: a regular test since
-/// milestone 3.5 step 2 (B2: the refusal fails the route, the relay asks the network).
+/// announce yet), then the far end connects through it. Fast: a regular test (the
+/// refusal fails the route, the relay asks the network).
 #[test]
 fn m12b_connect_through_restarted_relay() {
     let mut m = line_mesh(4, 81, |_| {});

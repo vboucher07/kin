@@ -1,7 +1,6 @@
 # Fuzzing
 
-`cargo-fuzz` (libFuzzer) targets for every parser that reads untrusted bytes
-([roadmap-additions.md](../docs/roadmap-additions.md) §2). This crate is outside the workspace, so normal
+`cargo-fuzz` (libFuzzer) targets for every parser that reads untrusted bytes. This crate is outside the workspace, so normal
 builds and tests don't need nightly; `libfuzzer-sys` is a dev-only dependency that never reaches the core.
 
 The stress test `s1_fuzz_live_pair` (`crates/kin-net/tests/stress_node.rs`) already throws random

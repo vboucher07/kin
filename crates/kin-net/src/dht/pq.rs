@@ -1,4 +1,4 @@
-//! Checks of DHT locators against post-quantum records (docs/milestone-5.5.md §2.7); the
+//! Checks of DHT locators against post-quantum records; the
 //! record formats are [`crate::pqrec`].
 
 pub use crate::pqrec::*;

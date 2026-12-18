@@ -1,6 +1,6 @@
-//! Site records in the DHT (kin.web N7, docs/milestone-5.md step 6; rtr-web-spec §8.6).
+//! Site records in the DHT.
 //!
-//! A site record (rtr-web-spec §8.2) of at most 1 KiB is stored in the boundaries' DHT under
+//! A site record of at most 1 KiB is stored in the boundaries' DHT under
 //! `BLAKE2s("kin/site" ‖ site ID)[0..16]`, so a site ID is found from any area.
 //!
 //! - [`check`] is the DHT nodes' [`kin_net::dht::record::SiteCheck`]: the record decodes, is
@@ -19,7 +19,7 @@
 //! answer    [status u8][record]             status: see [`status`]
 //! ```
 //!
-//! Op 3 (docs/milestone-5.5.md §2.7): a node with version-2 addresses and no DHT node puts the
+//! Op 3: a node with version-2 addresses and no DHT node puts the
 //! post-quantum records of its global destinations ([`put_pq_dests`]); the gateway checks and
 //! publishes them like site records, held while put again within [`PUT_TTL`].
 //!
@@ -225,7 +225,7 @@ type Held = Arc<Mutex<HashMap<(u8, [u8; 32]), Instant>>>;
 /// [`PUT_REFRESH`]).
 pub const PQ_DEST_LIFETIME: Duration = Duration::from_secs(2 * 86_400);
 
-/// Puts the pq-dest records of `ep`'s global destinations (docs/milestone-5.5.md §2.7) through
+/// Puts the pq-dest records of `ep`'s global destinations through
 /// the area's DHT gateways; `ep` is a node's own endpoint without a DHT node (a boundary
 /// publishes its own). Returns how many went out; none without `address-v2` or an area.
 pub fn put_pq_dests(ep: &Endpoint) -> Result<usize> {

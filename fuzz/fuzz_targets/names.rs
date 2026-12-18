@@ -1,4 +1,4 @@
-//! Global names (docs/naming.md): grants, proven grants, recovery requests, claims, boundary
+//! Global names: grants, proven grants, recovery requests, claims, boundary
 //! bundles, tree heads and their comparison, root lists, labels (every script) and punycode, typed input, dialled numbers, and the DNS questions `kin tun`
 //! answers. Random bytes never carry a valid signature, so each signed format is also framed
 //! around the input, to reach the body parser. Parsers must return an error, never panic.

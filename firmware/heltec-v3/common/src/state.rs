@@ -68,7 +68,7 @@ pub struct Record {
     pub seq: u32,
     /// The app slot to boot (A or B).
     pub active: Slot,
-    /// Lowest image version the updater accepts (rollback protection, roadmap-additions Q8.2).
+    /// Lowest image version the updater accepts (rollback protection).
     pub min_version: u32,
     /// A, B, recovery.
     pub slots: [SlotInfo; 3],

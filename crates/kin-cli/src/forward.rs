@@ -1,5 +1,5 @@
 //! `kin serve-forward`, `kin forward` and the pieces `kin socks` shares with them (the
-//! `kin.forward` service of docs/milestone-2.md section 8; wire format in `kin_apps::forward`).
+//! `kin.forward` service; wire format in `kin_apps::forward`).
 //!
 //! # Server (`serve-forward`)
 //!
@@ -70,7 +70,7 @@ fn log(msg: impl AsRef<str>) {
 // Config files
 // ---------------------------------------------------------------------------------------------
 
-/// `~/.config/retirust` (next to the identity file).
+/// `~/.config/kin` (next to the identity file).
 pub fn config_dir() -> Option<PathBuf> {
     identity_file::default_path()?
         .parent()

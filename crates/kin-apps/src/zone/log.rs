@@ -1,4 +1,4 @@
-//! The transparency log of a zone (docs/naming.md §5.5): an append-only Merkle tree of the
+//! The transparency log of a zone: an append-only Merkle tree of the
 //! grants a registry signed, in the shape of RFC 9162 (Certificate Transparency 2.0) with
 //! BLAKE2s-256: leaf = H(0x00 ‖ grant bytes), node = H(0x01 ‖ left ‖ right). The registry signs
 //! the tree head (size, root, time); a grant comes with its inclusion proof against a signed
@@ -251,7 +251,7 @@ impl TreeHead {
     }
 }
 
-/// What a head seen now says against the head kept for the same zone (gossip, §5.5).
+/// What a head seen now says against the head kept for the same zone (gossip).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Compare {
     /// The same head, or the same tree (size and root) signed at another time.

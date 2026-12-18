@@ -488,7 +488,7 @@ impl SigningKey {
     ///
     /// This is the same scalar `a` used for signing, so `x25519_base(to_x25519_secret())` equals
     /// [`public_key_to_x25519`] of the public key: anyone holding the Ed25519 public key can do
-    /// Diffie-Hellman with this identity (docs/milestone-1.md, Q2).
+    /// Diffie-Hellman with this identity.
     pub fn to_x25519_secret(&self) -> [u8; 32] {
         self.scalar
     }

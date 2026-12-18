@@ -1,4 +1,4 @@
-//! Handshake (Noise IK with retirust framing) and established-session tests.
+//! Handshake (Noise IK with Kin framing) and established-session tests.
 //! The raw Noise logic is checked against the cacophony/snow vectors in `src/noise.rs`.
 
 use kin_crypto::x25519::x25519_base;
@@ -72,7 +72,7 @@ fn handshake_round_trip() {
         .write_resp(R_EPH, &p[..rpl], parsed.reverse_label, R_LINK, &mut resp)
         .unwrap();
     assert_eq!(rn, noise::resp_len(I_LINK.len(), R_LINK.len(), rpl));
-    // Sizes (M1 §5 + M3 §4 + M5.5 §2.4): init = type + hops + min rate + 2 path rates + path MTU
+    // Sizes: init = type + hops + min rate + 2 path rates + path MTU
     // + address + reverse label + suite + e + enc(s) + enc(payload); resp = type + label + forward
     // label + path rate + path MTU + e + enc(payload).
     assert_eq!(
@@ -108,7 +108,7 @@ fn write_init_twice_and_read_before_send() {
 }
 
 /// Flipping any bit pattern of any byte of the initiation must make `read_init` fail, except
-/// the hop count, minimum rate, path rate and MTU, and reverse label, which relays rewrite (M3 §4) and
+/// the hop count, minimum rate, path rate and MTU, and reverse label, which relays rewrite and
 /// which are therefore outside the handshake (setting the hop byte's area flag still fails to
 /// parse).
 #[test]
@@ -243,7 +243,7 @@ fn session_round_trip() {
         assert_eq!((pn, &pt[..len]), (i, &msg[..1]));
         a.on_acked(i);
     }
-    // 1-byte sensor overhead from §4.2: type + link ID + PN + tag = 19 (+ frame bytes).
+    // 1-byte sensor overhead: type + link ID + PN + tag = 19 (+ frame bytes).
     let n = b.seal(&[0x42], &mut pkt).unwrap();
     assert_eq!(n, 1 + 2 + 2 + 1 + 16); // 300 unacked → 2-byte PN
     let n = a.seal(&[0x42], &mut pkt).unwrap();
@@ -329,7 +329,7 @@ fn splice(buf: &[u8], at: usize, old: usize, new: &[u8]) -> Vec<u8> {
     v
 }
 
-/// A handshake and a data exchange through one simulated relay that swaps labels (M3 §4):
+/// A handshake and a data exchange through one simulated relay that swaps labels:
 /// endpoints never see each other's wire labels, the AEAD still verifies.
 #[test]
 fn handshake_and_data_through_a_relabelling_relay() {
@@ -384,7 +384,7 @@ fn handshake_and_data_through_a_relabelling_relay() {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Cipher suite negotiation and downgrade resistance (M5.5 §2.4, §3)
+// Cipher suite negotiation and downgrade resistance
 // ---------------------------------------------------------------------------------------------
 
 /// `Session::new` enables AES-256-GCM only on architectures with a hardware AES backend.
@@ -784,7 +784,7 @@ fn pq_hybrid_handshake_and_downgrade_resistance() {
     );
 }
 
-/// Suites 5 and 7 (docs/milestone-5.5.md §2.7): the initiator sends its ML-KEM key, the responder
+/// Suites 5 and 7: the initiator sends its ML-KEM key, the responder
 /// encapsulates to it, and only the holder of the matching secret key completes the handshake.
 #[cfg(feature = "pq")]
 #[test]

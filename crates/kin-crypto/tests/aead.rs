@@ -1,5 +1,5 @@
-//! ChaCha20-Poly1305 AEAD against RFC 8439 (§2.8.2, Appendix A.5) and Project Wycheproof, plus
-//! tamper tests and a throughput benchmark (`cargo test --release --test aead -- --ignored
+//! ChaCha20-Poly1305 AEAD against RFC 8439 (Appendix A.5) and Project Wycheproof, plus tamper tests
+//! and a throughput benchmark (`cargo test --release --test aead -- --ignored
 //! --nocapture`).
 
 #[path = "vectors/chacha20/rfc8439.rs"]
@@ -19,7 +19,7 @@ fn rfc_2_8_2_seal_and_open() {
     let fixed = bytes(&["2.8.2.", "32-bit fixed-common part:"]);
     let ct = bytes(&["2.8.2.", "Ciphertext:"]);
     let tag: [u8; 16] = array(&["2.8.2.", "Tag:"]);
-    // The nonce is the 32-bit constant followed by the 64-bit IV (§2.8.2).
+    // The nonce is the 32-bit constant followed by the 64-bit IV.
     let nonce: [u8; 12] = [fixed, iv].concat().try_into().unwrap();
 
     let mut buf = pt.clone();

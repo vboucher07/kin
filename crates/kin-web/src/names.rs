@@ -1,4 +1,4 @@
-//! Name resolution for `kin://` hosts (docs/rtr-web-spec.md §8): DNS `_kin` TXT lookups, site
+//! Name resolution for `kin://` hosts: DNS `_kin` TXT lookups, site
 //! records fetched over `kin.web` and cached, pins, label walking, and reaching serving nodes.
 //! The byte formats and the decisions are in `kin_apps::web::names`; this module does the I/O.
 //!
@@ -163,8 +163,8 @@ pub enum Resolved {
 }
 
 /// Makes a node reachable from its location hints and returns its `kin.web` address once its
-/// announce is heard: version 2 when the site record gives the node's post-quantum ID
-/// (docs/milestone-5.5.md §2.7), or any heard `kin.web` announce (v1 or v2) for `key` when
+/// announce is heard: version 2 when the site record gives the node's post-quantum ID,
+/// or any heard `kin.web` announce (v1 or v2) for `key` when
 /// bootstrapping from a hint that carries the classical public key only.
 pub fn reach(
     ep: &Endpoint,
@@ -321,7 +321,7 @@ fn try_nodes(
     None
 }
 
-/// Resolves a URL host (spec §8.4).
+/// Resolves a URL host.
 pub fn resolve(
     ep: &Endpoint,
     host: &str,
@@ -351,7 +351,7 @@ pub fn resolve(
             (id, labels, Vec::new(), format!("your name {name:?}"), None)
         }
         Host::Domain(d) => {
-            // Under a zone of the root list: the grants are authoritative (naming.md §8 Q1).
+            // Under a zone of the root list: the grants are authoritative.
             if let Ok(name) = kin_apps::zone::label::normalize_name(&d)
                 && let Some(root) = store.root_list()
                 && name

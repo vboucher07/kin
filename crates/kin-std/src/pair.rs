@@ -1,4 +1,4 @@
-//! Pairing (docs/milestone-4.5.md §5): a new device joins the network with an 8-digit code
+//! Pairing: a new device joins the network with an 8-digit code
 //! instead of copied key files.
 //!
 //! The new device D owns the code (shown on its screen or log, or a factory code) and sends

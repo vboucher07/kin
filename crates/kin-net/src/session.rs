@@ -1,5 +1,5 @@
 //! An established session: transport keys, packet numbers, the replay window, and
-//! sealing/opening data packets (docs/milestone-1.md §4.2).
+//! sealing/opening data packets.
 //!
 //! ```text
 //! [type byte][link ID: L][packet number: 1–4][ciphertext ...][tag: 16]
@@ -12,7 +12,7 @@
 //!   limit of packet-number reconstruction), long after a rekey should have happened.
 //! - The associated data is the clear-text header *as the endpoints see it*: with the
 //!   receiver's link ID in it, whatever label is on the wire. Through relays the wire carries a
-//!   per-hop label instead (docs/milestone-3.md §4), which the last relay rewrites back to the
+//!   per-hop label instead, which the last relay rewrites back to the
 //!   receiver's link ID, so receiving is unchanged; the sender builds the associated data
 //!   separately when its [send label](Session::set_send_label) differs from the peer's link ID.
 //!   On a direct path the two are the same bytes and nothing extra happens.
@@ -80,7 +80,7 @@ pub enum Error {
 /// the jitter, not on the packets in flight. With 0–20 ms of jitter on a path whose fastest
 /// round trip is under 1 ms, ~70 packets were in flight while late ones trailed by 400; a
 /// mis-decoded number fails authentication and the packet is lost for good (6 % of packets at
-/// 4 × the unacked packets: docs/milestone-4.5.md §2, docs/milestone-5.5.md §5.1). 1 byte now
+/// 4 × the unacked packets). 1 byte now
 /// covers up to 16 unacknowledged packets (a sensor with a few in flight keeps it), 2 bytes up
 /// to 4096, more than the sent ring holds.
 fn pn_len(pn: u64, largest_acked: Option<u64>) -> Result<usize, crate::wire::Error> {
@@ -348,7 +348,7 @@ impl core::fmt::Debug for SealJob {
 }
 
 /// A session's receive key, shared so another thread can open its packets before the node
-/// sees them (`Session::open_share`, docs/milestone-5.5.md §3.1): the receive thread decrypts
+/// sees them (`Session::open_share`): the receive thread decrypts
 /// while it copies, where the packet is still in its core's cache. Opening is all it does:
 /// the node still checks the packet number against the replay window
 /// ([`Session::accept_opened`]), which is what decides that a packet counts.
@@ -728,7 +728,7 @@ impl<const WORDS: usize> Session<WORDS> {
     }
 
     /// Like [`Self::seal_in_place`], but leaves the encryption to the returned [`SealJob`]
-    /// (for another thread: docs/milestone-5.5.md §3.1). Writes the header, takes the packet
+    /// (for another thread). Writes the header, takes the packet
     /// number and returns the packet length; the body stays plain text and the tag zero
     /// until [`SealJob::seal`] runs on those `len` bytes.
     #[cfg(feature = "alloc")]

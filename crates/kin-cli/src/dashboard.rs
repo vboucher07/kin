@@ -1,5 +1,5 @@
 //! `kin web dashboard [--open] [--allow-file PATH]`: a live page of this node's status, served
-//! over `kin.web` (docs/rtr-web.md §3.5, level 1: no code in the browser). It is the example
+//! over `kin.web` (level 1: no code in the browser). It is the example
 //! of the server library ([`kin_apps::web::live`]): the state is a plain struct, `render` writes
 //! the page as `.rwt` text, and subscribers get a patch per second as the numbers change. The
 //! "Ping" button and the note form send events back.

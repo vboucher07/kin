@@ -816,7 +816,7 @@ impl SendBatch {
             // Coalesce toward LAN peers too unless GSO_REMOTE is cleared. With the old 1 ms pacing
             // bursts, NICs without UDP segmentation offload (desktop r8169) lost throughput
             // (108 vs 116 MB/s); with µs pacing it is lossless at 114.5 MB/s and ~30 % less
-            // system CPU (docs/milestone-2.md, step 1).
+            // system CPU.
             if gso_ok
                 && len > 0
                 && (tx.dest.ip().is_loopback() || super::GSO_REMOTE.load(Ordering::Relaxed))

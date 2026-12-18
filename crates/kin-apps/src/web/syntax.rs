@@ -1,4 +1,4 @@
-//! The RWP text syntax (`.rwt`, docs/rtr-web-page-spec.md §8): compiles to a [`Doc`].
+//! The RWP text syntax (`.rwt`): compiles to a [`Doc`].
 //!
 //! ```text
 //! page "Cameras"
@@ -432,7 +432,7 @@ fn prop(key: &str, v: &str, no: usize) -> Result<Option<Vec<Field>>, SyntaxError
     }
 }
 
-/// 52 lowercase base32 characters → 32 bytes (a site ID, docs/rtr-web.md §13.3).
+/// 52 lowercase base32 characters → 32 bytes (a site ID).
 pub fn parse_site_id(s: &str) -> Option<[u8; 32]> {
     super::base32_decode::<32>(s)
 }

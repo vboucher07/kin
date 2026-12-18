@@ -1,4 +1,4 @@
-//! Serial interface (docs/milestone-hw.md §2): a point-to-point byte link (USB-UART adapter,
+//! Serial interface: a point-to-point byte link (USB-UART adapter,
 //! a board's USB CDC port) carrying [`kin_net::wire::serial`] frames. One peer, ID 0.
 //!
 //! The port is put in raw mode with `stty` (no `unsafe` termios code): `BAUD raw -echo

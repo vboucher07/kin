@@ -1,4 +1,4 @@
-//! kinboot: the Heltec V3's second-stage bootloader (docs/bootloader.md).
+//! kinboot: the Heltec V3's second-stage bootloader.
 //!
 //! The ESP32-S3 ROM loads this image from flash offset 0 into SRAM and calls `call_start_cpu0`.
 //! kinboot then:

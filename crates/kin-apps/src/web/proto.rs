@@ -1,4 +1,4 @@
-//! The `kin.web` protocol (docs/rtr-web-spec.md): request and response headers, the frames of a
+//! The `kin.web` protocol: request and response headers, the frames of a
 //! live (`subscribe`) stream, and form data. Sans-I/O; decoding is incremental (`Ok(None)` = need
 //! more bytes).
 //!
@@ -173,7 +173,7 @@ pub enum Method {
     Subscribe = 2,
 }
 
-/// Request field IDs (spec §3).
+/// Request field IDs.
 pub mod rq {
     pub const VERSION: u64 = 1;
     pub const METHOD: u64 = 2;
@@ -292,7 +292,7 @@ impl Request {
 // Responses
 // ---------------------------------------------------------------------------------------------
 
-/// Response status (spec §4.2).
+/// Response status.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Status {
     Ok = 0,
@@ -343,7 +343,7 @@ impl Status {
     }
 }
 
-/// Response field IDs (spec §4).
+/// Response field IDs.
 pub mod rs {
     pub const VERSION: u64 = 1;
     pub const STATUS: u64 = 2;
@@ -471,7 +471,7 @@ impl Response {
 // Live streams
 // ---------------------------------------------------------------------------------------------
 
-/// A frame on a `subscribe` stream (spec §5).
+/// A frame on a `subscribe` stream.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Frame {
     /// Server → client: a whole RWP page, replacing the current one.

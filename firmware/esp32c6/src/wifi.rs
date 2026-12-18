@@ -1,9 +1,9 @@
-//! Wi-Fi as a retirust UDP interface (the Heltec node's wifi.rs, plus no power saving and
+//! Wi-Fi as a Kin UDP interface (the Heltec node's wifi.rs, plus no power saving and
 //! connection diagnostics): the board joins the network in its config (station mode,
 //! DHCP) and speaks the same UDP interface as the PC's `iface … udp`:
-//! - retirust packets on UDP port [`PORT`], one per datagram; every sender is a peer (its
+//! - Kin packets on UDP port [`PORT`], one per datagram; every sender is a peer (its
 //!   index in a small table is the node's `PeerId`);
-//! - LAN discovery (retirust-std `iface/discover.rs`, docs/milestone-4.5.md §4): a beacon to
+//! - LAN discovery (kin-std `iface/discover.rs`): a beacon to
 //!   239.255.42.43:4244 every 5 s ± 1 s, and beacons heard there add peers. A PC with a `udp`
 //!   interface (discovery on by default, no network key) finds the board with no configuration,
 //!   and the board finds it. `wifi-peer=HOST:PORT` in the config adds a fixed peer (an IPv4

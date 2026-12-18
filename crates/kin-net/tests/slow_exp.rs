@@ -1,8 +1,8 @@
-//! Slow-link experiment (docs/milestone-5.5.md §6): a line of `HOPS` (default 1) links of `BPS`
+//! Slow-link experiment: a line of `HOPS` (default 1) links of `BPS`
 //! bit/s (default 40, 255-byte frames). Prints when routes and the session come up, how many
 //! of ten 1-byte readings (one a minute) arrive, and the bytes on the wire in an idle hour.
 //!
-//! `BPS=40 HOPS=2 cargo test --release -p retirust --features relay,dht,alloc --test slow_exp
+//! `BPS=40 HOPS=2 cargo test --release -p kin-net --features relay,dht,alloc --test slow_exp
 //! -- --ignored --nocapture`
 #![allow(dead_code, unused_imports)]
 include!("common/mesh_sim.rs");

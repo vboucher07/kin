@@ -1,4 +1,4 @@
-//! Signed inter-area path segments and transit policies (docs/milestone-5.5.md §9,
+//! Signed inter-area path segments and transit policies (
 //! SCION-like source routing).
 //!
 //! Each area owner signs the transit hops it offers with its Ed25519 area key (`AreaCert::area_key`),

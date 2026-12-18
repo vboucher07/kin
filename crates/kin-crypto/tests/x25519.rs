@@ -1,4 +1,4 @@
-//! X25519 against RFC 7748 (§5.2, §6.1) and Project Wycheproof.
+//! X25519 against RFC 7748 (§5.2) and Project Wycheproof.
 
 #[path = "vectors/x25519/json.rs"]
 mod json;

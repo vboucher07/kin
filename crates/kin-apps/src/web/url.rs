@@ -1,4 +1,4 @@
-//! `kin://` URLs (docs/rtr-web.md §2).
+//! `kin://` URLs.
 //!
 //! ```text
 //! kin://<node>[/<path>][?<query>][#<fragment>]        kin.web if the node serves it, else kin.http

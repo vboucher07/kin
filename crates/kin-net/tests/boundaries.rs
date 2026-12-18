@@ -1,4 +1,4 @@
-//! Boundaries (docs/milestone-5.md §3–4, step 4) on the N-node simulator: three areas over a
+//! Boundaries on the N-node simulator: three areas over a
 //! multi-relay backbone; cross-area connects resolved through the DHT run by the boundaries,
 //! publishing, admission of backbone initiations, a destination moving areas, a boundary dying,
 //! the miss cache and lookup limits, forged locators, the `dht-key` MAC and a direct backbone
@@ -498,7 +498,7 @@ fn direct_link_from_contact_hint() {
 /// The same direct link, but dearer than the routed backbone (cost 50 against 15): it isn't
 /// chosen while the backbone works. When a relay on the routed path dies, its neighbours'
 /// drivers report it, C's boundary announces its area again, and A routes to C over the
-/// direct link (docs/milestone-5.md §7: "direct IP vs routed backbone").
+/// direct link ("direct IP vs routed backbone").
 #[test]
 fn dear_direct_link_is_a_spare() {
     let mut w = world(9, None);
@@ -530,7 +530,7 @@ fn dear_direct_link_is_a_spare() {
     m.transfer(A1, sa, C0, sc, 20_000);
 }
 
-/// `kin trace` across areas (M5 step 5): every hop of a session from A0 to B0 answers, the
+/// `kin trace` across areas: every hop of a session from A0 to B0 answers, the
 /// boundaries and backbone relays included, and the last one is the destination.
 #[test]
 fn trace_crosses_boundaries() {
@@ -634,7 +634,7 @@ fn find_site(m: &mut Mesh, at: usize, site: &[u8; 32]) -> SiteLookup {
     r
 }
 
-/// kin.web N7 (M5 step 6): a site record published by area B's boundary is found from area C's,
+/// kin.web N7: a site record published by area B's boundary is found from area C's,
 /// the newest version wins, unverifiable and oversized records are refused, and a node without
 /// a DHT node can't publish or look up.
 #[test]
@@ -686,7 +686,7 @@ fn site_records_across_areas() {
 
 /// The site verifier applies to a DHT node already running: `kin daemon` with `dht on` and an
 /// area certificate starts its DHT node when the node is built, before it sets the verifier
-/// (found in the M5 step-8 deployment: every site record was refused there).
+/// (found in a real deployment: every site record was refused there).
 #[test]
 fn site_verifier_reaches_a_running_dht_node() {
     let mut w = world(12, None);
@@ -705,7 +705,7 @@ fn site_verifier_reaches_a_running_dht_node() {
     assert_eq!(find_site(m, BA, &site), SiteLookup::Found(v1));
 }
 
-/// Post-quantum records (docs/milestone-5.5.md §2.7, step 9b.4): area B gets a pq-area record
+/// Post-quantum records: area B gets a pq-area record
 /// listing its two boundaries, BB1 has a version-2 address and publishes its pq-dest. A's
 /// boundary checks what it resolves: BB1's locator matches its records; B0 (no pq-dest) in B,
 /// whose area announce now requires one, is refused; C0 in C (no pq-area) still resolves; and

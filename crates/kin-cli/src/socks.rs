@@ -1,4 +1,4 @@
-//! `kin socks`: a SOCKS5 proxy (CONNECT only) for `.kin` names (docs/milestone-2.md section 8).
+//! `kin socks`: a SOCKS5 proxy (CONNECT only) for `.kin` names.
 //!
 //! `<32 hex>.kin` and `<alias>.kin` (alias file, `kin alias add`) name a node's `kin.forward`
 //! service; the requested port is forwarded to host `localhost` on that node, so

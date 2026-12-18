@@ -1,11 +1,11 @@
-//! In-process simulation of a DHT of boundaries (docs/milestone-5.md §3, step 3): 200 and 5 000
+//! In-process simulation of a DHT of boundaries: 200 and 5 000
 //! nodes, all directly connected, envelopes delivered through an event queue with 50 ± 20 ms of
 //! latency. Scenarios: a healthy network, churn (10 % of the nodes leave and as many join over an
 //! hour), and 20 % Sybil nodes that drop or misroute requests. Each prints lookup success, RPC
 //! rounds, requests and latency.
 //!
 //! The 200-node runs are ordinary tests; the 5 000-node ones are `#[ignore = "scale"]`:
-//! `cargo test --release -p retirust --test dht_sim -- --ignored --nocapture`.
+//! `cargo test --release -p kin-net --test dht_sim -- --ignored --nocapture`.
 
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap};

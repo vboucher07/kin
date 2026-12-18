@@ -1,4 +1,4 @@
-//! Dev-only memoized Ed25519 verification (feature `verify-memo`, docs/milestone-5.md §6).
+//! Dev-only memoized Ed25519 verification (feature `verify-memo`).
 //!
 //! A process-wide cache `(public key, BLAKE2s(message ‖ signature)) → result`. The signature is
 //! part of the hash so a forged signature on a message that was verified before is still

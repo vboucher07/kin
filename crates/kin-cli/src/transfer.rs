@@ -17,7 +17,7 @@
 //! (for the stream that completes the file, once it is published), so the sender is done when
 //! every stream's FIN is in.
 //!
-//! One session runs on one core at each end (docs/milestone-5.5.md §3.1); several sessions
+//! One session runs on one core at each end; several sessions
 //! land on different node threads (the listener routes each new session by its initiation's
 //! key), which is what takes one transfer past one core.
 
@@ -122,7 +122,7 @@ pub(crate) fn valid_name(n: &str) -> bool {
 /// Sessions for a file of `size` bytes: `--sessions`, else 1 under [`MULTI_MIN`], else one per
 /// four cores (each session keeps about three threads busy here: the reader, the node thread
 /// and its sender thread), 1 to 3 (on one 8-core host running both ends, 2 and 3 were the
-/// fastest; docs/milestone-5.5.md §3.1 part 6).
+/// fastest).
 fn sessions_for(o: &Opts, size: u64) -> usize {
     match o.sessions {
         Some(n) => n.clamp(1, MAX_SESSIONS),

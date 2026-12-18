@@ -1,4 +1,4 @@
-//! Frames carried inside the decrypted payload of a data packet (docs/milestone-1.md §4.2).
+//! Frames carried inside the decrypted payload of a data packet.
 //!
 //! A payload is a sequence of frames, each starting with a varint frame type. Frames have no
 //! generic length field, so an unknown type makes the rest of the payload unreadable
@@ -24,7 +24,7 @@
 //! | `0x11`        | STOP_SENDING     | stream ID, error code                                       |
 //! | `0x12`        | MAX_STREAMS bidi | maximum streams                                             |
 //! | `0x13`        | MAX_STREAMS uni  | maximum streams                                             |
-//! | `0x14`–       | reserved         | NEW_LINK_ID, migration, FEC repair… (later milestones)      |
+//! | `0x14`–       | reserved         | NEW_LINK_ID, migration, FEC repair… (later versions)        |
 //!
 //! STREAM type bits, as in QUIC: `0x04` = OFF (offset field present; absent means 0),
 //! `0x02` = LEN (length field present; absent means the data runs to the end of the payload),
@@ -32,10 +32,10 @@
 //!
 //! All fields are varints. A frame without a length field must be the last in the payload.
 //!
-//! M2 (docs/milestone-2.md §2) added RESET_STREAM, STOP_SENDING and MAX_STREAMS, with QUIC's
-//! layouts (RFC 9000 §19.4, §19.5, §19.11). MAX_STREAMS carries its kind (bidirectional or
-//! unidirectional) in the low type bit, like QUIC's 0x12/0x13, and its count is limited to
-//! 2^60 (stream IDs are 62-bit varints with two kind bits, RFC 9000 §4.6).
+//! M2 added RESET_STREAM, STOP_SENDING and MAX_STREAMS, with QUIC's layouts (RFC 9000 §19.4).
+//! MAX_STREAMS carries its kind (bidirectional or unidirectional) in the low type bit, like QUIC's
+//! 0x12/0x13, and its count is limited to 2^60 (stream IDs are 62-bit varints with two kind bits,
+//! RFC 9000 §4.6).
 //!
 //! The ACK frame has an explicit range count (RFC 9000 §19.3). The task brief described
 //! "first range, then (gap, range) pairs"; without a count the pairs would have to run to
@@ -79,7 +79,7 @@ pub mod ty {
     pub const MAX_STREAMS_BIDI: u64 = 0x12;
     /// MAX_STREAMS for unidirectional streams.
     pub const MAX_STREAMS_UNI: u64 = 0x13;
-    /// PATH_HINT (docs/milestone-4.md Q7).
+    /// PATH_HINT.
     pub const PATH_HINT: u64 = 0x14;
 }
 
@@ -139,7 +139,7 @@ pub enum Frame<'a> {
         /// [`MAX_STREAM_COUNT`]).
         max: u64,
     },
-    /// How to reach the sender directly (docs/milestone-4.md Q7): opaque to the transport,
+    /// How to reach the sender directly: opaque to the transport,
     /// at most [`MAX_PATH_HINT`] bytes, length-prefixed.
     PathHint(&'a [u8]),
     /// Closes the session.
