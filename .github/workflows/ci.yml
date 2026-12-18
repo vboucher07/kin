@@ -9,8 +9,10 @@ on:
 permissions:
   contents: read
 
+# github.workflow is the caller's name when another workflow calls this one (Release), so a release
+# run never shares a group with, and is never cancelled by, CI runs for pushes to the same branch.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
