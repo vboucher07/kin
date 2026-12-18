@@ -387,10 +387,22 @@ fn handshake_and_data_through_a_relabelling_relay() {
 // Cipher suite negotiation and downgrade resistance (M5.5 §2.4, §3)
 // ---------------------------------------------------------------------------------------------
 
+/// `Session::new` enables AES-256-GCM only on architectures with a hardware AES backend.
+const HAS_AES_SESSION: bool = cfg!(any(
+    target_arch = "x86_64",
+    all(target_arch = "aarch64", target_endian = "little")
+));
+
 fn run_handshake(
     init_suite: Suite,
     resp_allow_aes: bool,
-) -> Result<(StdSession, StdSession), noise::Error> {
+) -> Result<
+    (
+        kin_net::noise::HandshakeResult,
+        kin_net::noise::HandshakeResult,
+    ),
+    noise::Error,
+> {
     let mut ini = Initiator::new_with_suite(
         &I_STATIC,
         &x25519_base(&R_STATIC),
@@ -430,10 +442,7 @@ fn run_handshake(
     assert_eq!(r_keys.suite, init_suite);
     assert_eq!(i_keys.handshake_hash, r_keys.handshake_hash);
 
-    Ok((
-        Session::new(&i_keys, I_LINK, R_LINK).unwrap(),
-        Session::new(&r_keys, R_LINK, I_LINK).unwrap(),
-    ))
+    Ok((i_keys, r_keys))
 }
 
 #[test]
@@ -443,7 +452,16 @@ fn suite_0_to_0_and_2_to_2_and_data_packets() {
         (Suite::ChaCha20Poly1305, true),
         (Suite::Aes256Gcm, true),
     ] {
-        let (mut a, mut b) = run_handshake(suite, resp_aes).unwrap();
+        let (i_keys, r_keys) = run_handshake(suite, resp_aes).unwrap();
+        if suite.uses_aes_gcm() && !HAS_AES_SESSION {
+            assert_eq!(
+                StdSession::new(&i_keys, I_LINK, R_LINK).unwrap_err(),
+                session::Error::UnsupportedSuite
+            );
+            continue;
+        }
+        let mut a: StdSession = Session::new(&i_keys, I_LINK, R_LINK).unwrap();
+        let mut b: StdSession = Session::new(&r_keys, R_LINK, I_LINK).unwrap();
         assert_eq!(a.suite(), suite);
         assert_eq!(b.suite(), suite);
 
@@ -489,7 +507,7 @@ fn suite_2_to_0_falls_back_via_announce_and_refuses_direct_downgrade() {
     // Initiator sees !supports_aes_gcm -> uses suite 0; responder accepts.
     let (a, b) = run_handshake(Suite::ChaCha20Poly1305, false).unwrap();
     assert_eq!(
-        (a.suite(), b.suite()),
+        (a.suite, b.suite),
         (Suite::ChaCha20Poly1305, Suite::ChaCha20Poly1305)
     );
 
@@ -702,6 +720,13 @@ fn pq_hybrid_handshake_and_downgrade_resistance() {
         assert_eq!(i_keys.recv_key, r_keys.send_key);
         assert_eq!(i_keys.handshake_hash, r_keys.handshake_hash);
 
+        if suite.uses_aes_gcm() && !HAS_AES_SESSION {
+            assert_eq!(
+                StdSession::new(&i_keys, I_LINK, R_LINK).unwrap_err(),
+                session::Error::UnsupportedSuite
+            );
+            continue;
+        }
         let mut s_i: StdSession = Session::new(&i_keys, I_LINK, R_LINK).unwrap();
         let mut s_r: StdSession = Session::new(&r_keys, R_LINK, I_LINK).unwrap();
         assert_eq!(s_i.suite(), suite);
@@ -902,6 +927,13 @@ fn pq_auth_handshake_proves_the_initiators_kem_key() {
         assert_eq!(i_keys.send_key, r_keys.recv_key);
         assert_eq!(i_keys.recv_key, r_keys.send_key);
 
+        if suite.uses_aes_gcm() && !HAS_AES_SESSION {
+            assert_eq!(
+                StdSession::new(&i_keys, I_LINK, R_LINK).unwrap_err(),
+                session::Error::UnsupportedSuite
+            );
+            continue;
+        }
         let mut s_i: StdSession = Session::new(&i_keys, I_LINK, R_LINK).unwrap();
         let mut s_r: StdSession = Session::new(&r_keys, R_LINK, I_LINK).unwrap();
         let mut pkt = [0u8; 128];
