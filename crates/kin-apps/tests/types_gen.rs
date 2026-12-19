@@ -26,7 +26,8 @@ fn generated_code_is_current() {
         std::fs::write(GEN, &code).unwrap();
     }
     assert_eq!(
-        std::fs::read_to_string(GEN).unwrap(),
+        // A Windows checkout may have CRLF line endings.
+        std::fs::read_to_string(GEN).unwrap().replace("\r\n", "\n"),
         code,
         "regenerate test_gen.rs"
     );

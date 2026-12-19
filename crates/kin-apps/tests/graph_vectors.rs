@@ -94,7 +94,10 @@ fn graph_vectors_match_the_implementation() {
         std::fs::write(FILE, format!("{head}{text}")).unwrap();
         return;
     }
-    let file = std::fs::read_to_string(FILE).expect("docs/spec/graph-vectors.txt");
+    // A Windows checkout may have CRLF line endings.
+    let file = std::fs::read_to_string(FILE)
+        .expect("docs/spec/graph-vectors.txt")
+        .replace("\r\n", "\n");
     assert_eq!(
         file,
         format!("{head}{text}"),
