@@ -19,6 +19,12 @@ to the wire format) is a new minor version; see [CONTRIBUTING.md](CONTRIBUTING.m
   and receive.
 - `TunDevice::open_offload`, `TunDevice::offload` and `run_tun_bridge`.
 
+### Changed
+
+- The outgoing datagram queue finds the next datagram to send in constant time when none has
+  a deadline, instead of scanning the whole queue for every packet. With many datagrams queued
+  (`kin tun` with offload) this lowers the sender's CPU per GB by about 12 %.
+
 ## [0.2.0] - 2026-12-19
 
 First public release.
