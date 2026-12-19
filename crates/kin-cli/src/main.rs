@@ -162,6 +162,7 @@ commands:
   resolve <NAME> [--service S]   (a global name, through its grants)
   dial <DIGITS> [--home tel.ca] [--names-only]   (a phone number: its names, each resolved for `call`)
   emergency   (who answers calls for help here: the town this area names, or one remembered)
+  link <SOCKET>   (join stdin/stdout to a stream interface's listen= socket: the far end of `iface NAME stream -- ssh HOST kin link SOCKET`)
   dump <FILE.pcap> [--udp-port P] [--label-len N] [--hex] [--max N]   (decode the Kin packets in a capture)
   tun [--dev kin0] [--mtu 1280] [--idle 120] [--no-setup] [--no-dns] [--dns-port N] [--no-offload] | tun addr [ADDRESS]   (IPv6 over Kin TUN on Linux)
   serve-web --dir DIR [--allow-file PATH] [--open] [--site RECORD] [--zone ZONEDIR]   (pages built by `web build`, at kin://<node>/)
@@ -506,6 +507,7 @@ fn main() -> ExitCode {
             ["dht", rest @ ..] => area::dht(&o, rest),
             ["tun", rest @ ..] => tun::run(&o, rest),
             ["dump", rest @ ..] => dump::run(rest),
+            ["link", path] => link(path),
             ["bench", "listen"] => bench::listen(&o),
             ["bench", "send", addr, bytes] => {
                 let bytes: u64 = bytes
@@ -1068,6 +1070,17 @@ fn serve_connection(c: Connection, dir: PathBuf) {
         Ok(r) => println!("session {id} closed: {r:?}"),
         Err(e) => println!("session {id} closed: {e}"),
     }
+}
+
+/// `kin link SOCKET`.
+#[cfg(unix)]
+fn link(path: &str) -> Result<()> {
+    kin_std::iface::stream::link_stdio(std::path::Path::new(path)).map_err(|e| e.to_string())
+}
+
+#[cfg(not(unix))]
+fn link(_: &str) -> Result<()> {
+    Err("kin link: Unix sockets aren't supported on this system".into())
 }
 
 #[cfg(test)]

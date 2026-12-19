@@ -9,6 +9,11 @@ to the wire format) is a new minor version; see [CONTRIBUTING.md](CONTRIBUTING.m
 
 ### Added
 
+- `stream` interfaces: Kin's serial framing over a command's stdin and stdout
+  (`iface far stream -- ssh far.example.org kin link /run/kin/link.sock`), a Unix socket to
+  connect to (`connect=PATH`) or one to listen on (`listen=PATH`, each connection a peer).
+  Commands are restarted and sockets reconnected when they end.
+- `kin link SOCKET`: joins stdin and stdout to a `stream` interface's `listen=` socket.
 - `kin tun` on Linux opens the TUN device with segmentation offload (`IFF_VNET_HDR`): the kernel
   hands over and takes 64 KB TCP packets, which Kin splits into and joins from MTU-sized
   datagrams, and packets move to and from sessions in batches. On a 1 Gbit/s link this cuts

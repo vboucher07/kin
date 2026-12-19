@@ -357,6 +357,8 @@ impl Enc {
                 "udp" => 1,
                 "tcp" => 2,
                 "serial" => 3,
+                "ble" => 4,
+                "stream" => 5,
                 _ => 0,
             };
             self.str(&i.name)
@@ -650,6 +652,8 @@ impl<'a> Dec<'a> {
                 1 => "udp",
                 2 => "tcp",
                 3 => "serial",
+                4 => "ble",
+                5 => "stream",
                 _ => "?",
             };
             let (local, rate, cost) = (self.addr()?, self.u64()?, self.u32()?);
