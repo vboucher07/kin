@@ -2441,6 +2441,31 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
             .map(|d| d.address)
     }
 
+    /// Preloads a cached announce hash chain for `dest` so its next chained announce in that
+    /// epoch does not rebuild [`crate::chain::EPOCH_SLOTS`] hashes. Ignored if `dest` is
+    /// unknown or `chain.address()` does not match.
+    #[cfg(all(feature = "pq", feature = "alloc"))]
+    pub fn set_announce_chain(&mut self, dest: DestinationId, chain: crate::chain::AnnounceChain) {
+        if let Some(d) = self
+            .dests
+            .get_mut(usize::from(dest.0))
+            .and_then(ZeroOpt::as_mut)
+            && d.address == chain.address()
+        {
+            d.chain = Some(alloc::boxed::Box::new(chain));
+        }
+    }
+
+    /// Whether `dest` already holds an announce hash chain for `epoch`.
+    #[cfg(all(feature = "pq", feature = "alloc"))]
+    pub fn has_announce_chain(&self, dest: DestinationId, epoch: u32) -> bool {
+        self.dests
+            .get(usize::from(dest.0))
+            .and_then(ZeroOpt::as_ref)
+            .and_then(|d| d.chain.as_ref())
+            .is_some_and(|c| c.epoch() == epoch)
+    }
+
     /// Makes a local destination global or local; one already
     /// announced is announced again at once ([`NodeConfig::global`] is the default for new ones). A global announce
     /// carries the signed global flag and our [`Self::area`]; until the area is known it goes

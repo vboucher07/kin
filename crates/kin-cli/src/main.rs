@@ -573,7 +573,10 @@ pub(crate) fn bind_endpoint(o: &Opts, threads: usize) -> Result<Endpoint> {
         ..DriverOptions::default()
     };
     driver.batch.gso = !o.no_gso;
-    let mut cfg = EndpointConfig::new(load_seed(o)?);
+    let id_path = identity_path(o)?;
+    let seed = identity_file::load_or_create(&id_path)
+        .map_err(|e| format!("{}: {e}", id_path.display()))?;
+    let mut cfg = EndpointConfig::new(seed);
     cfg.port = o.port;
     cfg.peers = o.peers.clone();
     cfg.interfaces = o.ifaces.clone();
@@ -590,7 +593,9 @@ pub(crate) fn bind_endpoint(o: &Opts, threads: usize) -> Result<Endpoint> {
     } else {
         "bind interfaces".into()
     };
-    Endpoint::bind(cfg).map_err(|e| format!("{what}: {e}"))
+    let ep = Endpoint::bind(cfg).map_err(|e| format!("{what}: {e}"))?;
+    ep.set_chain_cache_path(id_path);
+    Ok(ep)
 }
 
 /// Hosts `name` on `ep`, global (published in the DHT by the area's boundary) with

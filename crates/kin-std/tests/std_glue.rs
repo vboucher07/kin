@@ -117,3 +117,95 @@ fn peer_table_lru() {
     assert_eq!(t.len(), 2);
     assert_eq!(t.addr_of(99), None);
 }
+
+#[test]
+fn announce_chain_cache_round_trip_and_permissions() {
+    use kin_net::chain::EPOCH_SLOTS;
+    use kin_net::identity::Identity;
+    use kin_std::driver::DriverOptions;
+    use kin_std::endpoint::{Endpoint, EndpointConfig};
+    use std::time::Instant;
+
+    let d = temp_dir("chain-cache");
+    let id_path = d.join("identity");
+    let seed = identity_file::load_or_create(&id_path).unwrap();
+    let id = Identity::from_seed(&seed);
+    let key = id.chain_key();
+
+    let make_ep = || {
+        let mut cfg = EndpointConfig::new(seed);
+        cfg.port = 0;
+        cfg.address_v2 = true;
+        cfg.announce_chain = true;
+        cfg.driver = DriverOptions {
+            threads: 2,
+            broadcast: false,
+            ..DriverOptions::default()
+        };
+        let ep = Endpoint::bind(cfg).unwrap();
+        ep.set_chain_cache_path(&id_path);
+        ep
+    };
+
+    // First endpoint builds the chain once, caches it next to the identity with owner-only
+    // permissions, and installs it on every shard.
+    let ep1 = make_ep();
+    let dest1 = ep1.add_destination("test.chain").unwrap();
+    let cache_path = identity_file::chain_cache_path(&id_path, &dest1.address);
+    assert!(cache_path.exists());
+    #[cfg(unix)]
+    assert_eq!(
+        fs::metadata(&cache_path).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    #[cfg(windows)]
+    identity_file::check_private(&cache_path).unwrap();
+    drop(ep1);
+
+    // Direct load_chain round-trip, token check, and tamper/permission rejection.
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64;
+    let epoch = kin_net::chain::epoch(kin_net::chain::slot(now_ms).unwrap());
+    let loaded = identity_file::load_chain(&id_path, &key, &dest1.address, epoch)
+        .unwrap()
+        .unwrap();
+    let s0 = epoch * EPOCH_SLOTS;
+    assert!(loaded.token(s0).is_some());
+    assert!(loaded.token(s0 + EPOCH_SLOTS - 1).is_some());
+    assert!(
+        identity_file::load_chain(&id_path, &[0xff; 32], &dest1.address, epoch)
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        identity_file::load_chain(&id_path, &key, &dest1.address, epoch + 1)
+            .unwrap()
+            .is_none()
+    );
+    #[cfg(unix)]
+    {
+        fs::set_permissions(&cache_path, fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(
+            identity_file::load_chain(&id_path, &key, &dest1.address, epoch)
+                .unwrap_err()
+                .kind(),
+            std::io::ErrorKind::PermissionDenied
+        );
+        fs::set_permissions(&cache_path, fs::Permissions::from_mode(0o600)).unwrap();
+    }
+
+    // Second endpoint loads from disk without spending ~1.2 s rebuilding the chain.
+    let ep2 = make_ep();
+    let t1 = Instant::now();
+    let dest2 = ep2.add_destination("test.chain").unwrap();
+    let warm = t1.elapsed();
+    assert_eq!(dest2.address, dest1.address);
+    assert!(
+        warm < Duration::from_millis(500),
+        "second endpoint add_destination took {warm:?}"
+    );
+    drop(ep2);
+    let _ = fs::remove_dir_all(&d);
+}
