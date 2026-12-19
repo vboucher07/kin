@@ -84,3 +84,10 @@ path = "fuzz_targets/names.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "graph"
+path = "fuzz_targets/graph.rs"
+test = false
+doc = false
+bench = false

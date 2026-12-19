@@ -8,6 +8,13 @@ to the wire format) is a new minor version; see [CONTRIBUTING.md](CONTRIBUTING.m
 ## [Unreleased]
 
 ### Added
+- Typed messages for the graph (`docs/spec/graph.md` §3): a schema language with bounded
+  strings, byte strings and sequences, type hashes over a canonical form, and a compact
+  encoding. Rust code generated from a schema is `no_std` and reads strings, bytes and
+  sequences in place (`kin_net::graph::codec`); `kin_apps::types` parses schemas, decodes
+  values without generated code and imports ROS 2 `.msg` files. `kin types` checks schemas,
+  generates code, decodes values and converts `.msg` files. Test vectors are in
+  `docs/spec/graph-vectors.txt`.
 - Book: running Kin through web proxies and firewalls over WebSocket and HTTPS, with a
   `stream` interface, websocat and a web server.
 

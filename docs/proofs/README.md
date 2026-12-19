@@ -79,6 +79,9 @@ too small shows up as a failure, never as a missed case.
 | `dht::locator_round_trip_short` | the same | 4-byte announce and certificate | the same | 38 s, 6 GB |
 | `fw::manifest_any` | `fw::Manifest::decode` (both formats) | 0–4 097 bytes | accepts only the length `manifest_len` gives; a format-1 manifest encodes back identically | 19 s |
 | `fw::config_any` | `fw::config::Config::parse` | 0–64 bytes | every entry it serves lies inside the blob | 54 s, 2 GB |
+| `graph::str_any` | `graph::codec::Str::get` (`string<4>`) | 0–7 bytes | takes the length prefix (any varint length) and that many bytes; never more than the bound | 51 s |
+| `graph::seq_any` | `graph::codec::Bytes::get`, `Seq::get` (`bytes<3>`, `u16[<3]`) | 0–9 bytes | within the bound; a sequence takes its prefix and exactly its elements, and yields that many | 13 s |
+| `graph::bool_any` | `bool::get` | every byte | accepts exactly 0 and 1 | < 10 s |
 
 ### What they found
 

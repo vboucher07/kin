@@ -1052,6 +1052,7 @@ name = "kin-apps"
 version = "0.2.0"
 dependencies = [
  "kin-crypto",
+ "kin-net",
  "unicode-normalization",
  "unicode-script",
  "unicode-security",

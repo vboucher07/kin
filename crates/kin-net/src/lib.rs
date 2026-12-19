@@ -50,6 +50,7 @@ pub mod chain;
 #[cfg(feature = "dht")]
 pub mod dht;
 pub mod fw;
+pub mod graph;
 pub mod identity;
 pub mod node;
 pub mod noise;
