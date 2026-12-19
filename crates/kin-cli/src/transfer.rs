@@ -247,11 +247,42 @@ fn finish(mut s: Stream) -> io::Result<()> {
     Ok(())
 }
 
+/// A 4 KiB page-aligned heap buffer for large file `read()` / `pread()` calls.
+///
+/// glibc places large `Vec<u8>` allocations 16 bytes past a page boundary, which triggers a slower
+/// unaligned kernel-to-user copy path on some CPUs.
+pub(crate) struct PageBuf {
+    backing: Vec<u8>,
+    off: usize,
+    len: usize,
+}
+
+impl PageBuf {
+    pub(crate) fn new(len: usize) -> Self {
+        let backing = vec![0u8; len + 4096];
+        let off = backing.as_ptr().align_offset(4096);
+        Self { backing, off, len }
+    }
+}
+
+impl std::ops::Deref for PageBuf {
+    type Target = [u8];
+    fn deref(&self) -> &[u8] {
+        &self.backing[self.off..self.off + self.len]
+    }
+}
+
+impl std::ops::DerefMut for PageBuf {
+    fn deref_mut(&mut self) -> &mut [u8] {
+        &mut self.backing[self.off..self.off + self.len]
+    }
+}
+
 fn send_v1(c: &Connection, file: &File, size: u64, header: &[u8], sent: &AtomicU64) -> Result<()> {
     let stream_err = |e: io::Error| format!("stream: {e}");
     let mut s = c.open_stream().map_err(stream_err)?;
     s.write_all(header).map_err(stream_err)?;
-    let mut buf = vec![0u8; 1 << 20];
+    let mut buf = PageBuf::new(1 << 20);
     let mut off = 0u64;
     while off < size {
         let want = ((size - off) as usize).min(buf.len());
@@ -277,7 +308,7 @@ fn send_v2(
     let chunks = size.div_ceil(chunk);
     let mut s = c.open_stream().map_err(stream_err)?;
     s.write_all(header).map_err(stream_err)?;
-    let mut buf = vec![0u8; 1 << 20];
+    let mut buf = PageBuf::new(1 << 20);
     loop {
         let i = next.fetch_add(1, Ordering::Relaxed);
         if i >= chunks {
@@ -726,5 +757,17 @@ mod tests {
         drop((p, q));
         assert!(!d.join("g.bin.part").exists());
         assert!(Transfer::join(&d, peer, id, "g.bin", 3 << 16, 16).is_ok());
+    }
+
+    #[test]
+    fn page_buf_is_page_aligned() {
+        for len in [2, 4096, 65_536, 1 << 20] {
+            let mut b = PageBuf::new(len);
+            assert_eq!(b.len(), len);
+            assert_eq!((b.as_ptr() as usize) % 4096, 0);
+            b[0] = 0xaa;
+            b[len - 1] = 0x55;
+            assert_eq!((b[0], b[len - 1]), (0xaa, 0x55));
+        }
     }
 }

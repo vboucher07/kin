@@ -269,7 +269,7 @@ fn bulk_send(c: &Connection, path: &PathBuf) -> Result<String> {
     let s = c.open_stream().map_err(io_err)?;
     s.set_urgency(BULK_URGENCY, true).map_err(io_err)?;
     let start = StdInstant::now();
-    let mut buf = vec![0u8; 1 << 20];
+    let mut buf = crate::transfer::PageBuf::new(1 << 20);
     let mut total = 0u64;
     loop {
         let n = f.read(&mut buf).map_err(|e| format!("read: {e}"))?;
