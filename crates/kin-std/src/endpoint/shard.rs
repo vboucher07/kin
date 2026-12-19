@@ -12,7 +12,7 @@ use kin_net::time::Instant;
 
 use super::{
     Announce, Cmd, ConnShared, ConnectionInfo, DGRAM_IN_CAP, EpShared, HEARD_CAP, MSG_IN_CAP,
-    Message, MessageOpts, RECV_CAP, SEND_CAP, ShardLink, StreamState,
+    Message, MessageOpts, RECV_BULK_GAP, RECV_CAP, RECV_FLUSH, SEND_CAP, ShardLink, StreamState,
 };
 use crate::driver::Driver;
 
@@ -34,6 +34,8 @@ pub(crate) struct ShardState {
     conns: HashMap<SessionId, Arc<ConnShared>>,
     /// Connections with data the node couldn't take yet: serviced after every `run_once`.
     retry: Vec<Arc<ConnShared>>,
+    /// Connections holding stream bytes below a bulk reader's low-water mark until a flush deadline.
+    recv_flushes: Vec<(Arc<ConnShared>, StdInstant)>,
     announcers: Vec<Announcer>,
     scratch: Vec<u8>,
 }
@@ -124,6 +126,7 @@ pub(crate) fn run(
     let mut sh = ShardState {
         conns: HashMap::new(),
         retry: Vec::new(),
+        recv_flushes: Vec::new(),
         announcers: Vec::new(),
         scratch: vec![0u8; 65_536],
     };
@@ -146,6 +149,7 @@ pub(crate) fn run(
         c.set_closed(reason);
     }
     sh.retry.clear();
+    sh.recv_flushes.clear();
     r
 }
 
@@ -180,6 +184,21 @@ fn main_loop(
             }
             wait = wait.min(a.next.saturating_duration_since(now));
         }
+        sh.recv_flushes.retain_mut(|(c, at)| {
+            if *at <= now {
+                match flush_recv_waiters(c, now) {
+                    Some(next) => {
+                        *at = next;
+                        wait = wait.min(next.saturating_duration_since(now));
+                        true
+                    }
+                    None => false,
+                }
+            } else {
+                wait = wait.min(at.saturating_duration_since(now));
+                true
+            }
+        });
         d.run_once(wait)?;
         while let Some(e) = d.node.poll_event() {
             handle_event(d, ep, sh, shard, e);
@@ -340,26 +359,69 @@ fn handle_event(
     }
 }
 
+fn flush_recv_waiters(c: &Arc<ConnShared>, now: StdInstant) -> Option<StdInstant> {
+    let mut guard = c.lock();
+    let st = &mut *guard;
+    let mut wake = false;
+    let mut next: Option<StdInstant> = None;
+    for s in st.streams.values_mut() {
+        if let Some(at) = s.recv_flush_at {
+            if at <= now {
+                s.recv_flush_at = None;
+                if !s.recv.is_empty() {
+                    s.recv_last_wake = Some(now);
+                    wake = true;
+                }
+            } else {
+                next = Some(next.map_or(at, |m| m.min(at)));
+            }
+        }
+    }
+    if wake {
+        let w = super::Wake::data(st);
+        drop(guard);
+        c.notify_unlocked(w);
+    }
+    next
+}
+
 fn service_and_track(d: &mut Driver<'_>, sh: &mut ShardState, c: Arc<ConnShared>) {
-    if service(d, &mut sh.scratch, &c) && !sh.retry.iter().any(|x| Arc::ptr_eq(x, &c)) {
+    let (retry, flush_at) = service(d, &mut sh.scratch, &c);
+    if let Some(at) = flush_at {
+        if let Some((_, cur)) = sh.recv_flushes.iter_mut().find(|(x, _)| Arc::ptr_eq(x, &c)) {
+            *cur = (*cur).min(at);
+        } else {
+            sh.recv_flushes.push((c.clone(), at));
+        }
+    } else {
+        sh.recv_flushes.retain(|(x, _)| !Arc::ptr_eq(x, &c));
+    }
+    if retry && !sh.retry.iter().any(|x| Arc::ptr_eq(x, &c)) {
         sh.retry.push(c);
     }
 }
 
 /// Moves data between the connection's queues and the node. Returns whether some of it has
-/// to wait for the node (the connection then stays scheduled).
-fn service(d: &mut Driver<'_>, scratch: &mut [u8], c: &Arc<ConnShared>) -> bool {
+/// to wait for the node (the connection then stays scheduled) and the earliest deferred reader
+/// flush deadline on this connection, if any.
+fn service(
+    d: &mut Driver<'_>,
+    scratch: &mut [u8],
+    c: &Arc<ConnShared>,
+) -> (bool, Option<StdInstant>) {
     let id = c.id;
     let mut guard = c.lock();
     let st = &mut *guard;
     st.scheduled = false;
     if st.closed.is_some() {
-        return false;
+        return (false, None);
     }
     let mut retry = false;
     // Stream data changes wake only stream readers and writers; anything else wakes all.
     let mut changed = false;
     let mut changed_data = false;
+    let mut flush_at: Option<StdInstant> = None;
+    let mut now_cached: Option<StdInstant> = None;
     let mut done = Vec::new();
     for (&sid, s) in &mut st.streams {
         // Send side.
@@ -389,6 +451,8 @@ fn service(d: &mut Driver<'_>, scratch: &mut [u8], c: &Arc<ConnShared>) -> bool 
             changed_data = true;
         }
         // Receive side.
+        let mut recv_pulled = 0usize;
+        let mut recv_ended = false;
         while !s.recv_fin && s.error.is_none() {
             let room = if s.recv_discard {
                 RECV_CAP
@@ -416,19 +480,44 @@ fn service(d: &mut Driver<'_>, scratch: &mut [u8], c: &Arc<ConnShared>) -> bool 
             if s.recv_discard {
                 s.recv.clear();
             }
-            if n > 0 || fin {
-                changed_data = true;
-            }
+            recv_pulled += n;
             if fin {
                 s.recv_fin = true;
+                recv_ended = true;
             }
             if let Some(e) = err {
                 s.error = Some(stream_error(e));
-                changed_data = true;
+                recv_ended = true;
             }
             if n == 0 {
                 break;
             }
+        }
+        if recv_ended {
+            changed_data = true;
+            s.recv_flush_at = None;
+        } else if recv_pulled > 0 && !s.recv_discard {
+            let now = *now_cached.get_or_insert_with(StdInstant::now);
+            let want = s.recv_want;
+            let bulk = s
+                .recv_last_wake
+                .is_some_and(|t| now.saturating_duration_since(t) < RECV_BULK_GAP);
+            let ready_now = s.recv_full
+                || c.ready_armed()
+                || want == 0
+                || !bulk
+                || s.recv.len() >= want
+                || s.recv_flush_at.is_some_and(|t| now >= t);
+            if ready_now {
+                changed_data = true;
+                s.recv_flush_at = None;
+                s.recv_last_wake = Some(now);
+            } else {
+                let at = *s.recv_flush_at.get_or_insert(now + RECV_FLUSH);
+                flush_at = Some(flush_at.map_or(at, |m| m.min(at)));
+            }
+        } else if let Some(at) = s.recv_flush_at {
+            flush_at = Some(flush_at.map_or(at, |m| m.min(at)));
         }
         if s.handles == 0 && s.recv_discard && (s.fin_sent || s.error.is_some()) {
             if s.recv_fin || s.error.is_some() {
@@ -537,7 +626,7 @@ fn service(d: &mut Driver<'_>, scratch: &mut [u8], c: &Arc<ConnShared>) -> bool 
         drop(guard);
         c.notify_unlocked(w);
     }
-    retry
+    (retry, flush_at)
 }
 
 /// `opts` with its deadline on the node's clock; `None` if the deadline has passed.

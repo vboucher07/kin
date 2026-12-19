@@ -110,6 +110,14 @@ use shard::Ctx;
 const SEND_CAP: usize = 4 << 20;
 /// Bytes a stream's receive staging queue holds before the driver stops pulling.
 const RECV_CAP: usize = 4 << 20;
+/// Maximum low-water mark for waking a bulk stream reader (`min(reader_buf, RECV_LOWAT)`).
+const RECV_LOWAT: usize = 256 * 1024;
+/// Longest time a shard delays waking a bulk stream reader below the low-water mark, so a
+/// paused or slow stream still delivers promptly.
+const RECV_FLUSH: Duration = Duration::from_millis(3);
+/// A stream woken within this window is treated as a bulk stream (coalesced up to `RECV_LOWAT`
+/// or `RECV_FLUSH`); after an idle gap, the first bytes wake immediately for low latency.
+const RECV_BULK_GAP: Duration = Duration::from_millis(5);
 /// Most bytes an application thread copies per hold of a connection's mutex.
 const SLICE: usize = 32 * 1024;
 /// Datagrams queued for sending before senders wait.
@@ -580,6 +588,10 @@ impl Readiness {
             .map_or(crate::sys::INVALID_POLL_HANDLE, Signal::poll_handle))
     }
 
+    fn is_armed(&self) -> bool {
+        self.signal.get().is_some()
+    }
+
     fn clear(&self) {
         if let Some(s) = self.signal.get() {
             s.drain();
@@ -861,6 +873,12 @@ pub(crate) struct StreamState {
     recv_fin: bool,
     /// The driver stopped pulling because `recv` was full.
     recv_full: bool,
+    /// Minimum bytes a blocked reader wants before waking in bulk mode (`0` if none blocked).
+    recv_want: usize,
+    /// When a reader was last woken on this stream (detects continuous bulk vs idle interactive).
+    recv_last_wake: Option<StdInstant>,
+    /// Deadline to wake a reader holding data below `recv_want`.
+    recv_flush_at: Option<StdInstant>,
     /// Nobody will read: the driver discards incoming data.
     recv_discard: bool,
     error: Option<StreamError>,
@@ -942,6 +960,11 @@ impl ConnShared {
         let mut st = self.lock();
         f(&mut st.path);
         self.notify(&st);
+    }
+
+    /// Whether an external poll handle has been created on this connection.
+    fn ready_armed(&self) -> bool {
+        self.ready.is_armed()
     }
 
     /// Wakes waiters (if any) and the poll fd. Call with the state lock held or just after.
@@ -2596,11 +2619,32 @@ impl Stream {
         if buf.is_empty() {
             return Ok(0);
         }
-        let mut n = self
+        let want = buf.len().min(RECV_LOWAT);
+        let res = self
             .c
             .wait_data(deadline(self.read_timeout), self.nonblocking, |st| {
-                self.pop_slice(st, buf)
-            })?;
+                if let Some(r) = self.pop_slice(st, buf) {
+                    if let Some(s) = st.streams.get_mut(&self.id) {
+                        s.recv_want = 0;
+                        s.recv_flush_at = None;
+                    }
+                    return Some(r);
+                }
+                if let Some(s) = st.streams.get_mut(&self.id) {
+                    s.recv_want = if s.recv_want == 0 {
+                        want
+                    } else {
+                        s.recv_want.min(want)
+                    };
+                }
+                None
+            });
+        if res.is_err()
+            && let Some(s) = self.c.lock().streams.get_mut(&self.id)
+        {
+            s.recv_want = 0;
+        }
+        let mut n = res?;
         while n > 0 && n < buf.len() {
             let mut st = self.c.lock();
             match self.pop_slice(&mut st, &mut buf[n..]) {

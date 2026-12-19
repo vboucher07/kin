@@ -938,3 +938,43 @@ fn pq_ids_through_the_endpoint() {
     assert_eq!(info.peer_pq, Some(Identity::from_seed(&seed_c).pq_id()));
     assert!(info.peer_static.is_some());
 }
+
+#[test]
+fn stream_reader_lowat_flushes_small_writes_promptly() {
+    let client = bind(41, 1, Vec::new());
+    let (srv, dest) = server(42, 2, &[&client]);
+    let h = thread::spawn(move || {
+        let conn = srv.accept_timeout(T).unwrap();
+        let mut s = conn.accept_stream_timeout(T).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        // Large read buffer (256 KiB): small back-to-back writes must still wake via the
+        // interactive path and the short flush timer, without waiting for 256 KiB or FIN.
+        let mut buf = vec![0u8; 256 * 1024];
+        let mut got = Vec::new();
+        for _ in 0..3 {
+            let n = s.read(&mut buf).unwrap();
+            assert!(n > 0);
+            got.extend_from_slice(&buf[..n]);
+            s.write_all(&buf[..n]).unwrap();
+        }
+        let _ = conn.wait_closed(Some(T));
+        got
+    });
+    let conn = connect(&client, &dest.address);
+    let mut s = conn.open_stream().unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    let mut echo = [0u8; 64];
+    for msg in [b"hello".as_slice(), b"world", b"again"] {
+        let t0 = Instant::now();
+        s.write_all(msg).unwrap();
+        s.read_exact(&mut echo[..msg.len()]).unwrap();
+        assert_eq!(&echo[..msg.len()], msg);
+        assert!(
+            t0.elapsed() < Duration::from_millis(500),
+            "small stream echo took {:?}",
+            t0.elapsed()
+        );
+    }
+    conn.close().unwrap();
+    assert_eq!(h.join().unwrap(), b"helloworldagain");
+}
