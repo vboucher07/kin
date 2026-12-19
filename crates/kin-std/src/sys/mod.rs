@@ -263,6 +263,55 @@ pub(crate) fn udp_bind_shared(addr: SocketAddr) -> io::Result<UdpSocket> {
     }
 }
 
+/// Extended-identifier flag of a SocketCAN frame's `can_id`.
+pub(crate) const CAN_EFF_FLAG: u32 = 0x8000_0000;
+
+/// A raw SocketCAN socket on `dev` (Linux only; [`io::ErrorKind::Unsupported`] elsewhere)
+/// that receives Kin's extended frames for `dst` or `broadcast` under `prefix`; with `fd`, CAN
+/// FD frames too. Reads time out after `read_timeout`.
+pub(crate) fn can_open(
+    dev: &str,
+    fd: bool,
+    prefix: u16,
+    dst: u8,
+    broadcast: u8,
+    read_timeout: Duration,
+) -> io::Result<std::fs::File> {
+    #[cfg(all(
+        target_os = "linux",
+        any(
+            target_pointer_width = "64",
+            all(
+                target_pointer_width = "32",
+                target_endian = "little",
+                target_env = "musl"
+            )
+        )
+    ))]
+    {
+        const _: () = assert!(linux::CAN_EFF_FLAG == CAN_EFF_FLAG);
+        linux::can_open(dev, fd, prefix, dst, broadcast, read_timeout)
+    }
+    #[cfg(not(all(
+        target_os = "linux",
+        any(
+            target_pointer_width = "64",
+            all(
+                target_pointer_width = "32",
+                target_endian = "little",
+                target_env = "musl"
+            )
+        )
+    )))]
+    {
+        let _ = (dev, fd, prefix, dst, broadcast, read_timeout);
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "SocketCAN needs Linux",
+        ))
+    }
+}
+
 /// An LE L2CAP connection-oriented channel (Linux only; [`io::ErrorKind::Unsupported`]
 /// elsewhere): a `SOCK_SEQPACKET` socket to `addr` (printed byte order) on `psm`, each read or
 /// write one SDU of at most `mtu` bytes. Connecting gives up after `timeout`; reads time out

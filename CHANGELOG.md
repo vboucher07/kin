@@ -14,6 +14,9 @@ to the wire format) is a new minor version; see [CONTRIBUTING.md](CONTRIBUTING.m
   connect to (`connect=PATH`) or one to listen on (`listen=PATH`, each connection a peer).
   Commands are restarted and sockets reconnected when they end.
 - `kin link SOCKET`: joins stdin and stdout to a `stream` interface's `listen=` socket.
+- `can` interfaces (Linux SocketCAN): Kin over a CAN bus, classic CAN or CAN FD, every node on
+  the bus a peer (`iface bus can dev=can0 node=5 fd=on`). The framing (`kin_net::wire::can`)
+  is `no_std`, for boards with a CAN controller.
 - `kin tun` on Linux opens the TUN device with segmentation offload (`IFF_VNET_HDR`): the kernel
   hands over and takes 64 KB TCP packets, which Kin splits into and joins from MTU-sized
   datagrams, and packets move to and from sessions in batches. On a 1 Gbit/s link this cuts

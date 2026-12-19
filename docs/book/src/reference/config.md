@@ -27,6 +27,9 @@ iface lora1 serial device=/dev/serial/by-id/usb-Kin_... baud=921600 mtu=512 arq=
 # Kin over SSH: the far host runs a stream interface with listen=/run/kin/link.sock
 iface far stream rate=20M -- ssh -T far.example.org kin link /run/kin/link.sock
 
+# CAN FD bus (Linux SocketCAN); every node on it needs its own node= address
+iface bus can dev=can0 node=5 fd=on rate=2M
+
 # Bluetooth LE L2CAP link (Linux)
 iface bt1 ble addr=02:00:00:00:00:01
 
@@ -70,7 +73,7 @@ global kin.files
 Syntax:
 
 ```text
-iface <NAME> <udp|tcp|serial|stream|ble> [key=value ...]
+iface <NAME> <udp|tcp|serial|stream|can|ble> [key=value ...]
 iface <NAME> stream [key=value ...] -- COMMAND [ARGS ...]
 ```
 
@@ -78,7 +81,7 @@ iface <NAME> stream [key=value ...] -- COMMAND [ARGS ...]
 
 | Key | Default | Description |
 |---|---|---|
-| `rate=RATE` | Auto-detected NIC speed (`10G` on loopback; `baud × 0.8` on serial; `10M` on stream) | Usable link rate in bit/s. Accepts `k`, `M`, `G` suffixes (powers of 1000). On half-duplex radios, set this to real usable throughput. |
+| `rate=RATE` | Auto-detected NIC speed (`10G` on loopback; `baud × 0.8` on serial; `10M` on stream; `250k` on CAN) | Usable link rate in bit/s. Accepts `k`, `M`, `G` suffixes (powers of 1000). On half-duplex radios, set this to real usable throughput. |
 | `cost=N` | Derived from `rate` | Routing cost added by relays forwarding over this interface. Lower cost wins. |
 | `relay=on\|off` | `on` | Allow relaying over this specific interface. |
 | `relay-share=0..100` | `100` at ≥ 10 Mbit/s, `10` below (`0` for `own-first`) | Percentage of `rate` allocated to relayed traffic. |
@@ -120,6 +123,20 @@ iface <NAME> stream [key=value ...] -- COMMAND [ARGS ...]
   reaches this one through SSH.
 
 `key-file` isn't supported yet. Unix sockets aren't available on Windows; commands are.
+
+**`can` (Linux SocketCAN):** Kin packets cut into CAN frames; every node on the bus is a peer.
+- `dev=NAME` *(required)* — the SocketCAN interface, e.g. `can0` (set its bit rates with `ip link` first).
+- `node=1..254` *(required)* — this node's address on the bus; unique per bus.
+- `fd=on|off` *(default `off`)* — send CAN FD frames. Both classic and FD frames are received either way, so
+  classic-only nodes (ESP32's TWAI, for example) and FD nodes share a bus as long as FD nodes only send to FD
+  nodes.
+- `frame=8..64` *(default `64` with `fd=on`)* — data bytes per CAN FD frame: 8, 12, 16, 20, 24, 32, 48 or 64.
+- `prefix=0..0x1fff` *(default `0x0b1`)* — the top 13 bits of every frame's 29-bit identifier, which mark Kin's
+  frames on a bus shared with other traffic and set their priority (lower wins arbitration).
+
+Frames use 29-bit identifiers `prefix ‖ destination ‖ source`; each carries one header byte, so a classic frame
+moves 7 bytes of packet. Set `rate=` to what the bus actually carries for Kin: roughly half the nominal bit
+rate on classic CAN, more with CAN FD's data phase. `key-file` isn't supported yet.
 
 **`ble` (Linux):**
 - `addr=XX:XX:XX:XX:XX:XX` *(required)* — Bluetooth LE MAC address of the target board.

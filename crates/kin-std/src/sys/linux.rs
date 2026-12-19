@@ -54,6 +54,7 @@ const SO_REUSEADDR: c_int = 2;
 const SO_REUSEPORT: c_int = 15;
 const SOCK_DGRAM: c_int = 2;
 const SOCK_CLOEXEC: c_int = 0o2_000_000;
+const SOCK_RAW: c_int = 3;
 const SOL_UDP: c_int = 17;
 const UDP_SEGMENT: c_int = 103;
 const UDP_GRO: c_int = 104;
@@ -278,6 +279,7 @@ unsafe extern "C" {
     ) -> c_int;
     fn eventfd(initval: c_uint, flags: c_int) -> c_int;
     fn socket(domain: c_int, ty: c_int, protocol: c_int) -> c_int;
+    fn if_nametoindex(name: *const std::ffi::c_char) -> c_uint;
     fn bind(fd: c_int, addr: *const c_void, len: u32) -> c_int;
     fn connect(fd: c_int, addr: *const c_void, len: u32) -> c_int;
     fn ioctl(fd: c_int, request: IoctlReq, ...) -> c_int;
@@ -678,6 +680,108 @@ pub(super) fn l2cap_connect(
         return Err(io::Error::last_os_error());
     }
     setsockopt_timeval(fd, SO_RCVTIMEO, read_timeout)?;
+    Ok(f)
+}
+
+const AF_CAN: c_int = 29;
+const CAN_RAW: c_int = 1;
+const SOL_CAN_RAW: c_int = 101;
+const CAN_RAW_FILTER: c_int = 1;
+const CAN_RAW_FD_FRAMES: c_int = 5;
+/// Extended (29-bit) identifier flag in `can_id`.
+pub(super) const CAN_EFF_FLAG: u32 = 0x8000_0000;
+const CAN_RTR_FLAG: u32 = 0x4000_0000;
+
+#[repr(C)]
+struct sockaddr_can {
+    can_family: u16,
+    can_ifindex: c_int,
+    /// `union { tp, j1939 }`: unused for raw sockets.
+    can_addr: [u8; 16],
+}
+
+#[repr(C)]
+struct can_filter {
+    can_id: u32,
+    can_mask: u32,
+}
+
+const _: () = assert!(size_of::<sockaddr_can>() == 24);
+
+/// A raw SocketCAN socket on interface `dev`, receiving only extended frames whose identifier
+/// has `prefix` in bits 28–16 and `dst` or `broadcast` in bits 15–8. `fd`: CAN FD frames
+/// (72-byte `canfd_frame`) as well as classic ones (16-byte `can_frame`). Reads time out
+/// after `read_timeout`.
+pub(super) fn can_open(
+    dev: &str,
+    fd: bool,
+    prefix: u16,
+    dst: u8,
+    broadcast: u8,
+    read_timeout: std::time::Duration,
+) -> io::Result<File> {
+    let name = std::ffi::CString::new(dev)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "bad CAN device name"))?;
+    // SAFETY: `name` is a valid C string for the call.
+    let ifindex = unsafe { if_nametoindex(name.as_ptr()) };
+    if ifindex == 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            format!("no CAN interface {dev}"),
+        ));
+    }
+    // SAFETY: plain syscall; the result is checked.
+    let s = unsafe { socket(AF_CAN, SOCK_RAW | SOCK_CLOEXEC, CAN_RAW) };
+    if s < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: `s` is a fresh socket that nothing else owns; the File closes it.
+    let f = unsafe { File::from_raw_fd(s) };
+    let id = |d: u8| CAN_EFF_FLAG | (u32::from(prefix & 0x1FFF) << 16) | (u32::from(d) << 8);
+    let mask = CAN_EFF_FLAG | CAN_RTR_FLAG | 0x1FFF_FF00;
+    let filters = [
+        can_filter {
+            can_id: id(dst),
+            can_mask: mask,
+        },
+        can_filter {
+            can_id: id(broadcast),
+            can_mask: mask,
+        },
+    ];
+    // SAFETY: `filters` is a live array; the length passed is its size.
+    let r = unsafe {
+        setsockopt(
+            s,
+            SOL_CAN_RAW,
+            CAN_RAW_FILTER,
+            filters.as_ptr().cast(),
+            size_of_val(&filters) as u32,
+        )
+    };
+    if r < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if fd {
+        setsockopt_int(s, SOL_CAN_RAW, CAN_RAW_FD_FRAMES, 1)?;
+    }
+    let addr = sockaddr_can {
+        can_family: AF_CAN as u16,
+        can_ifindex: ifindex as c_int,
+        can_addr: [0; 16],
+    };
+    // SAFETY: `addr` is a valid sockaddr_can for the call's duration.
+    if unsafe {
+        bind(
+            s,
+            (&raw const addr).cast(),
+            size_of::<sockaddr_can>() as u32,
+        )
+    } < 0
+    {
+        return Err(io::Error::last_os_error());
+    }
+    setsockopt_timeval(s, SO_RCVTIMEO, read_timeout)?;
     Ok(f)
 }
 
