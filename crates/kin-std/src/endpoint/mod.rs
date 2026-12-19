@@ -79,6 +79,7 @@ use std::io::{self, Read, Write};
 use std::net::{Shutdown, SocketAddr};
 #[cfg(unix)]
 use std::os::fd::RawFd;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
@@ -684,6 +685,20 @@ pub(crate) struct EpShared {
     resolve_now: AtomicBool,
     /// Areas and the DHT (an in-process endpoint; a daemon client's is the daemon's).
     pub(crate) area: AreaSetup,
+    /// Derived announce-chain key when `announce_chain` is active (zeroized on drop).
+    chain_key: Mutex<Option<[u8; 32]>>,
+    /// Identity file path whose sibling `.chain.<addr>` files cache announce hash chains.
+    chain_cache: Mutex<Option<PathBuf>>,
+}
+
+impl Drop for EpShared {
+    fn drop(&mut self) {
+        if let Ok(mut guard) = self.chain_key.lock()
+            && let Some(key) = guard.as_mut()
+        {
+            kin_crypto::util::zeroize(key);
+        }
+    }
 }
 
 impl std::fmt::Debug for EpShared {
@@ -1159,9 +1174,15 @@ impl Endpoint {
             runner.node_config_mut().announce_epoch = epoch;
             runner.node_config_mut().unix_epoch_ms = unix;
         }
-        let pq_id = {
+        let (pq_id, chain_key) = {
             let n = runner.node_config_mut();
-            (n.pq && n.address_v2).then(|| Identity::from_seed(&cfg.seed).pq_id())
+            let id = (n.pq && n.address_v2).then(|| Identity::from_seed(&cfg.seed));
+            let pq_id = id.as_ref().map(Identity::pq_id);
+            let chain_key = id
+                .as_ref()
+                .filter(|_| n.announce_chain)
+                .map(Identity::chain_key);
+            (pq_id, chain_key)
         };
         runner.node_config_mut().dht = cfg.area.dht;
         let direct = (cfg.area.direct_links > 0)
@@ -1190,6 +1211,8 @@ impl Endpoint {
             remote: None,
             resolve_now: AtomicBool::new(false),
             area: cfg.area.clone(),
+            chain_key: Mutex::new(chain_key),
+            chain_cache: Mutex::new(None),
         });
         let peer_names = runner.peer_names().to_vec();
         let (setup_tx, setup_rx) = mpsc::channel::<(usize, io::Result<ShardLink>)>();
@@ -1244,6 +1267,16 @@ impl Endpoint {
     /// The interfaces in interface-ID order (empty through a daemon).
     pub fn interfaces(&self) -> &[IfaceInfo] {
         &self.ep.ifaces
+    }
+
+    /// Caches announce hash-chain checkpoints next to `identity_path` (with owner-only
+    /// permissions, like the identity file) so future processes with the same identity do not
+    /// rebuild the epoch's hashes on start-up. No-op for a daemon client (the daemon caches its
+    /// own).
+    pub fn set_chain_cache_path(&self, identity_path: impl AsRef<Path>) {
+        if self.ep.remote.is_none() {
+            *lock(&self.ep.chain_cache) = Some(identity_path.as_ref().to_path_buf());
+        }
     }
 
     /// This node's public key.
@@ -1491,6 +1524,36 @@ impl Endpoint {
             id: id.ok_or_else(|| self.ep.gone())?,
             address: self.address_of(app_name),
         };
+        if let Some(chain_key) = *lock(&self.ep.chain_key) {
+            let dest_id = dest.id;
+            let epoch = self.ep.call(0, move |cx| {
+                let now_ms =
+                    cx.d.node
+                        .config()
+                        .announce_epoch
+                        .saturating_add(cx.d.now().as_ms());
+                let slot = kin_net::chain::slot(now_ms)?;
+                let epoch = kin_net::chain::epoch(slot);
+                (!cx.d.node.has_announce_chain(dest_id, epoch)).then_some(epoch)
+            })?;
+            if let Some(epoch) = epoch {
+                let cache_path = lock(&self.ep.chain_cache).clone();
+                let chain = match cache_path {
+                    Some(ref p) => crate::identity_file::load_or_build_chain(
+                        p,
+                        &chain_key,
+                        &dest.address,
+                        epoch,
+                    )?,
+                    None => kin_net::chain::AnnounceChain::new(&chain_key, &dest.address, epoch),
+                };
+                if let Some(chain) = chain {
+                    self.ep.call_all(move |cx| {
+                        cx.d.node.set_announce_chain(dest_id, chain.clone());
+                    })?;
+                }
+            }
+        }
         if self.ep.area.is_global(app_name) {
             self.set_destination_global(&dest, true)?;
         }

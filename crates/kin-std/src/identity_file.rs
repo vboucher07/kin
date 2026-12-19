@@ -5,7 +5,11 @@ use std::io::{self, Read, Write};
 #[cfg(unix)]
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
+use kin_crypto::util::zeroize;
+use kin_net::chain::{AnnounceChain, CACHE_LEN};
+use kin_net::identity::Address;
 use kin_net::rng::Rng;
 
 use crate::rng::OsRng;
@@ -139,4 +143,111 @@ fn load(path: &Path) -> io::Result<[u8; SEED_LEN]> {
             ),
         )
     })
+}
+
+/// Path of the cached announce hash chain for `addr`, stored next to `identity_path`.
+pub fn chain_cache_path(identity_path: &Path, addr: &Address) -> PathBuf {
+    let mut name = identity_path.file_name().unwrap_or_default().to_os_string();
+    name.push(format!(".chain.{addr}"));
+    identity_path.with_file_name(name)
+}
+
+/// Loads a cached [`AnnounceChain`] next to `identity_path`, enforcing owner-only permissions
+/// just like the identity file (checkpoints are secrets until their slots pass).
+///
+/// Returns `Ok(None)` if no cache file exists or if it is for another epoch or fails MAC
+/// verification; returns `Err(PermissionDenied)` if the file is accessible to other users.
+pub fn load_chain(
+    identity_path: &Path,
+    chain_key: &[u8; 32],
+    addr: &Address,
+    epoch: u32,
+) -> io::Result<Option<AnnounceChain>> {
+    let path = chain_cache_path(identity_path, addr);
+    let mut f = match File::open(&path) {
+        Ok(f) => f,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    #[cfg(unix)]
+    {
+        let mode = f.metadata()?.permissions().mode();
+        if mode & 0o077 != 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!(
+                    "{}: announce chain cache mode {:o} is accessible by group/others; chmod 600",
+                    path.display(),
+                    mode & 0o777
+                ),
+            ));
+        }
+    }
+    #[cfg(windows)]
+    crate::sys::windows::check_file_owner_only(&path)?;
+    let mut data = Vec::with_capacity(CACHE_LEN);
+    (&mut f).take(CACHE_LEN as u64 + 1).read_to_end(&mut data)?;
+    let chain = AnnounceChain::from_cache_bytes(chain_key, addr, epoch, &data);
+    zeroize(&mut data);
+    Ok(chain)
+}
+
+/// Atomically writes `chain`'s checkpoints next to `identity_path` with owner-only permissions
+/// (mode `0600` on Unix; protected owner-only DACL on Windows).
+pub fn save_chain(
+    identity_path: &Path,
+    chain_key: &[u8; 32],
+    chain: &AnnounceChain,
+) -> io::Result<()> {
+    static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+    let path = chain_cache_path(identity_path, &chain.address());
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        fs::create_dir_all(parent)?;
+    }
+    let mut tmp_name = path.file_name().unwrap_or_default().to_os_string();
+    tmp_name.push(format!(
+        ".tmp{}-{}",
+        std::process::id(),
+        TMP_SEQ.fetch_add(1, Ordering::Relaxed)
+    ));
+    let tmp = path.with_file_name(tmp_name);
+    let _ = fs::remove_file(&tmp);
+    let mut raw = chain.to_cache_bytes(chain_key);
+    let res = (|| {
+        let mut opts = OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        opts.mode(0o600);
+        let mut f = opts.open(&tmp)?;
+        #[cfg(windows)]
+        crate::sys::windows::restrict_file_to_owner(&tmp)?;
+        f.write_all(&raw)?;
+        f.sync_all()?;
+        drop(f);
+        fs::rename(&tmp, &path)
+    })();
+    zeroize(&mut raw);
+    if res.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    res
+}
+
+/// Loads the cached [`AnnounceChain`] next to `identity_path`, or builds it once and caches it
+/// privately on disk. Returns `Err(PermissionDenied)` if an existing cache file has loose
+/// permissions; write errors when saving (e.g. a read-only directory) are ignored.
+pub fn load_or_build_chain(
+    identity_path: &Path,
+    chain_key: &[u8; 32],
+    addr: &Address,
+    epoch: u32,
+) -> io::Result<Option<AnnounceChain>> {
+    if let Some(chain) = load_chain(identity_path, chain_key, addr, epoch)? {
+        return Ok(Some(chain));
+    }
+    let Some(chain) = AnnounceChain::new(chain_key, addr, epoch) else {
+        return Ok(None);
+    };
+    let _ = save_chain(identity_path, chain_key, &chain);
+    Ok(Some(chain))
 }

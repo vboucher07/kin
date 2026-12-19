@@ -548,6 +548,8 @@ impl Endpoint {
             remote: Some(remote.clone()),
             resolve_now: AtomicBool::new(false),
             area: super::AreaSetup::default(),
+            chain_key: Mutex::new(None),
+            chain_cache: Mutex::new(None),
         });
         let _ = ep.shards.set(vec![ShardLink {
             tx,
