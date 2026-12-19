@@ -47,11 +47,103 @@ fn debug() -> bool {
     *ON.get_or_init(|| std::env::var_os("KIN_SERIAL_DEBUG").is_some_and(|v| v != "0"))
 }
 
+/// Bus address of every node: the destination of a frame for all of them.
+pub(crate) const BUS_BROADCAST: u8 = 0xFF;
+
+/// Multi-drop addressing on a shared line (RS-485, `node=`): every frame's packet starts with
+/// `dst ‖ src` (bus addresses, [`BUS_BROADCAST`] for everyone), and a peer's ID is its
+/// address. The line has no arbitration, so a node sends only after it has been quiet for
+/// [`Bus::gap`] plus a random part of it; frames that still collide fail their CRC and are
+/// dropped like line noise (sessions recover them).
+#[derive(Debug)]
+pub(crate) struct Bus {
+    pub(crate) node: u8,
+    /// How long the line must be quiet before this node sends.
+    gap: Duration,
+    /// When a byte last arrived, in µs since `epoch`.
+    last_rx_us: AtomicU64,
+    epoch: Instant,
+    rng: AtomicU64,
+}
+
+impl Bus {
+    /// Address `node` (1–254) on a line where one character takes `char_time`.
+    pub(crate) fn new(node: u8, char_time: Duration) -> Bus {
+        let epoch = Instant::now();
+        Bus {
+            node,
+            // Three characters, and at least 2 ms: USB adapters deliver bytes in 1 ms batches.
+            gap: (char_time * 3).max(Duration::from_millis(2)),
+            last_rx_us: AtomicU64::new(0),
+            epoch,
+            rng: AtomicU64::new(
+                0x9E37_79B9_7F4A_7C15 ^ (u64::from(node) << 32) ^ epoch.elapsed().as_nanos() as u64
+                    | 1,
+            ),
+        }
+    }
+
+    fn now_us(&self) -> u64 {
+        self.epoch.elapsed().as_micros() as u64
+    }
+
+    /// Notes that bytes just arrived.
+    fn heard(&self) {
+        self.last_rx_us.store(self.now_us(), Ordering::Relaxed);
+    }
+
+    /// Waits until the line has been quiet for the gap plus a random fraction of it.
+    fn wait_quiet(&self, stop: &AtomicBool) {
+        let mut x = self.rng.load(Ordering::Relaxed);
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        self.rng.store(x, Ordering::Relaxed);
+        let gap = self.gap.as_micros() as u64;
+        let need = gap + x % (gap + 1);
+        while !stop.load(Ordering::Relaxed) {
+            let quiet = self
+                .now_us()
+                .saturating_sub(self.last_rx_us.load(Ordering::Relaxed));
+            if quiet >= need {
+                return;
+            }
+            std::thread::sleep(Duration::from_micros(need - quiet));
+        }
+    }
+
+    /// `data` addressed to `dst`.
+    pub(crate) fn wrap(&self, dst: u8, data: &[u8]) -> Vec<u8> {
+        let mut v = Vec::with_capacity(2 + data.len());
+        v.extend_from_slice(&[dst, self.node]);
+        v.extend_from_slice(data);
+        v
+    }
+
+    /// The sender and the packet of a frame for this node, or `None` for one that isn't
+    /// (another node's, or our own echo on a two-wire line).
+    fn unwrap<'a>(&self, p: &'a [u8]) -> Option<(u8, &'a [u8])> {
+        match p {
+            [dst, src, rest @ ..]
+                if (*dst == self.node || *dst == BUS_BROADCAST)
+                    && *src != self.node
+                    && *src != BUS_BROADCAST
+                    && *src != 0 =>
+            {
+                Some((*src, rest))
+            }
+            _ => None,
+        }
+    }
+}
+
 /// A serial interface (see the module docs).
 #[derive(Debug)]
 pub(crate) struct SerialIface {
     device: PathBuf,
     port: SerialPort,
+    /// Multi-drop addressing (`node=`).
+    bus: Option<Bus>,
     tx: SyncSender<Vec<u8>>,
     rx: Mutex<Option<Receiver<Vec<u8>>>>,
     /// Frames dropped on receive (bad CRC/COBS, too long): line quality, for logs.
@@ -99,7 +191,15 @@ pub fn configure_port(device: &Path, baud: u32) -> io::Result<()> {
 impl SerialIface {
     /// Configures and opens the port now, so a missing device or a permission problem fails at
     /// startup (on Arch/CachyOS serial ports belong to group `uucp`, on Debian `dialout`).
-    pub(crate) fn new(device: &Path, baud: u32) -> io::Result<Self> {
+    /// `node`: this node's address on a multi-drop line ([`Bus`]). `rs485_rts`: have the
+    /// kernel drive the transmitter with RTS (Linux `TIOCSRS485`), for adapters that don't
+    /// switch direction themselves.
+    pub(crate) fn new(
+        device: &Path,
+        baud: u32,
+        node: Option<u8>,
+        rs485_rts: bool,
+    ) -> io::Result<Self> {
         #[cfg(unix)]
         let port = {
             configure_port(device, baud)?;
@@ -112,10 +212,16 @@ impl SerialIface {
         };
         #[cfg(windows)]
         let port = SerialPort::open(device, baud)?;
+        if rs485_rts {
+            crate::sys::serial_rs485_rts(&port)?;
+        }
         let (tx, rx) = mpsc::sync_channel(WRITE_QUEUE);
+        // 10 bits per character: start, 8 data, stop.
+        let char_time = Duration::from_micros(10_000_000 / u64::from(baud.max(300)));
         Ok(SerialIface {
             device: device.to_path_buf(),
             port,
+            bus: node.map(|n| Bus::new(n, char_time)),
             tx,
             rx: Mutex::new(Some(rx)),
             bad_frames: AtomicU64::new(0),
@@ -129,21 +235,33 @@ impl SerialIface {
 
     /// Queues `data` for the peer; false if it isn't the link's peer or the queue is full.
     pub(crate) fn send(&self, peer: PeerId, data: &[u8]) -> bool {
-        peer == PEER && self.queue(data)
-    }
-
-    pub(crate) fn send_all(&self, data: &[u8]) {
-        self.queue(data);
-    }
-
-    pub(crate) fn send_all_except(&self, data: &[u8], except: Option<PeerId>) {
-        if except != Some(PEER) {
-            self.queue(data);
+        match &self.bus {
+            None => peer == PEER && self.queue(data.to_vec(), data),
+            Some(b) => match u8::try_from(peer) {
+                Ok(a) if a != 0 && a != BUS_BROADCAST && a != b.node => {
+                    self.queue(b.wrap(a, data), data)
+                }
+                _ => false,
+            },
         }
     }
 
-    fn queue(&self, data: &[u8]) -> bool {
-        let ok = self.tx.try_send(data.to_vec()).is_ok();
+    pub(crate) fn send_all(&self, data: &[u8]) {
+        match &self.bus {
+            None => self.queue(data.to_vec(), data),
+            Some(b) => self.queue(b.wrap(BUS_BROADCAST, data), data),
+        };
+    }
+
+    /// On a bus everyone hears it, `except` too.
+    pub(crate) fn send_all_except(&self, data: &[u8], except: Option<PeerId>) {
+        if self.bus.is_some() || except != Some(PEER) {
+            self.send_all(data);
+        }
+    }
+
+    fn queue(&self, frame: Vec<u8>, data: &[u8]) -> bool {
+        let ok = self.tx.try_send(frame).is_ok();
         if debug() {
             eprintln!(
                 "serial {}: queue {} B type {} -> {}",
@@ -193,6 +311,7 @@ impl SerialIface {
             stop,
             &self.bad_frames,
             false,
+            self.bus.as_ref(),
         ) {
             eprintln!("serial {name}: read failed: {e}");
         }
@@ -200,14 +319,15 @@ impl SerialIface {
 
     fn write_loop(&self, rx: &Receiver<Vec<u8>>, stop: &AtomicBool) {
         let name = self.device.display().to_string();
-        if let Err(e) = write_frames(&self.port, &name, rx, stop) {
+        if let Err(e) = write_frames(&self.port, &name, rx, stop, self.bus.as_ref()) {
             eprintln!("serial {name}: write failed: {e}");
         }
     }
 }
 
 /// Reads serial frames from `port` until `stop`, end of stream (`Ok`) or an error, and routes
-/// the packets to the shards as from `peer` on `iface`. `eof_ends`: a read of 0 bytes is the
+/// the packets to the shards as from `peer` on `iface` (with `bus`: from the frame's sender,
+/// and only frames for this node). `eof_ends`: a read of 0 bytes is the
 /// end of the stream (a serial port's read returns 0 when its 100 ms timer runs out with
 /// nothing, so there it isn't). A "frame" that is printable text is a
 /// log line from a board (MCU firmware writes `\0text\0` between frames): shown, not counted.
@@ -221,6 +341,7 @@ pub(crate) fn read_frames(
     stop: &AtomicBool,
     bad_frames: &AtomicU64,
     eof_ends: bool,
+    bus: Option<&Bus>,
 ) -> io::Result<()> {
     let n = to_shard.len();
     let mut d = Box::new(Deframer::<MAX_FRAME>::new());
@@ -252,6 +373,11 @@ pub(crate) fn read_frames(
             }
             Err(e) => return Err(e),
         };
+        if k > 0
+            && let Some(b) = bus
+        {
+            b.heard();
+        }
         for &b in &chunk[..k] {
             let ended = if b == 0 {
                 std::mem::take(&mut raw)
@@ -266,21 +392,33 @@ pub(crate) fn read_frames(
                     let line = String::from_utf8_lossy(&ended);
                     eprintln!("{name}: {}", line.trim_end());
                 }
-                Some(Event::Packet(p)) => route(p, peer, n, |s| {
-                    if debug() {
-                        eprintln!(
-                            "{name}: got {} B type {} -> shard {s}",
-                            p.len(),
-                            (p[0] >> 3) & 7
-                        );
+                Some(Event::Packet(p)) => {
+                    let (p, peer) = match bus {
+                        None => (p, peer),
+                        Some(b) => match b.unwrap(p) {
+                            Some((src, p)) => (p, PeerId::from(src)),
+                            None => continue,
+                        },
+                    };
+                    if p.is_empty() {
+                        continue;
                     }
-                    pending[s].get_or_insert_with(Batch::default).push(
-                        iface,
-                        SerialIface::src(),
-                        peer,
-                        p,
-                    )
-                }),
+                    route(p, peer, n, |s| {
+                        if debug() {
+                            eprintln!(
+                                "{name}: got {} B type {} -> shard {s}",
+                                p.len(),
+                                (p[0] >> 3) & 7
+                            );
+                        }
+                        pending[s].get_or_insert_with(Batch::default).push(
+                            iface,
+                            SerialIface::src(),
+                            peer,
+                            p,
+                        )
+                    })
+                }
                 Some(Event::Dropped(why)) => {
                     if debug() {
                         let head: Vec<String> =
@@ -309,12 +447,13 @@ pub(crate) fn read_frames(
 
 /// Writes the packets queued on `rx` to `port` as serial frames until `stop` or the queue's
 /// senders are gone. Sends a lone `0x00` first so the far side drops any half frame the line
-/// held.
+/// held. With `bus`, each frame goes out on its own once the line is quiet.
 pub(crate) fn write_frames(
     mut port: impl Write,
     name: &str,
     rx: &Receiver<Vec<u8>>,
     stop: &AtomicBool,
+    bus: Option<&Bus>,
 ) -> io::Result<()> {
     let mut out = vec![0u8];
     let mut frame = vec![0u8; MAX_FRAME + 1];
@@ -326,9 +465,12 @@ pub(crate) fn write_frames(
                     if let Some(k) = serial::encode(&p, &mut frame) {
                         out.extend_from_slice(&frame[..k]);
                     }
-                    if out.len() < 4096 {
+                    if out.len() < 4096 && bus.is_none() {
                         next = rx.try_recv().ok();
                     }
+                }
+                if let Some(b) = bus {
+                    b.wait_quiet(stop);
                 }
                 port.write_all(&out)?;
                 port.flush()?;
@@ -350,4 +492,37 @@ fn is_log_line(raw: &[u8]) -> bool {
         && raw
             .iter()
             .all(|&c| (0x20..0x7F).contains(&c) || matches!(c, b'\t' | b'\n' | b'\r'))
+}
+
+#[cfg(test)]
+mod bus_tests {
+    use super::*;
+
+    #[test]
+    fn addressing() {
+        let a = Bus::new(3, Duration::from_micros(87));
+        assert_eq!(a.gap, Duration::from_millis(2));
+        let f = a.wrap(7, b"hi");
+        assert_eq!(f, [7, 3, b'h', b'i']);
+        let b = Bus::new(7, Duration::from_millis(1));
+        assert_eq!(b.gap, Duration::from_millis(3));
+        assert_eq!(b.unwrap(&f), Some((3, &b"hi"[..])));
+        // Not for us, our own echo, broadcast, bad sources, too short.
+        assert_eq!(Bus::new(8, Duration::ZERO).unwrap(&f), None);
+        assert_eq!(a.unwrap(&f), None);
+        assert_eq!(b.unwrap(&a.wrap(BUS_BROADCAST, b"x")), Some((3, &b"x"[..])));
+        assert_eq!(b.unwrap(&[7, BUS_BROADCAST, 1]), None);
+        assert_eq!(b.unwrap(&[7, 0, 1]), None);
+        assert_eq!(b.unwrap(&[7]), None);
+    }
+
+    #[test]
+    fn waits_for_a_quiet_line() {
+        let b = Bus::new(1, Duration::ZERO);
+        let stop = AtomicBool::new(false);
+        b.heard();
+        let t = Instant::now();
+        b.wait_quiet(&stop);
+        assert!(t.elapsed() >= Duration::from_millis(2));
+    }
 }

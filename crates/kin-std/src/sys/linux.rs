@@ -683,6 +683,34 @@ pub(super) fn l2cap_connect(
     Ok(f)
 }
 
+const TIOCSRS485: IoctlReq = 0x542F;
+const SER_RS485_ENABLED: u32 = 1;
+const SER_RS485_RTS_ON_SEND: u32 = 2;
+
+#[repr(C)]
+struct serial_rs485 {
+    flags: u32,
+    delay_rts_before_send: u32,
+    delay_rts_after_send: u32,
+    padding: [u32; 5],
+}
+
+/// Puts a serial port in RS-485 mode with the kernel raising RTS while it sends (the
+/// transmitter enable of a half-duplex driver).
+pub(super) fn serial_rs485_rts(port: &File) -> io::Result<()> {
+    let mut c = serial_rs485 {
+        flags: SER_RS485_ENABLED | SER_RS485_RTS_ON_SEND,
+        delay_rts_before_send: 0,
+        delay_rts_after_send: 0,
+        padding: [0; 5],
+    };
+    // SAFETY: `c` is a live serial_rs485 the kernel reads and may update.
+    if unsafe { ioctl(port.as_raw_fd(), TIOCSRS485, &raw mut c) } < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
 const AF_CAN: c_int = 29;
 const CAN_RAW: c_int = 1;
 const SOL_CAN_RAW: c_int = 101;

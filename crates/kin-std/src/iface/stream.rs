@@ -28,7 +28,7 @@ use std::time::{Duration, Instant};
 use kin_net::node::PeerId;
 
 use crate::driver::ShardTx;
-use crate::iface::serial::{read_frames, write_frames};
+use crate::iface::serial::{BUS_BROADCAST, Bus, read_frames, write_frames};
 
 /// Packets queued per connection before new ones are dropped.
 const WRITE_QUEUE: usize = 256;
@@ -73,6 +73,8 @@ pub(crate) struct StreamIface {
     listener: Option<UnixListener>,
     /// Frames dropped on receive (bad CRC/COBS, too long).
     pub(crate) bad_frames: AtomicU64,
+    /// Multi-drop addressing on a shared medium behind the stream (`node=`).
+    bus: Option<Bus>,
 }
 
 /// Both ends of one connection, and how to end it.
@@ -88,7 +90,7 @@ struct Conn {
 impl StreamIface {
     /// Checks the target now, so a bad command or socket path fails at startup: a listening
     /// socket is bound (replacing a stale socket file), a command must be found.
-    pub(crate) fn new(target: StreamTarget) -> io::Result<Self> {
+    pub(crate) fn new(target: StreamTarget, node: Option<u8>) -> io::Result<Self> {
         #[cfg(unix)]
         let mut listener = None;
         match &target {
@@ -126,6 +128,8 @@ impl StreamIface {
             #[cfg(unix)]
             listener,
             bad_frames: AtomicU64::new(0),
+            // A stream has no character time; the bus gap's 2 ms floor applies.
+            bus: node.map(|n| Bus::new(n, Duration::ZERO)),
         })
     }
 
@@ -135,6 +139,17 @@ impl StreamIface {
 
     /// Queues `data` for `peer`; false if no such connection or its queue is full.
     pub(crate) fn send(&self, peer: PeerId, data: &[u8]) -> bool {
+        if let Some(b) = &self.bus {
+            return match u8::try_from(peer) {
+                Ok(a) if a != 0 && a != BUS_BROADCAST && a != b.node => {
+                    let f = b.wrap(a, data);
+                    self.conns()
+                        .values()
+                        .any(|tx| tx.try_send(f.clone()).is_ok())
+                }
+                _ => false,
+            };
+        }
         self.conns()
             .get(&peer)
             .is_some_and(|tx| tx.try_send(data.to_vec()).is_ok())
@@ -145,6 +160,14 @@ impl StreamIface {
     }
 
     pub(crate) fn send_all_except(&self, data: &[u8], except: Option<PeerId>) {
+        if let Some(b) = &self.bus {
+            // Everyone on the shared medium hears it, `except` too.
+            let f = b.wrap(BUS_BROADCAST, data);
+            for tx in self.conns().values() {
+                let _ = tx.try_send(f.clone());
+            }
+            return;
+        }
         for (p, tx) in self.conns().iter() {
             if Some(*p) != except {
                 let _ = tx.try_send(data.to_vec());
@@ -341,7 +364,7 @@ impl StreamIface {
             let w = std::thread::Builder::new()
                 .name(format!("{name}w"))
                 .spawn_scoped(s, move || {
-                    if let Err(e) = write_frames(writer, label, &rx, done)
+                    if let Err(e) = write_frames(writer, label, &rx, done, self.bus.as_ref())
                         && !done.load(Ordering::Relaxed)
                     {
                         eprintln!("{label}: write failed: {e}");
@@ -360,6 +383,7 @@ impl StreamIface {
                         done,
                         &self.bad_frames,
                         true,
+                        self.bus.as_ref(),
                     ) && !done.load(Ordering::Relaxed)
                     {
                         eprintln!("{label}: read failed: {e}");

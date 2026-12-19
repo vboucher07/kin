@@ -471,8 +471,13 @@ impl Runner {
                     let ip = local.map_or(Ipv4Addr::UNSPECIFIED.into(), |a| a.ip());
                     (Iface::Tcp(t), local, "tcp", ip)
                 }
-                IfaceKind::Serial { device, baud } => {
-                    let s = SerialIface::new(device, *baud).map_err(named)?;
+                IfaceKind::Serial {
+                    device,
+                    baud,
+                    node,
+                    rs485_rts,
+                } => {
+                    let s = SerialIface::new(device, *baud, *node, *rs485_rts).map_err(named)?;
                     (
                         Iface::Serial(s),
                         None,
@@ -484,8 +489,8 @@ impl Runner {
                     let s = CanIface::new(cfg.clone()).map_err(named)?;
                     (Iface::Can(s), None, "can", Ipv4Addr::UNSPECIFIED.into())
                 }
-                IfaceKind::Stream { target } => {
-                    let s = StreamIface::new(target.clone()).map_err(named)?;
+                IfaceKind::Stream { target, node } => {
+                    let s = StreamIface::new(target.clone(), *node).map_err(named)?;
                     (
                         Iface::Stream(s),
                         None,
