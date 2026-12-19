@@ -232,6 +232,9 @@ pub(crate) enum Iface {
         key: Option<NetKey>,
         /// Where beacons go (LAN discovery on), and the beacon.
         beacon: Option<(SocketAddr, [u8; BEACON_LEN])>,
+        /// Bound with `SO_REUSEPORT`, so [`Runner::steer_sockets`] can give each shard a
+        /// socket of its own on this port.
+        steerable: bool,
     },
     Tcp(TcpIface),
     Serial(SerialIface),
@@ -388,6 +391,12 @@ impl Runner {
         let mut names = Vec::new();
         let mut want_discovery = Vec::new();
         let areas = crate::iface::area_numbers(&ifaces);
+        // Shards read their own sockets on a lone unkeyed UDP interface (see `steer_sockets`).
+        let lone_udp = ifaces
+            .iter()
+            .filter(|c| matches!(c.kind, IfaceKind::Udp { .. }))
+            .count()
+            == 1;
         for (c, area) in ifaces.into_iter().zip(areas) {
             let named =
                 |e: io::Error| io::Error::new(e.kind(), format!("interface {}: {e}", c.name));
@@ -408,7 +417,12 @@ impl Runner {
                 } => {
                     let k = up.len() as IfaceId;
                     names.extend(peer_names.iter().map(|n| (k, n.clone())));
-                    let udp = UdpSocket::bind(bind).map_err(named)?;
+                    let (udp, steerable) =
+                        if sys::REUSEPORT_STEER && lone_udp && opts.threads >= 2 && key.is_none() {
+                            bind_steerable(*bind).map_err(named)?
+                        } else {
+                            (UdpSocket::bind(bind).map_err(named)?, false)
+                        };
                     udp.set_broadcast(true).map_err(named)?;
                     let socket = BatchSocket::with_config(udp, opts.batch);
                     if opts.socket_buffer > 0 {
@@ -442,6 +456,7 @@ impl Runner {
                         keepalive: *keepalive,
                         key,
                         beacon,
+                        steerable,
                     };
                     (iface, Some(local), "udp", bind.ip())
                 }
@@ -640,11 +655,37 @@ impl Runner {
         let shards = self.shards();
         let stop = AtomicBool::new(false);
         self.recv_dead.store(false, Ordering::Relaxed);
+        // Steered: each shard reads its sessions' data packets from its own socket, waiting
+        // on it and a signal that its channel's senders set.
+        let mut own: Vec<Option<Own>> = match self.steer_sockets(shards) {
+            Some((iface, socks)) => socks
+                .into_iter()
+                .map(|socket| {
+                    let signal = Arc::new(Signal::new().ok()?);
+                    socket.signal_wait_supported(&signal).then(|| Own {
+                        iface: iface as IfaceId,
+                        bufs: self.recv_buffers(&socket),
+                        socket,
+                        signal,
+                        coalesce: Coalesce::default(),
+                        ids: Vec::new(),
+                    })
+                })
+                .collect(),
+            None => Vec::new(),
+        };
+        if own.len() != shards || own.iter().any(Option::is_none) {
+            own = (0..shards).map(|_| None).collect();
+        }
+        let peer_table = Arc::new(Mutex::new(PeerTable::new(PEER_CAPACITY)));
         let mut to_shard = Vec::with_capacity(shards);
         let mut from_recv = Vec::with_capacity(shards);
-        for _ in 0..shards {
+        for o in &own {
             let (tx, rx) = mpsc::sync_channel::<Batch>(SHARD_QUEUE);
-            to_shard.push(tx);
+            to_shard.push(ShardTx {
+                tx,
+                signal: o.as_ref().map(|o| o.signal.clone()),
+            });
             from_recv.push(Some(rx));
         }
         // One buffer pool per UDP receive thread (TCP readers allocate their batches).
@@ -674,6 +715,7 @@ impl Runner {
                         let opens = opens.clone();
                         let pool = pool_rx[i].take().expect("one pool per UDP interface");
                         let bufs = self.recv_buffers(socket);
+                        let peer_table = &*peer_table;
                         std::thread::Builder::new()
                             .name(format!("{name}-recv{i}"))
                             .spawn_scoped(sc, move || {
@@ -684,6 +726,7 @@ impl Runner {
                                     &self.recv_dead,
                                     to_shard,
                                     pool,
+                                    peer_table,
                                     &self.observed,
                                     (&opens, link_len),
                                 )
@@ -699,8 +742,11 @@ impl Runner {
             let handles: Vec<_> = from_recv
                 .iter_mut()
                 .enumerate()
-                .map(|(k, rx)| {
+                .zip(own.iter_mut())
+                .map(|((k, rx), own)| {
                     let io = Io::Shard {
+                        own: own.take(),
+                        peer_table: peer_table.clone(),
                         rx: rx.take().expect("one receiver per shard"),
                         pools: pools.clone(),
                         peers: vec![vec![None; PEER_CAPACITY]; self.ifaces.len()],
@@ -737,6 +783,33 @@ impl Runner {
         }
     }
 
+    /// A socket per shard on the steerable UDP interface's port, and the kernel program that
+    /// sends each data packet to its shard's (see `sys::attach_reuseport_steer`): the shards
+    /// then read their sessions' packets themselves, without the receive thread's hand-over.
+    /// `None` (the receive thread routes everything) where that isn't possible.
+    fn steer_sockets(&self, shards: usize) -> Option<(usize, Vec<BatchSocket>)> {
+        let (i, main) = self.ifaces.iter().enumerate().find_map(|(i, f)| match f {
+            Iface::Udp {
+                socket,
+                steerable: true,
+                ..
+            } => Some((i, socket)),
+            _ => None,
+        })?;
+        let local = main.local_addr().ok()?;
+        let mut out = Vec::with_capacity(shards);
+        for _ in 0..shards {
+            let socket =
+                BatchSocket::with_config(sys::udp_bind_reuseport(local).ok()?, self.opts.batch);
+            if self.opts.socket_buffer > 0 {
+                let _ = socket.set_recv_buffer_size(self.opts.socket_buffer);
+            }
+            out.push(socket);
+        }
+        sys::attach_reuseport_steer(main.socket(), u32::try_from(shards).ok()?).ok()?;
+        Some((i, out))
+    }
+
     /// One thread per discovery listener, until `stop`.
     fn start_discovery<'s>(&'s self, sc: &'s std::thread::Scope<'s, '_>, stop: &'s AtomicBool) {
         for (i, l) in self.discovery.iter().enumerate() {
@@ -747,6 +820,20 @@ impl Runner {
                     .expect("spawn discovery thread");
             }
         }
+    }
+}
+
+/// Binds `addr` so shards can share its port ([`Runner::steer_sockets`]): first a plain bind,
+/// which fails if anything holds the port (a reuseport bind would quietly split it with another
+/// process of this user) and picks the port for port 0, then that port with `SO_REUSEPORT`.
+/// Falls back to a plain bind (no steering) if the port was taken in between.
+fn bind_steerable(addr: SocketAddr) -> io::Result<(UdpSocket, bool)> {
+    let plain = UdpSocket::bind(addr)?;
+    let local = plain.local_addr()?;
+    drop(plain);
+    match sys::udp_bind_reuseport(local) {
+        Ok(s) => Ok((s, true)),
+        Err(_) => Ok((UdpSocket::bind(addr)?, false)),
     }
 }
 
@@ -973,31 +1060,23 @@ fn receive_loop(
     iface: IfaceId,
     stop: &AtomicBool,
     dead: &AtomicBool,
-    to_shard: Vec<SyncSender<Batch>>,
+    to_shard: Vec<ShardTx>,
     pool: Receiver<Batch>,
+    peer_table: &Mutex<PeerTable>,
     observed: &Observed,
     (opens, link_len): (&[Arc<OpenTable>], usize),
 ) {
     let n = to_shard.len();
     // Per shard: the version of its table and the map as of then.
     let mut keys: Vec<(u64, Arc<OpenMap>)> = (0..n).map(|_| (0, Arc::default())).collect();
-    let mut peers = PeerTable::new(PEER_CAPACITY);
     let mut pending: Vec<Option<Batch>> = (0..n).map(|_| None).collect();
     let fresh = || Batch {
         origin: Some(iface),
         ..Batch::default()
     };
-    // When the last batch came in, and whether the one before it was less than
-    // `COALESCE_BUSY` earlier (see `COALESCE`).
-    let mut last: Option<std::time::Instant> = None;
-    let mut busy = false;
+    let mut coalesce = Coalesce::default();
     while !stop.load(Ordering::Relaxed) {
-        if busy
-            && let Some(t) = last
-            && let Some(left) = (t + COALESCE).checked_duration_since(std::time::Instant::now())
-        {
-            std::thread::sleep(left);
-        }
+        coalesce.pause(COALESCE);
         if socket.recv_batch(&mut bufs, Some(RECV_POLL)).is_err() {
             dead.store(true, Ordering::SeqCst);
             for tx in &to_shard {
@@ -1005,23 +1084,8 @@ fn receive_loop(
             }
             return;
         }
-        if bufs.is_empty() {
-            busy = false;
-        } else {
-            let now = std::time::Instant::now();
-            let bytes: usize = bufs.iter().map(|(_, p)| p.len()).sum();
-            // Bulk data in (full-size packets) only: small ones are mostly ACKs, and holding
-            // those back would slow the sender's control loop.
-            // And not at rates where a pause could fill the socket's receive buffer.
-            busy = bytes < COALESCE_MAX_BYTES
-                && bytes >= bufs.len() * COALESCE_MIN_PACKET
-                && last.is_some_and(|t| {
-                    let gap = now.duration_since(t);
-                    gap < COALESCE_BUSY
-                        && (bytes as u128) * 1_000_000 < COALESCE_MAX_RATE * gap.as_micros()
-                });
-            last = Some(now);
-        }
+        coalesce.after(&bufs);
+        let mut peers = peer_table.lock().unwrap_or_else(|e| e.into_inner());
         for ((v, map), t) in keys.iter_mut().zip(opens) {
             let now = t.version.load(Ordering::Acquire);
             if now != *v {
@@ -1114,6 +1178,92 @@ fn receive_loop(
     }
 }
 
+/// Receive coalescing state (see [`COALESCE`]): when the last batch came in, and whether the
+/// one before it was less than [`COALESCE_BUSY`] earlier.
+#[derive(Debug, Default)]
+struct Coalesce {
+    last: Option<std::time::Instant>,
+    busy: bool,
+}
+
+impl Coalesce {
+    /// Before a receive: while packets keep coming, waits until [`COALESCE`] after the last
+    /// batch, but no longer than `most`.
+    fn pause(&self, most: Duration) {
+        if self.busy
+            && let Some(t) = self.last
+            && let Some(left) = (t + COALESCE).checked_duration_since(std::time::Instant::now())
+        {
+            std::thread::sleep(left.min(most));
+        }
+    }
+
+    /// After a receive that got `bufs`.
+    fn after(&mut self, bufs: &RecvBuffers) {
+        if bufs.is_empty() {
+            self.busy = false;
+            return;
+        }
+        let now = std::time::Instant::now();
+        let bytes: usize = bufs.iter().map(|(_, p)| p.len()).sum();
+        // Bulk data in (full-size packets) only: small ones are mostly ACKs, and holding
+        // those back would slow the sender's control loop.
+        // And not at rates where a pause could fill the socket's receive buffer.
+        self.busy = bytes < COALESCE_MAX_BYTES
+            && bytes >= bufs.len() * COALESCE_MIN_PACKET
+            && self.last.is_some_and(|t| {
+                let gap = now.duration_since(t);
+                gap < COALESCE_BUSY
+                    && (bytes as u128) * 1_000_000 < COALESCE_MAX_RATE * gap.as_micros()
+            });
+        self.last = Some(now);
+    }
+}
+
+/// A shard's own socket on a steered port ([`Runner::steer_sockets`]).
+#[derive(Debug)]
+struct Own {
+    /// The UDP interface whose port it shares.
+    iface: IfaceId,
+    socket: BatchSocket,
+    bufs: RecvBuffers,
+    /// Set by every send on the shard's channel ([`ShardTx`]): the shard waits on both.
+    signal: Arc<Signal>,
+    coalesce: Coalesce,
+    /// The peer ID of each packet in `bufs`.
+    ids: Vec<PeerId>,
+}
+
+/// A shard's input channel. A shard that also reads its own steered socket waits on that
+/// socket and `signal`, so every send also sets the signal.
+#[derive(Debug, Clone)]
+pub(crate) struct ShardTx {
+    tx: SyncSender<Batch>,
+    signal: Option<Arc<Signal>>,
+}
+
+impl ShardTx {
+    /// Queues `b`, waiting while the channel is full.
+    pub(crate) fn send(&self, b: Batch) -> Result<(), mpsc::SendError<Batch>> {
+        self.tx.send(b)?;
+        self.notify();
+        Ok(())
+    }
+
+    /// Queues `b` unless the channel is full.
+    pub(crate) fn try_send(&self, b: Batch) -> Result<(), TrySendError<Batch>> {
+        self.tx.try_send(b)?;
+        self.notify();
+        Ok(())
+    }
+
+    fn notify(&self) {
+        if let Some(s) = &self.signal {
+            s.notify();
+        }
+    }
+}
+
 /// Where a [`Driver`] gets its packets.
 #[derive(Debug)]
 enum Io {
@@ -1121,16 +1271,20 @@ enum Io {
     Direct { bufs: RecvBuffers, peers: PeerTable },
     /// From the receive and TCP threads.
     Shard {
+        /// Its own socket, when the port is steered: its sessions' data packets.
+        own: Option<Own>,
+        /// The UDP receive threads' peer IDs, which packets from `own` use too.
+        peer_table: Arc<Mutex<PeerTable>>,
         rx: Receiver<Batch>,
         /// Per interface: where a batch's buffers go back to (UDP receive threads).
         pools: Vec<Option<Sender<Batch>>>,
         /// Per interface: peer ID → address, learnt from received packets.
         peers: Vec<Vec<Option<SocketAddr>>>,
         /// Our own channel's sender, for [`Driver::waker`] (an empty batch wakes us).
-        wake: SyncSender<Batch>,
+        wake: ShardTx,
         /// Every shard's channel (ours too), to hand a new session's initiation to the shard
         /// that takes it ([`Driver::hand_off`]).
-        all: Vec<SyncSender<Batch>>,
+        all: Vec<ShardTx>,
         /// Our sessions' receive keys, for the UDP receive threads.
         opens: Arc<OpenTable>,
     },
@@ -1155,7 +1309,7 @@ enum WakeHow {
     /// An empty datagram to the driver's own socket (portable fallback).
     Datagram { sock: UdpSocket, to: SocketAddr },
     /// An empty batch on a shard's channel.
-    Channel(SyncSender<Batch>),
+    Channel(ShardTx),
     /// Nothing: the woken thread waits on its command channel (the daemon client).
     Noop,
 }
@@ -2382,7 +2536,29 @@ impl<'a> Driver<'a> {
                         Err(TryRecvError::Disconnected) => return Err(receiver_gone()),
                     }
                 }
-                if !got && !woke {
+                if self.has_own() {
+                    // Steered: our sessions' packets on our own socket, then (nothing to do)
+                    // wait on it and the signal our channel's senders set.
+                    got |= self.own_receive(None, wait)?;
+                    if !got && !woke && self.own_receive(Some(wait), wait)? {
+                        got = true;
+                    }
+                    let Io::Shard { rx, .. } = &self.io else {
+                        unreachable!()
+                    };
+                    if !got {
+                        match rx.try_recv() {
+                            Ok(b) if b.is_wake() => {}
+                            Ok(b) => {
+                                self.took(&b);
+                                self.handle_batch(b);
+                                got = true;
+                            }
+                            Err(TryRecvError::Empty) => {}
+                            Err(TryRecvError::Disconnected) => return Err(receiver_gone()),
+                        }
+                    }
+                } else if !got && !woke {
                     let Io::Shard { rx, .. } = &self.io else {
                         unreachable!()
                     };
@@ -2411,6 +2587,170 @@ impl<'a> Driver<'a> {
         self.flush()?;
         self.publish_opens();
         Ok(got)
+    }
+
+    fn has_own(&self) -> bool {
+        matches!(&self.io, Io::Shard { own: Some(_), .. })
+    }
+
+    /// Reads our steered socket once (`wait`: `None` doesn't block, else up to that long or
+    /// until our channel's signal is set) and hands what came to the node. Returns whether
+    /// packets came.
+    fn own_receive(&mut self, wait: Option<Duration>, most: Duration) -> io::Result<bool> {
+        let Io::Shard { own, .. } = &mut self.io else {
+            return Ok(false);
+        };
+        let Some(mut o) = own.take() else {
+            return Ok(false);
+        };
+        let r = match wait {
+            None => {
+                o.coalesce.pause(most);
+                o.socket.recv_batch(&mut o.bufs, Some(Duration::ZERO))
+            }
+            Some(w) => o.socket.recv_batch_or_signal(&mut o.bufs, w, &o.signal),
+        };
+        let got = match r {
+            Ok(_) => {
+                o.coalesce.after(&o.bufs);
+                self.handle_own(&mut o) > 0
+            }
+            Err(_) => false,
+        };
+        if let Io::Shard { own, .. } = &mut self.io {
+            *own = Some(o);
+        }
+        r.map(|_| got)
+    }
+
+    /// Hands the packets of our steered socket's last batch to the node. A packet that isn't
+    /// one of our data packets (GRO merged it with ours: several sessions on one address pair,
+    /// or the socket group changed) goes where the receive thread would send it ([`route`]).
+    fn handle_own(&mut self, o: &mut Own) -> usize {
+        let n = o.bufs.len();
+        if n == 0 {
+            return 0;
+        }
+        let Io::Shard {
+            peer_table, peers, ..
+        } = &mut self.io
+        else {
+            return 0;
+        };
+        o.ids.clear();
+        {
+            let mut t = peer_table.lock().unwrap_or_else(|e| e.into_inner());
+            for (src, _) in o.bufs.iter() {
+                let id = t.id_for(src);
+                if let Some(slot) = peers
+                    .get_mut(usize::from(o.iface))
+                    .and_then(|p| p.get_mut(usize::from(id)))
+                {
+                    *slot = Some(src);
+                }
+                o.ids.push(id);
+            }
+        }
+        let ifaces = self.ifaces;
+        let Iface::Udp { socket: main, .. } = &ifaces[usize::from(o.iface)] else {
+            return 0;
+        };
+        let now = self.clock.now();
+        let (iface, me, shards) = (o.iface, self.shard, self.shards);
+        let relay = self.node.config().relay_sessions;
+        let slot = self.node.config().max_packet_size + RELAY_GROWTH;
+        let mut used = 0;
+        let mut others: Vec<Option<Batch>> = Vec::new();
+        let observed = self.observed;
+        // Not one of our data packets: where the receive thread would have sent it.
+        let mut misrouted = |src: SocketAddr, peer: PeerId, data: &[u8]| {
+            if driver_control(main.socket(), None, src, data, observed) {
+                return;
+            }
+            if others.is_empty() {
+                others = (0..shards).map(|_| None).collect();
+            }
+            route(data, peer, shards, |k| {
+                others[k]
+                    .get_or_insert_with(Batch::default)
+                    .push(iface, src, peer, data)
+            });
+        };
+        let ours = |data: &[u8]| {
+            (data[0] >> 3) & 7 == 0
+                && data
+                    .get(1)
+                    .is_some_and(|&id| usize::from(id) % shards == me)
+        };
+        self.tx_meta.clear();
+        if !relay {
+            // No relaying: the node takes them in one batch (`Node::recv_batch`).
+            let mut batch = self.node.recv_batch(now);
+            for i in 0..n {
+                let peer = o.ids[i];
+                let (src, data) = o.bufs.get_mut(i);
+                if data.is_empty() {
+                    continue;
+                }
+                if ours(data) {
+                    batch.handle_packet(iface, peer, data);
+                } else {
+                    misrouted(src, peer, data);
+                }
+            }
+            batch.finish();
+        } else {
+            for i in 0..n {
+                let peer = o.ids[i];
+                let (src, data) = o.bufs.get_mut(i);
+                if data.is_empty() {
+                    continue;
+                }
+                if !ours(data) {
+                    misrouted(src, peer, data);
+                    continue;
+                }
+                if used + slot > self.tx_buf.len() {
+                    self.send_collected(true);
+                    self.tx_meta.clear();
+                    used = 0;
+                }
+                match self.node.relay_packet(
+                    now,
+                    iface,
+                    peer,
+                    data,
+                    &mut self.tx_buf[used..used + slot],
+                ) {
+                    Relayed::No => self.node.handle_packet(now, iface, peer, data),
+                    Relayed::Dropped | Relayed::Queued => {}
+                    Relayed::Send(t) => {
+                        if self.queue_tx(&t, used) {
+                            used += slot;
+                        }
+                    }
+                }
+            }
+        }
+        drop(misrouted);
+        if !self.tx_meta.is_empty() {
+            self.send_collected(false);
+            self.tx_meta.clear();
+        }
+        self.stats.packets_received += n as u64;
+        for (k, b) in others.into_iter().enumerate() {
+            let Some(b) = b else { continue };
+            if k == me {
+                self.handle_batch(b);
+            } else if let Io::Shard { all, .. } = &self.io
+                && let Some(tx) = all.get(k)
+            {
+                // Full: dropped, like a hand-off (the sender retransmits); waiting could
+                // deadlock two shards handing to each other.
+                let _ = tx.try_send(b);
+            }
+        }
+        n
     }
 
     /// Counts a receive thread's batch as taken from our channel ([`OpenTable::queued`]).

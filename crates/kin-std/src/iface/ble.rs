@@ -24,7 +24,7 @@ use std::time::Duration;
 
 use kin_net::node::PeerId;
 
-use crate::driver::{Batch, route};
+use crate::driver::{Batch, ShardTx, route};
 
 /// The one peer on the link.
 pub(crate) const PEER: PeerId = 0;
@@ -124,7 +124,7 @@ impl BleIface {
         &'env self,
         sc: &'scope Scope<'scope, 'env>,
         iface: u8,
-        to_shard: &[SyncSender<Batch>],
+        to_shard: &[ShardTx],
         stop: &'env AtomicBool,
         thread_name: &str,
     ) {
@@ -145,7 +145,7 @@ impl BleIface {
             .expect("spawn ble writer thread");
     }
 
-    fn read_loop(&self, iface: u8, to_shard: &[SyncSender<Batch>], stop: &AtomicBool) {
+    fn read_loop(&self, iface: u8, to_shard: &[ShardTx], stop: &AtomicBool) {
         let n = to_shard.len();
         let mut buf = vec![0u8; usize::from(self.mtu)];
         let mut last_error = String::new();

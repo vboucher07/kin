@@ -311,7 +311,8 @@ fn serve_discard(c: Connection) {
 /// `Endpoint`/`Stream` defaults as `kin send`, writing a constant in-memory buffer.
 pub fn send(o: &crate::Opts, addr: &str, bytes: u64) -> Result<()> {
     let addr = crate::parse_addr(addr)?;
-    let ep = crate::client_threads(o, o.threads.unwrap_or(2).clamp(1, 2))?;
+    // One session on one thread, as `kin send` does with one session (direct mode).
+    let ep = crate::client_threads(o, o.threads.unwrap_or(1).clamp(1, 2))?;
     let (c, hs) = crate::connect(&ep, &addr)?;
     eprintln!("connected in {:.1} ms", hs.as_secs_f64() * 1e3);
     let mut s = c.open_stream().map_err(|e| format!("stream: {e}"))?;

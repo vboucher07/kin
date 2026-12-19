@@ -29,7 +29,7 @@ use crate::sys::windows::SerialPort;
 use kin_net::node::PeerId;
 use kin_net::wire::serial::{self, Deframer, Event};
 
-use crate::driver::{Batch, route};
+use crate::driver::{Batch, ShardTx, route};
 
 /// The one peer on a serial link.
 pub(crate) const PEER: PeerId = 0;
@@ -161,7 +161,7 @@ impl SerialIface {
         &'env self,
         sc: &'scope Scope<'scope, 'env>,
         iface: u8,
-        to_shard: &[SyncSender<Batch>],
+        to_shard: &[ShardTx],
         stop: &'env AtomicBool,
         thread_name: &str,
     ) {
@@ -182,7 +182,7 @@ impl SerialIface {
             .expect("spawn serial writer thread");
     }
 
-    fn read_loop(&self, iface: u8, to_shard: &[SyncSender<Batch>], stop: &AtomicBool) {
+    fn read_loop(&self, iface: u8, to_shard: &[ShardTx], stop: &AtomicBool) {
         let n = to_shard.len();
         let mut d = Box::new(Deframer::<MAX_FRAME>::new());
         let mut chunk = [0u8; 4096];
