@@ -113,6 +113,11 @@ if [ $merged = 0 ]; then
       { print }
     ' Cargo.toml > Cargo.toml.new && mv Cargo.toml.new Cargo.toml
     cargo update -q --workspace
+    # Each firmware folder is its own workspace with its own Cargo.lock, which pins the
+    # path dependencies' versions too: CI builds them with --locked.
+    for lock in firmware/*/Cargo.lock; do
+      (cd "$(dirname "$lock")" && cargo update -q --offline -p kin-crypto -p kin-net)
+    done
     today=$(date -u +%Y-%m-%d)
     url=https://github.com/$repo
     if [ -n "$last_tag" ]; then new_link="$url/compare/$last_tag...$tag"; else new_link="$url/releases/tag/$tag"; fi
@@ -156,7 +161,7 @@ if [ $merged = 0 ]; then
     fi
     echo "issue #$issue"
     git -C "$wt" switch -q -C "$branch"
-    git -C "$wt" add Cargo.toml Cargo.lock CHANGELOG.md
+    git -C "$wt" add Cargo.toml Cargo.lock firmware/*/Cargo.lock CHANGELOG.md
     git -C "$wt" -c user.name="$login" -c user.email="$me" commit -q -m "Release $new" -m "Closes #$issue"
     git -C "$wt" push -q --force-with-lease origin "$branch"
     gh pr create -R "$repo" --base main --head "$branch" --title "Release $new" \
