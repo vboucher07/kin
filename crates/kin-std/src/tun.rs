@@ -100,6 +100,12 @@ pub struct TunDevice {
     name: String,
     /// `IFF_VNET_HDR` with TCP segmentation offload (Linux).
     offload: bool,
+    /// Reused 64 KB buffer for offload reads (Linux only).
+    #[cfg(all(unix, not(any(target_os = "macos", target_os = "freebsd"))))]
+    frame: Vec<u8>,
+    /// Reused buffers for joining segments on offload writes (Linux only).
+    #[cfg(all(unix, not(any(target_os = "macos", target_os = "freebsd"))))]
+    coalescer: tun_offload::Coalescer,
     /// Packets split from the last offload read, for [`Read`] (Linux only).
     #[cfg_attr(
         not(all(unix, not(any(target_os = "macos", target_os = "freebsd")))),
@@ -120,6 +126,10 @@ impl TunDevice {
                 name,
                 offload: false,
                 pending: VecDeque::new(),
+                #[cfg(all(unix, not(any(target_os = "macos", target_os = "freebsd"))))]
+                frame: Vec::new(),
+                #[cfg(all(unix, not(any(target_os = "macos", target_os = "freebsd"))))]
+                coalescer: tun_offload::Coalescer::default(),
             })
         }
         #[cfg(windows)]
@@ -130,6 +140,10 @@ impl TunDevice {
                 name,
                 offload: false,
                 pending: VecDeque::new(),
+                #[cfg(all(unix, not(any(target_os = "macos", target_os = "freebsd"))))]
+                frame: Vec::new(),
+                #[cfg(all(unix, not(any(target_os = "macos", target_os = "freebsd"))))]
+                coalescer: tun_offload::Coalescer::default(),
             })
         }
     }
@@ -145,6 +159,10 @@ impl TunDevice {
                 name,
                 offload: true,
                 pending: VecDeque::new(),
+                #[cfg(all(unix, not(any(target_os = "macos", target_os = "freebsd"))))]
+                frame: Vec::new(),
+                #[cfg(all(unix, not(any(target_os = "macos", target_os = "freebsd"))))]
+                coalescer: tun_offload::Coalescer::default(),
             });
         }
         Self::open(name)
@@ -169,6 +187,10 @@ impl TunDevice {
                 name: self.name.clone(),
                 offload: self.offload,
                 pending: VecDeque::new(),
+                #[cfg(all(unix, not(any(target_os = "macos", target_os = "freebsd"))))]
+                frame: Vec::new(),
+                #[cfg(all(unix, not(any(target_os = "macos", target_os = "freebsd"))))]
+                coalescer: tun_offload::Coalescer::default(),
             })
         }
         #[cfg(windows)]
@@ -178,6 +200,10 @@ impl TunDevice {
                 name: self.name.clone(),
                 offload: false,
                 pending: VecDeque::new(),
+                #[cfg(all(unix, not(any(target_os = "macos", target_os = "freebsd"))))]
+                frame: Vec::new(),
+                #[cfg(all(unix, not(any(target_os = "macos", target_os = "freebsd"))))]
+                coalescer: tun_offload::Coalescer::default(),
             })
         }
     }
@@ -333,14 +359,11 @@ impl Read for TunDevice {
                 return self.file.read(buf);
             }
             while self.pending.is_empty() {
-                let mut frame = vec![0u8; OFFLOAD_FRAME];
-                let n = self.file.read(&mut frame)?;
-                if n == 0 {
+                let mut v = PacketBuf::default();
+                if !self.read_packets(&mut v)? {
                     return Ok(0);
                 }
-                let mut v = Vec::new();
-                tun_offload::split(&frame[..n], &mut v);
-                self.pending.extend(v);
+                self.pending.extend(v.iter().map(<[u8]>::to_vec));
             }
             let p = self.pending.pop_front().unwrap_or_default();
             let n = p.len().min(buf.len());
@@ -399,6 +422,52 @@ impl Write for TunDevice {
 #[cfg(all(unix, not(any(target_os = "macos", target_os = "freebsd"))))]
 const OFFLOAD_FRAME: usize = 65_536 + tun_offload::VNET_HDR_LEN;
 
+/// IPv6 packets stored back to back in one reused buffer.
+#[derive(Debug, Default)]
+pub(crate) struct PacketBuf {
+    data: Vec<u8>,
+    spans: Vec<(usize, usize)>,
+}
+
+impl PacketBuf {
+    pub(crate) fn clear(&mut self) {
+        self.data.clear();
+        self.spans.clear();
+    }
+
+    #[cfg(all(test, unix, not(any(target_os = "macos", target_os = "freebsd"))))]
+    pub(crate) fn len(&self) -> usize {
+        self.spans.len()
+    }
+
+    pub(crate) fn push(&mut self, p: &[u8]) {
+        let start = self.data.len();
+        self.data.extend_from_slice(p);
+        self.spans.push((start, self.data.len()));
+    }
+
+    /// Appends `parts` as one packet and returns it for editing.
+    #[cfg(all(unix, not(any(target_os = "macos", target_os = "freebsd"))))]
+    pub(crate) fn push_parts(&mut self, parts: &[&[u8]]) -> &mut [u8] {
+        let start = self.data.len();
+        for p in parts {
+            self.data.extend_from_slice(p);
+        }
+        self.spans.push((start, self.data.len()));
+        &mut self.data[start..]
+    }
+
+    #[cfg(all(test, unix, not(any(target_os = "macos", target_os = "freebsd"))))]
+    pub(crate) fn get(&self, i: usize) -> &[u8] {
+        let (a, b) = self.spans[i];
+        &self.data[a..b]
+    }
+
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &[u8]> {
+        self.spans.iter().map(|&(a, b)| &self.data[a..b])
+    }
+}
+
 /// Most datagrams the bridge takes from a session per wake-up.
 const RECV_BATCH: usize = 64;
 
@@ -406,7 +475,7 @@ const RECV_BATCH: usize = 64;
 trait PacketRead: Send + 'static {
     /// Waits for packets and appends at least one to `out` (empty `out` and `Ok(false)` at
     /// EOF).
-    fn read_packets(&mut self, out: &mut Vec<Vec<u8>>) -> io::Result<bool>;
+    fn read_packets(&mut self, out: &mut PacketBuf) -> io::Result<bool>;
 }
 
 /// Whole IPv6 packets to the TUN side of the bridge.
@@ -418,13 +487,13 @@ trait PacketWrite: Send + 'static {
 struct Plain<T>(T);
 
 impl<R: Read + Send + 'static> PacketRead for Plain<R> {
-    fn read_packets(&mut self, out: &mut Vec<Vec<u8>>) -> io::Result<bool> {
+    fn read_packets(&mut self, out: &mut PacketBuf) -> io::Result<bool> {
         let mut buf = [0u8; 2048];
         let n = self.0.read(&mut buf)?;
         if n == 0 {
             return Ok(false);
         }
-        out.push(buf[..n].to_vec());
+        out.push(&buf[..n]);
         Ok(true)
     }
 }
@@ -438,16 +507,18 @@ impl<W: Write + Send + 'static> PacketWrite for Plain<W> {
 }
 
 impl PacketRead for TunDevice {
-    fn read_packets(&mut self, out: &mut Vec<Vec<u8>>) -> io::Result<bool> {
+    fn read_packets(&mut self, out: &mut PacketBuf) -> io::Result<bool> {
         #[cfg(all(unix, not(any(target_os = "macos", target_os = "freebsd"))))]
         if self.offload {
-            let mut frame = vec![0u8; OFFLOAD_FRAME];
+            if self.frame.len() < OFFLOAD_FRAME {
+                self.frame = vec![0u8; OFFLOAD_FRAME];
+            }
             loop {
-                let n = self.file.read(&mut frame)?;
+                let n = self.file.read(&mut self.frame)?;
                 if n == 0 {
                     return Ok(false);
                 }
-                if tun_offload::split(&frame[..n], out) > 0 {
+                if tun_offload::split(&self.frame[..n], out) > 0 {
                     return Ok(true);
                 }
             }
@@ -457,7 +528,7 @@ impl PacketRead for TunDevice {
         if n == 0 {
             return Ok(false);
         }
-        out.push(buf[..n].to_vec());
+        out.push(&buf[..n]);
         Ok(true)
     }
 }
@@ -466,13 +537,14 @@ impl PacketWrite for TunDevice {
     fn write_packets(&mut self, pkts: &[Vec<u8>]) {
         #[cfg(all(unix, not(any(target_os = "macos", target_os = "freebsd"))))]
         if self.offload {
-            let mut c = tun_offload::Coalescer::default();
+            let c = &mut self.coalescer;
             for p in pkts {
                 c.push(p);
             }
             for f in c.finish().iter() {
                 let _ = self.file.write(f);
             }
+            c.clear();
             return;
         }
         for p in pkts {
@@ -700,7 +772,7 @@ fn bridge<R: PacketRead, W: PacketWrite>(
 
     // Outbound TUN reader loop: each read gives one or more packets (a split 64 KB packet with
     // offload); consecutive packets to the same peer go to its session in one batch.
-    let mut pkts: Vec<Vec<u8>> = Vec::new();
+    let mut pkts = PacketBuf::default();
     let read_res = loop {
         if stop.load(Ordering::Relaxed) {
             break Ok(());
@@ -723,7 +795,7 @@ fn bridge<R: PacketRead, W: PacketWrite>(
         }
         let mut run: Vec<&[u8]> = Vec::new();
         let mut run_dst = None;
-        for pkt in &pkts {
+        for pkt in pkts.iter() {
             if pkt.len() > mtu {
                 continue;
             }
