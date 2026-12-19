@@ -160,9 +160,14 @@ const MIN_BUF: u64 = 1024;
 /// Ack-eliciting packets received in order before ACK decimation starts (a flow's start, or
 /// after a gap, where the sender's BBR and loss recovery want every ACK).
 const ACK_DECIMATE_AFTER: u64 = 100;
-/// Once decimated, ACK every this many ack-eliciting packets (or after a quarter of the min
-/// RTT, or at once on a gap), as Chromium's QUIC does.
-const ACK_DECIMATED: u32 = 10;
+/// Once decimated, ACK every this many ack-eliciting packets (capped at a quarter of the receive
+/// window so small-window MCUs keep receiving timely ACKs), or after the decimated delay cap,
+/// or at once on a gap.
+const ACK_DECIMATED: u32 = 32;
+/// Shortest decimated ACK delay (µs): on sub-ms LAN links, a quarter of the min RTT (~60 µs)
+/// would fire an ACK timer between high-rate send bursts; 1 ms matches BBR's min-RTT floor
+/// and lets a full burst arrive before the timer fires.
+const ACK_DECIMATE_MIN_US: u64 = 1_000;
 
 /// Ring size for `live` bytes with resizable storage: 0 when empty, else a power of two (so
 /// growth by doubling is amortised) of at least [`MIN_BUF`], capped at the window.
@@ -2092,11 +2097,19 @@ impl<B: Storage, const N: usize, const P: usize, const R: usize> Transport<B, N,
                 self.in_order_run + 1
             };
             let decimate = self.in_order_run > ACK_DECIMATE_AFTER && self.pc.rtt.min > 0;
-            let every = if decimate { ACK_DECIMATED } else { 2 };
+            let every = if decimate {
+                let win_cap = (self.rwin / (4 * self.cfg.max_payload.max(1) as u64)).max(2);
+                ACK_DECIMATED.min(u32::try_from(win_cap).unwrap_or(u32::MAX))
+            } else {
+                2
+            };
             let deadline = if self.ack_count >= every || out_of_order {
                 now
             } else if decimate {
-                now.add_us((self.pc.rtt.min / 4).min(self.cfg.max_ack_delay_ms * 1000))
+                let delay = (self.pc.rtt.min / 4)
+                    .max(ACK_DECIMATE_MIN_US)
+                    .min(self.cfg.max_ack_delay_ms * 1000);
+                now.add_us(delay)
             } else {
                 now.add_ms(self.cfg.max_ack_delay_ms)
             };
