@@ -147,6 +147,21 @@ const SHARD_QUEUE: usize = 8;
 const SHARD_BATCHES_PER_RUN: usize = 4;
 /// How often the receive thread checks whether the shards are done.
 const RECV_POLL: Duration = Duration::from_millis(50);
+/// Receive coalescing: while packets keep arriving (each poll found some, less than
+/// [`COALESCE_BUSY`] after the last), a UDP receive thread waits until [`COALESCE`] after its
+/// last batch before polling again, so it reads more packets per wake-up and wakes its shards
+/// less often (what a NIC's interrupt moderation does). Not after a batch of
+/// [`COALESCE_MAX_BYTES`] or more (a high rate, GRO or a backlog: read on at once), nor for
+/// sparse traffic, so a lone packet still has no delay.
+const COALESCE: Duration = Duration::from_micros(100);
+/// See [`COALESCE`].
+const COALESCE_BUSY: Duration = Duration::from_micros(500);
+/// See [`COALESCE`]: about 23 full-size packets, two send quanta at 1 Gbit/s.
+const COALESCE_MAX_BYTES: usize = 32 * 1024;
+/// See [`COALESCE`]: the average packet size of a batch it applies to.
+const COALESCE_MIN_PACKET: usize = 1000;
+/// See [`COALESCE`]: the highest arrival rate it applies to, in bytes/s (2.4 Gbit/s).
+const COALESCE_MAX_RATE: u128 = 300_000_000;
 /// New sessions a shard remembers handing on ([`Driver::hand_off`]): enough for every
 /// retransmission of the recent ones.
 const ASSIGNED: usize = 256;
@@ -929,13 +944,40 @@ fn receive_loop(
         origin: Some(iface),
         ..Batch::default()
     };
+    // When the last batch came in, and whether the one before it was less than
+    // `COALESCE_BUSY` earlier (see `COALESCE`).
+    let mut last: Option<std::time::Instant> = None;
+    let mut busy = false;
     while !stop.load(Ordering::Relaxed) {
+        if busy
+            && let Some(t) = last
+            && let Some(left) = (t + COALESCE).checked_duration_since(std::time::Instant::now())
+        {
+            std::thread::sleep(left);
+        }
         if socket.recv_batch(&mut bufs, Some(RECV_POLL)).is_err() {
             dead.store(true, Ordering::SeqCst);
             for tx in &to_shard {
                 let _ = tx.try_send(Batch::default()); // Wake it to see `dead`.
             }
             return;
+        }
+        if bufs.is_empty() {
+            busy = false;
+        } else {
+            let now = std::time::Instant::now();
+            let bytes: usize = bufs.iter().map(|(_, p)| p.len()).sum();
+            // Bulk data in (full-size packets) only: small ones are mostly ACKs, and holding
+            // those back would slow the sender's control loop.
+            // And not at rates where a pause could fill the socket's receive buffer.
+            busy = bytes < COALESCE_MAX_BYTES
+                && bytes >= bufs.len() * COALESCE_MIN_PACKET
+                && last.is_some_and(|t| {
+                    let gap = now.duration_since(t);
+                    gap < COALESCE_BUSY
+                        && (bytes as u128) * 1_000_000 < COALESCE_MAX_RATE * gap.as_micros()
+                });
+            last = Some(now);
         }
         for ((v, map), t) in keys.iter_mut().zip(opens) {
             let now = t.version.load(Ordering::Acquire);
