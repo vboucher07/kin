@@ -1,0 +1,421 @@
+# The Kin graph: topics, services, actions and time
+
+**Status: design, not implemented.** This page fixes the model and the formats before code is written. The
+field numbers and type codes may still change until the first implementation lands; after that they follow
+the rules in [README.md](README.md). The issues that implement it are listed in §17.
+
+The graph is how a set of devices (a robot, a lab, a house full of sensors) exchange typed data: topics that
+publish values, services that answer requests, actions that run longer tasks, and a shared clock. It is meant
+for the same uses as ROS 2's middleware, on every link Kin runs on, microcontrollers included.
+
+## 1. Model
+
+The graph adds no addressing, security or transport of its own. Each part is an existing Kin mechanism:
+
+| Graph concept | Built from |
+|---|---|
+| A node that publishes or serves | one more destination on its identity, service name `kin.graph` (§4) |
+| What a node offers | its **catalog**: content-addressed, its hash in the `kin.graph` announce (§4) |
+| A robot, a lab, a fleet member | a **site** whose record lists its graph nodes, its time source and its types (§5) |
+| A robot's internal buses | an **area** behind the robot's main computer (routing.md §6) |
+| Subscribing | a session to the publisher's `kin.graph` destination (§6) |
+| Delivery settings | stream, message deadline, urgency and minimum path rate, which sessions already have (§7) |
+| Fan-out to many subscribers | sessions, **repeaters** and, on broadcast links, values sealed under a topic key (§8) |
+| Same-machine transfers | a local path through shared memory, chosen by the node like any other path (§9) |
+| Services and actions | requests on streams to `kin.graph`; an action is a service plus a topic (§10) |
+| Time | a service of the site, trusted by its key (§11) |
+| Permissions | capability tokens: `pub`, `sub`, `call`, `act` on graph resources (§12) |
+
+Two rules carry over from the rest of Kin and are not relaxed:
+
+- **Only endpoints read data.** Relays and repeaters forward and store values they cannot read (§8).
+- **Every device runs the same format.** A microcontroller publishes and serves with the same wire format as a
+  PC; §15 lists the subset it needs.
+
+## 2. Names
+
+A **topic** or **service** name is a path of 1 to 16 segments separated by `/`, at most 128 bytes in total.
+A segment is 1 to 32 bytes of `a`–`z`, `0`–`9`, `_` and `-`, starting with a letter. Examples:
+`arm/joint3/angle`, `camera/front/image`, `base/move_to`.
+
+Names are relative to the node that offers them. A full reference is `<node or site>/<path>`, where the first
+part is anything that resolves to a destination: an address, an alias, a site ID or a global name
+(names.md). Within a site, `<path>` alone searches every graph node the site record lists.
+
+**Patterns**, used only when searching catalogs (never on the wire): `*` matches one segment, `**` any number
+of segments, including none. `arm/*/angle` matches `arm/joint3/angle`.
+
+## 3. Types
+
+### 3.1 Schemas
+
+A message type is defined in a schema:
+
+```text
+type arm.JointState
+  stamp: time
+  name: string<32>
+  position: f32
+  velocity: f32
+  effort: f32
+
+type camera.Image
+  stamp: time
+  width: u32
+  height: u32
+  encoding: string<16>
+  data: bytes<8388608>
+```
+
+Field types:
+- **Scalars:** `bool u8 i8 u16 i16 u32 i32 u64 i64 f32 f64`.
+- **`time`:** an `i64` of nanoseconds in site time (§11).
+- **Bounded sequences:** `string<N>` (UTF-8), `bytes<N>` and `T[<N]`, each with a maximum length.
+- **Fixed arrays:** `T[N]`.
+- **Other named types**, which must be defined.
+
+Every sequence has a bound, so a receiver knows the largest message of a type before decoding it, and a
+microcontroller can size its buffers at compile time.
+
+### 3.2 Type hash
+
+A type's identity is the hash of its canonical form: `type_hash = BLAKE2s("kin/type/1" ‖ canonical)[..16]`.
+The canonical form is the schema of the type and of every type it uses, depth first, with:
+- names and fields in definition order;
+- single spaces and no comments;
+- one `\n` per line.
+
+Two schemas that describe the same layout under different names are different types. Changing a type means a
+new hash. A subscriber learns about the change when the catalog's type hash stops matching, never by
+decoding garbage.
+
+### 3.3 Encoding
+
+A value is encoded in field order:
+- scalars little-endian at their natural size, with no padding;
+- `bool` as one byte, 0 or 1;
+- a sequence as `len:varint` (wire.md §2) followed by its elements;
+- fixed arrays with no length.
+
+A decoder refuses a length over the bound and any trailing bytes.
+
+Large payloads (images, point clouds) are `bytes<N>` at the end of a type, so a reader can use them where they
+lie in the received buffer or in shared memory (§9) without copying.
+
+### 3.4 ROS message files
+
+The tool that generates code also reads ROS `.msg` files. ROS types without bounds get the bound given on the
+command line (`--max-string`, `--max-sequence`), and the bound is part of the type hash. The ROS 2 bridge
+(§14) uses this, so a ROS type and its Kin type correspond one to one.
+
+## 4. Graph nodes and catalogs
+
+A node that publishes topics or offers services adds the destination `kin.graph` to its identity: one
+destination however many topics it has, so announces stay small.
+
+The node's **catalog** lists everything it offers. It is fields (names.md §1), one entry per field:
+
+| Field | Id | Value |
+|---|---|---|
+| Topic | 1 | fields: `name` (1), `topic_id` (2, varint), `type_hash` (3), `offer` (4, §7), `history` (5, varint), `seal` (6, varint, §8) |
+| Service | 2 | fields: `name` (1), `service_id` (2, varint), `request_type` (3), `reply_type` (4) |
+| Action | 3 | fields: `name` (1), `service_id` (2, varint), `goal_type` (3), `result_type` (4), `feedback_topic_id` (5) |
+| Type schema | 4 | canonical schema text (§3.2), for types the node defines; optional |
+| Repeated by | 5 | fields: `topic_id` (1), `repeater` (2, the repeater's `kin.graph` address) (§8.3) |
+
+`topic_id` and `service_id` are small integers that identify the entry on the wire (§6). They stay the same
+for as long as the entry exists.
+
+The **catalog hash** is `BLAKE2s("kin/catalog/1" ‖ catalog)[..16]`. The `kin.graph` announce carries it as
+its app data, so the hash propagates with the announce and changes whenever the catalog changes. A peer
+fetches the catalog over a session (§6) only when it doesn't already have that hash, and can cache it by
+hash.
+
+## 5. Sites as robots
+
+A robot, a lab or any group of graph nodes that belong together is a **site** (names.md): a key of its own
+whose signed site record lists the destinations that make it up. For the graph, the site record gains these
+fields:
+
+| Field | Value |
+|---|---|
+| Graph node | the address of a `kin.graph` destination in the site, with an optional role name (`arm`, `base`) |
+| Time source | the address of the site's `kin.time` service (§11) |
+| Types | the hash of a bundle of the site's type schemas, fetched from any of its graph nodes |
+
+The record is signed by the site key and goes where the site goes. Tools resolve a robot by name (an alias,
+`arm1.lab.example`) to its site record, then to its graph nodes and their catalogs.
+
+A robot's internal links (CAN, RS-485, serial) are best configured as an **area** whose boundary is the
+robot's main computer. Announces from inside the robot then stay inside it, and only the robot's area is
+visible to the fleet network.
+
+## 6. The `kin.graph` session
+
+A peer reaches a graph node by opening a session to its `kin.graph` destination, which is an ordinary Kin
+session. The first bidirectional stream the peer opens is the **control stream**. It carries requests and
+answers, each `type:u8 ‖ len:varint ‖ fields[len]`:
+
+| Type | Direction | Fields |
+|---|---|---|
+| 1 `CATALOG_GET` | peer → node | none |
+| 2 `CATALOG` | node → peer | the catalog (§4) |
+| 3 `SUBSCRIBE` | peer → node | `topic_id` (1), `request` (2, §7), `token` (3, §12), `from_seq` (4, optional) |
+| 4 `SUBSCRIBED` | node → peer | `topic_id` (1), `granted` (2, §7), `topic_key` (3, §8, if sealed) |
+| 5 `UNSUBSCRIBE` | peer → node | `topic_id` (1) |
+| 6 `REFUSED` | node → peer | `topic_id` or `service_id` (1), `reason` (2, varint: 1 unknown, 2 not allowed, 3 delivery settings not met, 4 too many subscribers) |
+| 7 `TOPIC_KEY` | node → peer | `topic_id` (1), `epoch` (2), `key` (3): a new topic key (§8) |
+| 8 `CATALOG_CHANGED` | node → peer | the new catalog hash; the peer fetches it if it cares |
+
+**Values** travel on unidirectional streams the node opens, one per value. A value stream starts with
+`topic_id:varint ‖ seq:varint ‖ stamp:i64 LE`, followed by the encoded value (§3.3). For values sealed under a
+topic key, the stream instead carries the sealed value (§8.2). `seq` counts up per topic from 0 and lets a
+subscriber detect gaps.
+
+How each value stream is sent (reliably, with a deadline, at which urgency) follows the delivery settings
+granted for that subscription (§7).
+
+Requests to services and actions use their own bidirectional streams (§10), not the control stream.
+
+## 7. Delivery settings
+
+### 7.1 Settings
+
+A topic's catalog entry carries what the publisher **offers**. A subscriber's `SUBSCRIBE` carries what it
+**requests**. The node answers with what it **granted**, or refuses with reason 3. Each set is fields:
+
+| Field | Id | Meaning |
+|---|---|---|
+| Reliability | 1 | 0 every value, in order; 1 latest value only |
+| Deadline | 2 | ms: a value not delivered by then is dropped (0: none) |
+| Urgency | 3 | 0–7, as for messages (transport.md §3) |
+| Rate | 4 | expected values per second (offer); the most the subscriber wants (request) |
+| Minimum path rate | 5 | bit/s the subscriber needs; used in the session handshake |
+| History | 6 | values the publisher keeps to send to a new subscriber (offer); values wanted (request) |
+| Lifespan | 7 | ms after `stamp` when a value is stale and not sent, from history or repeaters |
+
+### 7.2 How each setting is carried out
+
+- **Every value, in order:** value streams are sent reliably and delivered to the application in `seq` order.
+  A subscriber that falls too far behind (its unacknowledged value streams exceed the node's limit) is
+  unsubscribed with `REFUSED` reason 4, rather than slowing the publisher.
+- **Latest value only:** when a new value is published while an older value stream to the same subscriber is
+  not yet fully acknowledged, the node resets the older stream with code 3 (**superseded**). A slow link then
+  carries the newest reading, not a queue of old ones. This uses only stream resets (transport.md §3); code 3
+  joins the transport's codes 1 and 2.
+- **Deadline:** the value stream is sent as a message with that deadline (transport.md §3).
+- **Urgency:** the message's urgency. Urgent topics go before bulk data on the same session, and on the
+  lowest-RTT path when the session has two (multipath).
+- **Rate:** a subscriber asking for fewer values per second than offered gets every n-th value. With
+  "latest only", it gets the latest value at its own rate.
+- **Minimum path rate:** passed into the session handshake. A relay whose onward path is slower refuses at
+  connect, as for any session (routing.md).
+- **History and `from_seq`:** a new subscriber first gets up to `history` stored values, oldest first.
+
+## 8. Fan-out
+
+### 8.1 Unicast, the default
+
+Each subscriber has its own session, and the node sends each value on each one. This needs nothing beyond §6,
+and nobody but the publisher can produce a value a subscriber accepts. It suits a few subscribers or small
+values.
+
+### 8.2 Sealed values
+
+For many subscribers, a topic's catalog entry can set `seal` to 1. The publisher then encrypts each value
+once, under a **topic key**, and the same ciphertext goes to everyone:
+
+```text
+sealed = topic_id:varint ‖ epoch:varint ‖ seq:varint ‖ AEAD(key = topic_key[epoch],
+         nonce = n(seq), ad = catalog_hash ‖ topic_id ‖ epoch, stamp:i64 LE ‖ value)
+```
+
+- The AEAD and the nonce construction are the session's (README.md §2).
+- Topic keys are 32 random bytes. A node sends the current one in `SUBSCRIBED` and new ones in `TOPIC_KEY`,
+  always inside a session.
+- A new epoch starts when a subscriber's permission ends (§12), and at least every 2^32 values.
+
+Sealed values let three things deliver one ciphertext to many readers:
+
+- **Broadcast links.** On an interface where every node hears every frame (UDP multicast on a LAN, a CAN
+  bus, a LoRa or KISS channel), the publisher sends each sealed value once, to a group address derived from
+  the topic, and every subscriber on the link receives it.
+- **Repeaters** (§8.3) forward and store sealed values without being able to read them.
+- **The last value** a repeater keeps for a sleeping publisher is a sealed value, so it stays end-to-end
+  encrypted.
+
+**Who can forge.** Every holder of a topic key can produce sealed values that other subscribers accept. For
+that reason sealing is set per topic by the publisher, off by default. A topic whose values must come from the
+publisher alone sets `seal` to 2. Each sealed value then also carries an Ed25519 signature by the publisher's
+key over the sealed bytes. That costs about one signature per value, which suits slow topics (commands,
+configuration) and not 1 kHz streams.
+
+### 8.3 Repeaters
+
+A **repeater** is a graph node that subscribes to a topic on behalf of others and offers it again. It is a
+role, not a separate service:
+
+- A node becomes a repeater for a topic when it has a token allowing it (§12) and is configured to repeat it,
+  or, on a site, when the site record names it as the repeater for a graph node.
+- It forwards sealed values unchanged. For unsealed topics it can only forward on behalf of subscribers it
+  holds a session with, and it can read them; this is stated where it is configured.
+- It keeps the topic's history and last value, still sealed, for sleeping publishers. A microcontroller sends
+  each value once to its repeater, however many subscribers there are.
+- Subscribers find repeaters through the catalog's `repeated_by` entries and the site record, and pick by
+  path cost, as for any destination.
+
+The store-and-forward mailbox (#48) is the same mechanism with one recipient: a sealed message stored by a
+repeater until the recipient asks for it.
+
+## 9. The local path
+
+When a publisher and a subscriber are on the same machine, the node offers the session a **local path**,
+which it prefers over any network path. On Linux:
+
+- The publisher's node writes the encoded value into a shared memory buffer (`memfd_create`, sealed with
+  `F_SEAL_WRITE` once written) and passes the file descriptor to the subscriber's process over the daemon's
+  Unix socket (`SCM_RIGHTS`).
+- Only the value stream's header and the buffer's handle cross the session. The subscriber maps the buffer
+  read-only and reads the value in place.
+- Buffers return to the publisher's pool when every subscriber has released them.
+- There is no encryption on the local path, as for loopback. The daemon passes buffers only to subscribers
+  whose permissions (§12) allow the topic.
+
+**The API is the same either way.** A publisher borrows a buffer of the type's maximum size, fills it and
+publishes it. A subscriber gets a read-only view. On the local path that is zero-copy. On a network path the
+same buffer is encrypted and sent. An application doesn't choose the path; the node does, as it chooses
+between Ethernet and Wi-Fi.
+
+## 10. Services and actions
+
+**A service call** is a bidirectional stream to the node's `kin.graph` destination:
+- The request is `service_id:varint ‖ token (optional, §12) ‖ request value`. The stream's FIN ends the
+  request.
+- The reply is `status:u8 ‖ reply value`:
+  - `0`: ok;
+  - `1`: unknown service;
+  - `2`: not allowed;
+  - `3`: bad request;
+  - `4`: failed, followed by a UTF-8 reason instead of a value.
+
+With early data (handshake.md), a first call to a node takes one round trip.
+
+**An action** is a service plus a topic:
+- **The goal:** a call to the action's `service_id` with the goal value starts the task. The reply carries an
+  `action_id:u64 LE` and whether the goal was accepted.
+- **Feedback:** published on the action's feedback topic, each value prefixed with the `action_id`.
+  Subscribers filter on it.
+- **The result:** a second call, `result(action_id)`, waits for and returns it.
+- **Cancel:** `cancel(action_id)`.
+
+A call to an action's `service_id` carries an `op:u8` after the service ID: 0 goal, 1 result, 2 cancel. No
+other mechanism is specific to actions.
+
+## 11. Time
+
+A site names one `kin.time` service in its site record (§5). It is a service like any other (§10) whose reply
+is the server's time, `i64 LE` nanoseconds, plus its estimated error. Its authority comes from its key: a
+node trusts the time source its site record names, and no other.
+
+- A node estimates its offset to the time source with several calls, taking the reply with the lowest round
+  trip (as NTP does). It repeats this as needed to keep within the site's configured error, by default 1 ms.
+- `stamp` fields (§6, §3 `time`) are in site time. Values carry their sampling time, not their sending time.
+- A microcontroller with no clock of its own uses the time the home node signs into its announces (#46),
+  which is coarser (to the second). It marks its stamps as coarse in its catalog.
+
+The node does not change the system clock. Site time is the node's own estimate, exposed to applications
+through the API.
+
+## 12. Permissions
+
+Graph resources are capability-token resources (#46), named `<site or node>/<path>` with the patterns of §2:
+
+| Action | Allows |
+|---|---|
+| `pub` | publishing to a topic (for repeaters: offering it again) |
+| `sub` | subscribing, and receiving its topic keys |
+| `call` | calling a service |
+| `act` | sending goals to an action, and cancelling them |
+
+A subscriber presents its token in `SUBSCRIBE`, and a caller in its request. The node checks the token
+offline, one Ed25519 verification per link in the chain. Until #46 lands, a node uses an allow file of
+identities per node, like the other `kin` services, and the docs say so.
+
+## 13. Tools
+
+Everything in the graph is described by catalogs and type hashes, so the tools are generic:
+
+| Command | Does |
+|---|---|
+| `kin graph [SITE]` | Lists graph nodes, topics, services and actions, from announces, site records and catalogs |
+| `kin topic echo REF` | Prints decoded values (types from the catalog's schemas) |
+| `kin topic hz REF`, `kin topic bw REF` | Rate and bandwidth of a topic |
+| `kin topic pub REF VALUE` | Publishes a value written as text |
+| `kin call REF REQUEST` | Calls a service |
+| `kin action send REF GOAL` | Sends a goal and prints feedback and the result |
+| `kin bag record PATTERN...`, `kin bag play FILE` | Records values with their stamps, plays them back as a publisher |
+
+`kin.web` live pages (`--watch`) show a topic's latest values in a browser or in Retty, with no extra
+service.
+
+## 14. ROS 2 bridge
+
+A bridge program runs as a ROS 2 node and as a Kin graph node:
+
+- **Types:** it maps ROS types to Kin types through §3.4.
+- **Topics:** for each topic in its configuration it subscribes on one side and publishes on the other, in
+  either direction. It maps the delivery settings both ways:
+  - reliable ↔ every value;
+  - best effort with depth 1 ↔ latest only;
+  - deadline and lifespan ↔ the same.
+- **Services and actions:** these are bridged the same way.
+
+ROS 2 programs then reach Kin devices (microcontrollers on CAN, sensors on LoRa, other robots over the
+internet) with no change. A native ROS 2 middleware layer (`rmw_kin`) can come later, if the bridge is not
+enough.
+
+## 15. Microcontrollers
+
+A microcontroller graph node implements:
+
+- **Catalog and types:** a fixed catalog compiled into the firmware, with its hash computed at build time;
+  types from generated `no_std` code.
+- **Publishing:**
+  - the control stream: `CATALOG_GET`, `SUBSCRIBE`, `UNSUBSCRIBE`;
+  - unicast to a few subscribers (a compile-time limit), or one session to a repeater;
+  - "latest only" with a one-value buffer per topic.
+- **Sealing:** sealed values on broadcast links, which saves sending one copy per subscriber.
+- **Services:** calls served from fixed buffers.
+
+It doesn't implement repeaters, history beyond one value, the local path or `seal` 2 signatures at high
+rates. Each implementation step states its flash and RAM cost in its PR, as #46 and #47 require.
+
+## 16. Open questions
+
+- **Group addresses on broadcast links:** derive them from the topic, or let the publisher pick them per link.
+  CAN identifiers in particular are scarce.
+- **Topic key renewal:** how often a new epoch is needed when subscribers come and go on a busy topic.
+- **Value streams:** whether one stream per value is cheap enough on microcontrollers at high rates, or
+  whether small values should use DATAGRAM frames when the topic is "latest only" with no deadline.
+- **Schema evolution:** a hash change is a new type. Whether to define compatible extensions (fields added at
+  the end) is left until there are users.
+- **Time accuracy:** whether to use the link layer's timestamps (CAN, Ethernet hardware timestamps) to get
+  below the millisecond.
+
+## 17. Implementation issues
+
+Each step is an issue in the Kin repository and lands with its part of this page made exact (field numbers
+fixed, test vectors added):
+
+1. Typed messages: schema language, type hashes, encoding, generated Rust code, `.msg` import (§3)
+2. Catalogs, `kin.graph` discovery and sites as robots (§4, §5)
+3. Topics and delivery settings, including the superseded reset (§6, §7)
+4. Fan-out: sealed values, broadcast links, repeaters; replaces the broker of #47 (§8)
+5. The local path through shared memory (§9)
+6. Services and actions (§10)
+7. Site time (§11)
+8. Tools: `kin graph`, `kin topic`, `kin call`, `kin action`, `kin bag` (§13)
+9. ROS 2 bridge (§14)
+10. Firmware: a microcontroller graph node, with the joint-encoder board as the first one (§15)
+
+Permissions come from capability tokens (#46); the mailbox (#48) shares §8's sealed storage.

@@ -10,6 +10,7 @@ specification is meant to be enough to write a compatible implementation without
 | [`handshake.md`](../../../spec/handshake.md) | Noise IK and the hybrid suites (0, 1, 2, 3, 5, 7), key schedule, transcript, transport parameters, early data |
 | [`transport.md`](../../../spec/transport.md) | Data packets, packet number compression, the replay window, ACKs, streams, flow control, deadlines |
 | [`routing.md`](../../../spec/routing.md) | Addresses, announces, hash-chain tokens, path requests, relay labels, re-routes, areas |
+| [`graph.md`](../../../spec/graph.md) | The graph (design, not implemented yet): typed topics, delivery settings, fan-out, shared memory, services, actions, site time, tools, ROS 2 bridge |
 | [`names.md`](../../../spec/names.md) | Global names: label rules, grants, zone logs, root lists, resolution, phone numbers, emergency lookup, DNS through `kin tun` |
 
 ## Test vectors
