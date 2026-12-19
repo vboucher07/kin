@@ -203,7 +203,7 @@ fn read_range(s: &Stream, path: &Path, offset: u64, length: u64, cfg: &FilesCfg)
         });
     }
     let mut left = length.min(size - offset);
-    let mut buf = vec![0u8; CHUNK];
+    let mut buf = crate::transfer::PageBuf::new(CHUNK);
     while left > 0 && !stop.load(Ordering::Relaxed) {
         let want = buf.len().min(usize::try_from(left).unwrap_or(usize::MAX));
         let n = f.read(&mut buf[..want])?;

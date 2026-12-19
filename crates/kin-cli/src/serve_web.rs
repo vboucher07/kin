@@ -99,7 +99,7 @@ impl WebCfg {
         }
         let mut f = File::open(p)?;
         let mut st = Blake2s::new(32);
-        let mut buf = vec![0u8; CHUNK];
+        let mut buf = crate::transfer::PageBuf::new(CHUNK);
         loop {
             let n = f.read(&mut buf)?;
             if n == 0 {
@@ -364,7 +364,7 @@ fn serve_file(s: &Stream, cfg: &WebCfg, p: &Path, req: &Request) -> io::Result<(
     send(s, &r)?;
     file.seek(SeekFrom::Start(off))?;
     let mut left = len;
-    let mut buf = vec![0u8; CHUNK];
+    let mut buf = crate::transfer::PageBuf::new(CHUNK);
     while left > 0 {
         let n = file.read(&mut buf[..CHUNK.min(left as usize)])?;
         if n == 0 {
