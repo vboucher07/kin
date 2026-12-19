@@ -1,8 +1,8 @@
 # The Kin graph: topics, services, actions and time
 
-**Status: design, not implemented.** This page fixes the model and the formats before code is written. The
-field numbers and type codes may still change until the first implementation lands; after that they follow
-the rules in [README.md](README.md). The issues that implement it are listed in §17.
+**Status: design.** §3 (types) is implemented; the rest is not yet. This page fixes the model and the
+formats before code is written. Field numbers and type codes in a section may still change until that
+section is implemented; after that they follow the rules in [README.md](README.md). The issues that implement it are listed in §17.
 
 The graph is how a set of devices (a robot, a lab, a house full of sensors) exchange typed data: topics that
 publish values, services that answer requests, actions that run longer tasks, and a shared clock. It is meant
@@ -47,66 +47,135 @@ of segments, including none. `arm/*/angle` matches `arm/joint3/angle`.
 
 ## 3. Types
 
+Implemented: schemas, hashes and values in `kin_apps::types`, generated code on
+`kin_net::graph::codec`, and the `kin types` command. Test vectors are in
+[graph-vectors.txt](graph-vectors.txt), recomputed by `check.py`.
+
 ### 3.1 Schemas
 
 A message type is defined in a schema:
 
 ```text
+# A comment runs to the end of the line.
 type arm.JointState
+  const MODE_IDLE: u8 = 0
   stamp: time
   name: string<32>
   position: f32
-  velocity: f32
-  effort: f32
+  history: f32[<16]
+  pose: geo.Pose
 
-type camera.Image
-  stamp: time
-  width: u32
-  height: u32
-  encoding: string<16>
-  data: bytes<8388608>
+type geo.Pose
+  xyz: f64[3]
+  yaw: f32
 ```
 
-Field types:
+A type starts with `type NAME` at the start of a line; its members follow on indented lines (spaces or tabs).
+A schema may span several files; every type it uses must be defined in one of them.
+
+**Names.**
+- A type name is `package.Name`: one or more package segments, then the type's own name. It is at most
+  128 bytes long.
+  - A package segment: 1 to 64 bytes of `a`–`z`, `0`–`9` and `_`, starting with a letter.
+  - The type's own name: 1 to 64 ASCII letters and digits, starting with a capital.
+- A field name has the form of a package segment, except `self`, `super` and `crate`.
+- A constant name: 1 to 64 bytes of `A`–`Z`, `0`–`9` and `_`, starting with a letter.
+- A member name appears once per type; a type name once per schema.
+
+**Field types.**
 - **Scalars:** `bool u8 i8 u16 i16 u32 i32 u64 i64 f32 f64`.
 - **`time`:** an `i64` of nanoseconds in site time (§11).
-- **Bounded sequences:** `string<N>` (UTF-8), `bytes<N>` and `T[<N]`, each with a maximum length.
-- **Fixed arrays:** `T[N]`.
-- **Other named types**, which must be defined.
+- **`string<N>`, `bytes<N>`:** at most `N` bytes. A `string` holds UTF-8.
+- **`T[<N]`:** a sequence of at most `N` elements.
+- **`T[N]`:** exactly `N` elements.
+- **Other types**, by name.
+- `T` above is any of these except an array or sequence: an array of arrays needs a named type in between.
 
-Every sequence has a bound, so a receiver knows the largest message of a type before decoding it, and a
-microcontroller can size its buffers at compile time.
+Bounds are written in decimal with no leading zeros: from 1 to 2^32 − 1 for strings, byte strings and
+sequences, and from 1 to 65 535 for fixed arrays. Every sequence has a bound, so a receiver knows the largest
+message of a type before decoding it, and a microcontroller can size its buffers at compile time.
+
+**Constants.** A constant has the form `const NAME: TYPE = VALUE`.
+- Its type is an integer type or `bool`.
+- Its value is a decimal integer in that type's range (no leading zeros, no `+`), or `true` or `false`.
+- Constants are part of the type's hash, but not of its values.
+
+A schema is refused if:
+- it has more than 1024 types, or a type has more than 4096 members;
+- types nest more than 32 deep (a type with only scalar fields has depth 1);
+- a type has no fields;
+- a type contains itself, directly or through other types;
+- it names a type it doesn't define;
+- any of the rules above is broken.
 
 ### 3.2 Type hash
 
-A type's identity is the hash of its canonical form: `type_hash = BLAKE2s("kin/type/1" ‖ canonical)[..16]`.
-The canonical form is the schema of the type and of every type it uses, depth first, with:
-- names and fields in definition order;
-- single spaces and no comments;
-- one `\n` per line.
+A type's identity is the hash of its canonical form:
 
-Two schemas that describe the same layout under different names are different types. Changing a type means a
-new hash. A subscriber learns about the change when the catalog's type hash stops matching, never by
+```text
+type_hash = BLAKE2s("kin/type/1" ‖ canonical)[..16]
+```
+
+The canonical form is UTF-8 text listing the type and every type it uses:
+- **Order:** the type itself first, then each type its fields name, depth first in field order, each type
+  once (where it is first reached).
+- **Each type:** `type NAME\n`, then one line per member in the order written:
+  - a field: `  NAME: TYPE\n`;
+  - a constant: `  const NAME: TYPE = VALUE\n`.
+
+  Members are indented by two spaces, and there is a single space after each `:` and around `=`.
+- **Field types** are written as in §3.1, without spaces.
+- **Constant values:** integers in decimal, `bool` as `true` or `false`.
+- Comments and blank lines are left out.
+
+For the schema above, the canonical form of `geo.Pose` is `type geo.Pose\n  xyz: f64[3]\n  yaw: f32\n`.
+
+Two schemas that describe the same layout under different names are different types. Changing a type means
+a new hash. A subscriber learns about the change when the catalog's type hash stops matching, never by
 decoding garbage.
 
 ### 3.3 Encoding
 
-A value is encoded in field order:
-- scalars little-endian at their natural size, with no padding;
-- `bool` as one byte, 0 or 1;
-- a sequence as `len:varint` (wire.md §2) followed by its elements;
-- fixed arrays with no length.
+A value is encoded field by field, in order, with no padding:
+- **Integers and floats:** little-endian at their natural size. `time` is encoded like `i64`.
+- **`bool`:** one byte, 0 or 1.
+- **`string<N>`, `bytes<N>` and `T[<N]`:** `len:varint` (wire.md §2), then that many bytes or elements.
+- **`T[N]`:** its `N` elements, with no length.
+- **A field of another type:** that type's encoding, inline.
 
-A decoder refuses a length over the bound and any trailing bytes.
+A decoder refuses:
+- a length over the bound;
+- a `bool` other than 0 or 1;
+- a `string` that isn't UTF-8;
+- input that ends inside a field;
+- any trailing bytes.
 
 Large payloads (images, point clouds) are `bytes<N>` at the end of a type, so a reader can use them where they
-lie in the received buffer or in shared memory (§9) without copying.
+lie in the received buffer or in shared memory (§9) without copying. Generated code does this for every
+string, byte string and sequence.
 
 ### 3.4 ROS message files
 
-The tool that generates code also reads ROS `.msg` files. ROS types without bounds get the bound given on the
-command line (`--max-string`, `--max-sequence`), and the bound is part of the type hash. The ROS 2 bridge
-(§14) uses this, so a ROS type and its Kin type correspond one to one.
+`kin types ros` reads ROS 2 `.msg` files and writes a Kin schema with one type per ROS type, with the same
+fields in the same order.
+
+| ROS | Kin |
+|---|---|
+| `bool`, `byte`, `char` | `bool`, `u8`, `u8` |
+| `int8` … `uint64`, `float32`, `float64` | `i8` … `u64`, `f32`, `f64` |
+| `string`, `string<=N` | `string<S>`, `string<N>` |
+| `T[N]`, `T[<=N]`, `T[]` | `T[N]`, `T[<N]`, `T[<Q]` |
+| `uint8` or `byte` sequences | `bytes<…>`: the same encoding, read in place |
+| `pkg/Type`, `Type`, `Header` | `pkg.Type`, `<own package>.Type`, `std_msgs.Header` |
+| `builtin_interfaces/Time`, `Duration` | the types of the same name: `sec: i32`, `nanosec: u32` |
+
+- **Bounds:** `S` and `Q` are the bounds given on the command line (`--max-string`, default 256;
+  `--max-sequence`, default 1024). They are part of the type hash.
+- **Defaults and constants:** defaults are ignored. Constants of integer and `bool` types are kept, others are
+  dropped with a warning.
+- **Refused:** `wstring`.
+
+The ROS 2 bridge (§14) uses the same mapping, so a ROS type and its Kin type correspond one to one.
 
 ## 4. Graph nodes and catalogs
 

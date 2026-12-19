@@ -10,6 +10,8 @@
 //! - [`pipe`]: Live stream framing (18-byte message header, playout buffer, clock-offset
 //!   estimator, and jitter/drop statistics).
 //! - [`socks5`]: SOCKS5 proxy handshake for `.kin` addresses and optional exit forwarding.
+//! - [`types`]: Message type schemas for the graph: canonical form, type hash, values,
+//!   ROS `.msg` import and Rust code generation.
 //! - [`ts`]: MPEG-TS splitter (mapping video frames to deadline-bounded Kin messages).
 //! - [`web`]: Native `kin://` URLs, `kin.web` protocol framing, RWP document/theme compiler,
 //!   live reactive patches, site records, and DNS `_kin` TXT / `AAAA` codecs.
@@ -23,6 +25,7 @@ pub mod forward;
 pub mod pipe;
 pub mod socks5;
 pub mod ts;
+pub mod types;
 pub mod web;
 pub mod zone;
 

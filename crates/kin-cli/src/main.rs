@@ -46,6 +46,7 @@
 //!                                            to the web app at HOST:PORT (see `http.rs`; default-deny
 //!                                            allow file ~/.config/kin/http_allow, or --open)
 //! kin site new|sign|show|txt ...             site keys and signed site records (`site.rs`)
+//! kin types check|canonical|gen|decode|ros   graph message type schemas (`types.rs`)
 //! kin zone ... / resolve / dial / emergency   global names: registries, root list (`zone.rs`)
 //! rtr serve-web --dir DIR [--allow-file PATH] [--open] [--site RECORD]
 //!                                            serve `kin.web` from a `web build` output (`serve_web.rs`)
@@ -125,6 +126,7 @@ mod socks;
 mod transfer;
 mod tun;
 mod tun_dns;
+mod types;
 mod web;
 mod zone;
 
@@ -164,6 +166,7 @@ commands:
   emergency   (who answers calls for help here: the town this area names, or one remembered)
   link <SOCKET>   (join stdin/stdout to a stream interface's listen= socket: the far end of `iface NAME stream -- ssh HOST kin link SOCKET`)
   dump <FILE.pcap> [--udp-port P] [--label-len N] [--hex] [--max N]   (decode the Kin packets in a capture)
+  types check|canonical|gen|decode <SCHEMA>... | types ros <PATH>...   (graph message types)
   tun [--dev kin0] [--mtu 1280] [--idle 120] [--no-setup] [--no-dns] [--dns-port N] [--no-offload] | tun addr [ADDRESS]   (IPv6 over Kin TUN on Linux)
   serve-web --dir DIR [--allow-file PATH] [--open] [--site RECORD] [--zone ZONEDIR]   (pages built by `web build`, at kin://<node>/)
   fetch <kin://node/path> [--out FILE] [--aliases PATH] [--watch] [--event NAME[=VALUE]]...
@@ -338,6 +341,8 @@ fn parse_args() -> Result<Opts> {
             | "--zone"
             | "--scripts"
             | "--every"
+            | "--max-string"
+            | "--max-sequence"
             | "--code" => {
                 let v = val(&a)?;
                 o.args.push(a);
@@ -507,6 +512,7 @@ fn main() -> ExitCode {
             ["dht", rest @ ..] => area::dht(&o, rest),
             ["tun", rest @ ..] => tun::run(&o, rest),
             ["dump", rest @ ..] => dump::run(rest),
+            ["types", rest @ ..] => types::run(rest),
             ["link", path] => link(path),
             ["bench", "listen"] => bench::listen(&o),
             ["bench", "send", addr, bytes] => {

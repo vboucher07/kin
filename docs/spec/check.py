@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """A second implementation of the classical parts of the Kin spec (docs/spec/), written from the
-spec's text, checked against vectors.txt. Standard library only: its own X25519, Ed25519 and
+spec's text, checked against vectors.txt and graph-vectors.txt. Standard library only: its own X25519, Ed25519 and
 ChaCha20-Poly1305 (slow and not constant time: for checking, never for real keys).
 
     python3 -I docs/spec/check.py      # exits 1 on the first mismatch
@@ -359,5 +359,42 @@ def cobs(data):
 
 pkt = bytes.fromhex("010002000003")
 check("serial.frame", cobs(pkt + struct.pack("<H", crc16(pkt))) + b"\0")
+
+# ---- Graph types (graph.md §3; graph-vectors.txt) -----------------------------------------------
+
+VECTORS.update(
+    line.split(" = ", 1)
+    for line in open(os.path.join(HERE, "graph-vectors.txt")).read().splitlines()
+    if line and not line.startswith("#")
+)
+
+# Canonical forms written out from §3.2: the type, then each type it uses, depth first.
+JOINT = (
+    "type arm.JointState\n  stamp: time\n  name: string<32>\n  position: f32\n"
+    "  velocity: f32\n  effort: f32\n"
+)
+SCAN = (
+    "type test.Scan\n  const MODE_FAST: u8 = 2\n  ok: bool\n  id: i16\n  ranges: f32[<4]\n"
+    "  raw: bytes<8>\n  origin: test.Point[2]\ntype test.Point\n  x: f64\n  y: f64\n"
+)
+for name, canon in [("arm.JointState", JOINT), ("test.Scan", SCAN)]:
+    check(f"type.{name}.canonical", canon.encode())
+    check(f"type.{name}.hash", blake2s(b"kin/type/1", canon.encode())[:16])
+
+
+def seq(items):  # §3.3: len:varint, then the elements
+    return varint(len(items)) + b"".join(items)
+
+
+check(
+    "value.arm.JointState",
+    struct.pack("<q", 1765400000000000000) + seq([bytes([c]) for c in b"joint3"])
+    + struct.pack("<fff", 1.5, -0.25, 0.0),
+)
+check(
+    "value.test.Scan",
+    b"\x01" + struct.pack("<h", -300) + seq([struct.pack("<f", 1.0), struct.pack("<f", 2.5)])
+    + seq([b"\xde", b"\xad"]) + struct.pack("<dddd", 0.5, -1.0, 2.0, 0.0),
+)
 
 print(f"{checked} vectors recomputed from the spec")

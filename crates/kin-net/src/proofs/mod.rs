@@ -6,6 +6,7 @@ mod area;
 mod dht;
 mod frame;
 mod fw;
+mod graph;
 mod packet;
 #[cfg(feature = "alloc")]
 mod pqrec;

@@ -1,0 +1,21 @@
+# Schema for the generated-code test (tests/types_gen.rs).
+type arm.JointState
+  const MODE_IDLE: u8 = 0
+  const ENABLED: bool = true
+  stamp: time
+  name: string<32>
+  position: f32
+  history: f32[<16]
+  pose: geo.Pose
+  type: u8
+  flags: bool[40]
+  blob: bytes<64>
+  tags: arm.Tag[<4]
+
+type arm.Tag
+  key: string<8>
+  value: i32
+
+type geo.Pose
+  xyz: f64[3]
+  yaw: f32

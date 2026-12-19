@@ -12,6 +12,7 @@ categories = ["network-programming"]
 
 [dependencies]
 kin-crypto = { workspace = true }
+kin-net = { workspace = true, features = ["std"] }
 unicode-normalization = "0.1.26"
 unicode-script = "0.5.9"
 unicode-security = "0.1.3"
