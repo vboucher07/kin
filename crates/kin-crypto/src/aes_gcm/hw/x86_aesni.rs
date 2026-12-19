@@ -20,7 +20,7 @@ use core::fmt;
 use crate::aead::AeadError;
 use crate::util::{ct_eq, zeroize};
 
-use super::super::{KEY_LEN, NONCE_LEN, TAG_LEN};
+use super::super::{KEY_LEN, NONCE_LEN, OpenPacket, SealPacket, TAG_LEN};
 
 /// Pre-expanded AES-NI + PCLMULQDQ key state (496 bytes).
 pub(crate) struct AesNiKey {
@@ -480,6 +480,27 @@ fn aes_ctr_8_stitched_ghash(
     (s, y_next)
 }
 
+/// Encrypts `1..=8` 128-bit blocks in parallel using XMM AES-NI lanes.
+#[inline]
+#[target_feature(enable = "aes")]
+fn aes_encrypt_up_to_8(rk: &[__m128i; 15], blocks: &[__m128i; 8], n: usize) -> [__m128i; 8] {
+    debug_assert!((1..=8).contains(&n));
+    let mut s = *blocks;
+    for slot in s.iter_mut().take(n) {
+        *slot = _mm_xor_si128(*slot, rk[0]);
+    }
+    for &k in &rk[1..14] {
+        for slot in s.iter_mut().take(n) {
+            *slot = _mm_aesenc_si128(*slot, k);
+        }
+    }
+    let last = rk[14];
+    for slot in s.iter_mut().take(n) {
+        *slot = _mm_aesenclast_si128(*slot, last);
+    }
+    s
+}
+
 /// Runs 8-block pipelined AES-256-CTR over `buf` starting at counter `2`.
 #[target_feature(enable = "aes,ssse3")]
 fn ctr_xor_ni(rk: &[__m128i; 15], nonce: &[u8; NONCE_LEN], buf: &mut [u8]) {
@@ -495,23 +516,36 @@ fn ctr_xor_ni(rk: &[__m128i; 15], nonce: &[u8; NONCE_LEN], buf: &mut [u8]) {
         }
     }
 
-    let (full, tail) = rem.as_chunks_mut::<16>();
-    for dst in full {
-        let blk = _mm_shuffle_epi8(ctr, ctr_bswap);
-        ctr = _mm_add_epi32(ctr, one);
-        let ks = aes_encrypt_block(rk, blk);
-        store16(dst, _mm_xor_si128(load16(dst), ks));
-    }
-    if !tail.is_empty() {
-        let blk = _mm_shuffle_epi8(ctr, ctr_bswap);
-        let ks = aes_encrypt_block(rk, blk);
-        let mut ks_bytes = [0u8; 16];
-        store16(&mut ks_bytes, ks);
-        for (d, s) in tail.iter_mut().zip(ks_bytes.iter()) {
-            *d ^= *s;
+    if !rem.is_empty() {
+        let n_blks = rem.len().div_ceil(16);
+        let mut blks = [_mm_setzero_si128(); 8];
+        for b in blks.iter_mut().take(n_blks) {
+            *b = _mm_shuffle_epi8(ctr, ctr_bswap);
+            ctr = _mm_add_epi32(ctr, one);
         }
-        zeroize(&mut ks_bytes);
+        let ks = aes_encrypt_up_to_8(rk, &blks, n_blks);
+        let (full, tail) = rem.as_chunks_mut::<16>();
+        for (dst, &k) in full.iter_mut().zip(ks.iter()) {
+            store16(dst, _mm_xor_si128(load16(dst), k));
+        }
+        if !tail.is_empty() {
+            let mut ks_bytes = [0u8; 16];
+            store16(&mut ks_bytes, ks[full.len()]);
+            for (d, s) in tail.iter_mut().zip(ks_bytes.iter()) {
+                *d ^= *s;
+            }
+            zeroize(&mut ks_bytes);
+        }
     }
+}
+
+#[inline]
+#[target_feature(enable = "sse2")]
+fn j0_block_ni(nonce: &[u8; NONCE_LEN]) -> __m128i {
+    let mut j0 = [0u8; 16];
+    j0[..NONCE_LEN].copy_from_slice(nonce);
+    j0[15] = 1;
+    load16(&j0)
 }
 
 impl AesNiKey {
@@ -522,19 +556,20 @@ impl AesNiKey {
         Self { rk, h_pow, h_xor }
     }
 
+    #[inline]
     #[target_feature(enable = "aes,pclmulqdq,ssse3")]
-    pub(crate) fn seal_in_place(
+    fn seal_one_with_ej0(
         &self,
         nonce: &[u8; NONCE_LEN],
         aad: &[u8],
         buf: &mut [u8],
+        e_j0: __m128i,
     ) -> [u8; TAG_LEN] {
         let bswap = bswap_mask();
         let ctr_bswap = ctr_bswap_mask();
         let poly = ghash_poly();
         let one = _mm_set_epi32(1, 0, 0, 0);
 
-        let e_j0 = tag_mask(&self.rk, nonce);
         let mut y = ghash_absorb_slice(_mm_setzero_si128(), aad, &self.h_pow, &self.h_xor);
 
         let mut ctr = init_ctr(nonce, 2);
@@ -576,38 +611,65 @@ impl AesNiKey {
             y = ghash_absorb_n(y, &prev, &self.h_pow, &self.h_xor, poly);
         }
 
-        // Remaining < 128 bytes: encrypt and absorb in a single aggregated GHASH reduction.
-        let (full, tail) = rem.as_chunks_mut::<16>();
-        let mut rem_ct = [_mm_setzero_si128(); 8];
-        let mut n = 0;
-        for dst in full {
-            let blk = _mm_shuffle_epi8(ctr, ctr_bswap);
-            ctr = _mm_add_epi32(ctr, one);
-            let ks = aes_encrypt_block(&self.rk, blk);
-            let ct = _mm_xor_si128(load16(dst), ks);
-            store16(dst, ct);
-            rem_ct[n] = _mm_shuffle_epi8(ct, bswap);
-            n += 1;
-        }
-        if !tail.is_empty() {
-            let blk = _mm_shuffle_epi8(ctr, ctr_bswap);
-            let ks = aes_encrypt_block(&self.rk, blk);
-            let mut ks_bytes = [0u8; 16];
-            store16(&mut ks_bytes, ks);
-            let mut padded = [0u8; 16];
-            for (i, d) in tail.iter_mut().enumerate() {
-                *d ^= ks_bytes[i];
-                padded[i] = *d;
+        // Remaining < 128 bytes: encrypt in parallel and absorb in one aggregated GHASH.
+        if !rem.is_empty() {
+            let n_blks = rem.len().div_ceil(16);
+            let mut blks = [_mm_setzero_si128(); 8];
+            for b in blks.iter_mut().take(n_blks) {
+                *b = _mm_shuffle_epi8(ctr, ctr_bswap);
+                ctr = _mm_add_epi32(ctr, one);
             }
-            zeroize(&mut ks_bytes);
-            rem_ct[n] = _mm_shuffle_epi8(load16(&padded), bswap);
-            n += 1;
-        }
-        if n > 0 {
+            let ks = aes_encrypt_up_to_8(&self.rk, &blks, n_blks);
+            let (full, tail) = rem.as_chunks_mut::<16>();
+            let mut rem_ct = [_mm_setzero_si128(); 8];
+            let mut n = 0;
+            for (dst, &k) in full.iter_mut().zip(ks.iter()) {
+                let ct = _mm_xor_si128(load16(dst), k);
+                store16(dst, ct);
+                rem_ct[n] = _mm_shuffle_epi8(ct, bswap);
+                n += 1;
+            }
+            if !tail.is_empty() {
+                let mut ks_bytes = [0u8; 16];
+                store16(&mut ks_bytes, ks[n]);
+                let mut padded = [0u8; 16];
+                for (i, d) in tail.iter_mut().enumerate() {
+                    *d ^= ks_bytes[i];
+                    padded[i] = *d;
+                }
+                zeroize(&mut ks_bytes);
+                rem_ct[n] = _mm_shuffle_epi8(load16(&padded), bswap);
+                n += 1;
+            }
             y = ghash_absorb_n(y, &rem_ct[..n], &self.h_pow, &self.h_xor, poly);
         }
 
         finalize_tag(y, aad.len(), ct_len, self.h_pow[0], self.h_xor[0], e_j0)
+    }
+
+    #[target_feature(enable = "aes,pclmulqdq,ssse3")]
+    pub(crate) fn seal_in_place(
+        &self,
+        nonce: &[u8; NONCE_LEN],
+        aad: &[u8],
+        buf: &mut [u8],
+    ) -> [u8; TAG_LEN] {
+        let e_j0 = tag_mask(&self.rk, nonce);
+        self.seal_one_with_ej0(nonce, aad, buf, e_j0)
+    }
+
+    #[target_feature(enable = "aes,pclmulqdq,ssse3")]
+    pub(crate) fn seal_batch(&self, packets: &mut [SealPacket<'_>]) {
+        for group in packets.chunks_mut(8) {
+            let mut j0s = [_mm_setzero_si128(); 8];
+            for (dst, pkt) in j0s.iter_mut().zip(group.iter()) {
+                *dst = j0_block_ni(&pkt.nonce);
+            }
+            let e_j0s = aes_encrypt_up_to_8(&self.rk, &j0s, group.len());
+            for (pkt, &e_j0) in group.iter_mut().zip(e_j0s.iter()) {
+                pkt.tag = self.seal_one_with_ej0(&pkt.nonce, pkt.aad, pkt.buf, e_j0);
+            }
+        }
     }
 
     #[target_feature(enable = "aes,pclmulqdq,ssse3")]
@@ -631,5 +693,120 @@ impl AesNiKey {
         }
         ctr_xor_ni(&self.rk, nonce, buf);
         Ok(())
+    }
+
+    #[target_feature(enable = "aes,pclmulqdq,ssse3")]
+    pub(crate) fn open_batch(&self, packets: &mut [OpenPacket<'_>]) {
+        let bswap = bswap_mask();
+        let ctr_bswap = ctr_bswap_mask();
+        let poly = ghash_poly();
+        let one = _mm_set_epi32(1, 0, 0, 0);
+        let mut e_j0s = [_mm_setzero_si128(); 8];
+        let mut prev_ok: Option<usize> = None;
+
+        for i in 0..packets.len() {
+            if (i & 7) == 0 {
+                let end = (i + 8).min(packets.len());
+                let mut j0s = [_mm_setzero_si128(); 8];
+                for (dst, pkt) in j0s.iter_mut().zip(&packets[i..end]) {
+                    *dst = j0_block_ni(&pkt.nonce);
+                }
+                e_j0s = aes_encrypt_up_to_8(&self.rk, &j0s, end - i);
+            }
+            let e_j0 = e_j0s[i & 7];
+            let y_aad = ghash_absorb_slice(
+                _mm_setzero_si128(),
+                packets[i].aad,
+                &self.h_pow,
+                &self.h_xor,
+            );
+            let y = if let Some(p_idx) = prev_ok.take() {
+                let (left, right) = packets.split_at_mut(i);
+                let prev = &mut left[p_idx];
+                let cur = &right[0];
+                let mut ctr = init_ctr(&prev.nonce, 2);
+                let (prev_128, prev_rem) = prev.buf.as_chunks_mut::<128>();
+                let (cur_128, cur_rem) = cur.buf.as_chunks::<128>();
+                let paired = prev_128.len().min(cur_128.len());
+                let mut cur_y = y_aad;
+                for (p_chunk, c_chunk) in prev_128[..paired].iter_mut().zip(&cur_128[..paired]) {
+                    let raw = c_chunk.as_chunks::<16>().0;
+                    let mut blks = [_mm_setzero_si128(); 8];
+                    for (dst, src) in blks.iter_mut().zip(raw) {
+                        *dst = _mm_shuffle_epi8(load16(src), bswap);
+                    }
+                    let (ks, y_next) = aes_ctr_8_stitched_ghash(
+                        self, &mut ctr, ctr_bswap, one, cur_y, &blks, poly,
+                    );
+                    cur_y = y_next;
+                    for (dst, &k) in p_chunk.as_chunks_mut::<16>().0.iter_mut().zip(ks.iter()) {
+                        store16(dst, _mm_xor_si128(load16(dst), k));
+                    }
+                }
+                for p_chunk in &mut prev_128[paired..] {
+                    let ks = aes_ctr_8blocks(&self.rk, &mut ctr, ctr_bswap, one);
+                    for (dst, &k) in p_chunk.as_chunks_mut::<16>().0.iter_mut().zip(ks.iter()) {
+                        store16(dst, _mm_xor_si128(load16(dst), k));
+                    }
+                }
+                if !prev_rem.is_empty() {
+                    let n_blks = prev_rem.len().div_ceil(16);
+                    let mut blks = [_mm_setzero_si128(); 8];
+                    for b in blks.iter_mut().take(n_blks) {
+                        *b = _mm_shuffle_epi8(ctr, ctr_bswap);
+                        ctr = _mm_add_epi32(ctr, one);
+                    }
+                    let ks = aes_encrypt_up_to_8(&self.rk, &blks, n_blks);
+                    let (full, tail) = prev_rem.as_chunks_mut::<16>();
+                    for (dst, &k) in full.iter_mut().zip(ks.iter()) {
+                        store16(dst, _mm_xor_si128(load16(dst), k));
+                    }
+                    if !tail.is_empty() {
+                        let mut ks_bytes = [0u8; 16];
+                        store16(&mut ks_bytes, ks[full.len()]);
+                        for (d, s) in tail.iter_mut().zip(ks_bytes.iter()) {
+                            *d ^= *s;
+                        }
+                        zeroize(&mut ks_bytes);
+                    }
+                }
+                for c_chunk in &cur_128[paired..] {
+                    let raw = c_chunk.as_chunks::<16>().0;
+                    let mut blks = [_mm_setzero_si128(); 8];
+                    for (dst, src) in blks.iter_mut().zip(raw) {
+                        *dst = _mm_shuffle_epi8(load16(src), bswap);
+                    }
+                    cur_y = ghash_absorb_n(cur_y, &blks, &self.h_pow, &self.h_xor, poly);
+                }
+                if !cur_rem.is_empty() {
+                    cur_y = ghash_absorb_slice(cur_y, cur_rem, &self.h_pow, &self.h_xor);
+                }
+                cur_y
+            } else {
+                ghash_absorb_slice(y_aad, packets[i].buf, &self.h_pow, &self.h_xor)
+            };
+            let mut expected = finalize_tag(
+                y,
+                packets[i].aad.len(),
+                packets[i].buf.len(),
+                self.h_pow[0],
+                self.h_xor[0],
+                e_j0,
+            );
+            let ok = ct_eq(&expected, &packets[i].tag);
+            zeroize(&mut expected);
+            if !ok {
+                zeroize(packets[i].buf);
+                packets[i].ok = false;
+            } else {
+                packets[i].ok = true;
+                prev_ok = Some(i);
+            }
+        }
+
+        if let Some(p_idx) = prev_ok {
+            let prev = &mut packets[p_idx];
+            ctr_xor_ni(&self.rk, &prev.nonce, prev.buf);
+        }
     }
 }

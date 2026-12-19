@@ -8109,6 +8109,25 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
         if trial {
             s.alias = Some(label);
         }
+        self.deliver_opened_data(now, iface, peer, i, len, pn, &data[range], defer_finish)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn deliver_opened_data(
+        &mut self,
+        now: Instant,
+        iface: IfaceId,
+        peer: PeerId,
+        i: usize,
+        len: usize,
+        pn: u64,
+        frames: &[u8],
+        defer_finish: bool,
+    ) -> Option<(usize, LinkId)> {
+        let s = self.slots[i].as_mut()?;
+        let Phase::Established(session) = &mut s.phase else {
+            return None;
+        };
         s.last_recv = now;
         if let Some(x) = s
             .extra
@@ -8164,10 +8183,9 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
         }
         let _ = if defer_finish {
             s.transport
-                .handle_frames_batched(now, pn, FrameIter::new(&data[range]))
+                .handle_frames_batched(now, pn, FrameIter::new(frames))
         } else {
-            s.transport
-                .handle_frames(now, pn, FrameIter::new(&data[range]))
+            s.transport.handle_frames(now, pn, FrameIter::new(frames))
         };
         if !defer_finish && let Some(a) = s.transport.largest_acked() {
             session.on_acked(a);
@@ -9867,6 +9885,160 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
         self.flush_touched();
         self.last_slot = None;
         self.node.dispatch(self.now, iface, peer, data, false);
+    }
+
+    /// Processes a burst of unopened packets at ascending non-overlapping `(start, len)` spans in
+    /// `buf`, all received from `(iface, peer)`. Contiguous runs addressed to the same established
+    /// session are authenticated and decrypted in one batched AEAD call before their frames are
+    /// delivered into the transport.
+    pub fn handle_data_spans(
+        &mut self,
+        iface: IfaceId,
+        peer: PeerId,
+        buf: &mut [u8],
+        spans: &[(usize, usize)],
+    ) {
+        if spans.is_empty() {
+            return;
+        }
+        if spans.len() == 1 {
+            let (start, len) = spans[0];
+            self.handle_packet(iface, peer, &mut buf[start..start + len]);
+            return;
+        }
+        let total_bytes: usize = spans.iter().map(|&(_, len)| len).sum();
+        self.note_heard(iface, peer, total_bytes);
+        let link_len = self.node.cfg.link_id_len;
+        let mut idx = 0;
+        while idx < spans.len() {
+            let (start0, len0) = spans[idx];
+            let first = &buf[start0..start0 + len0];
+            let is_data = len0 > link_len
+                && peek_type(first).is_ok_and(|t| t.packet_type == PacketType::Data);
+            let slot_idx = if is_data {
+                let hint = self.last_slot.and_then(|(s_idx, link)| {
+                    (&first[1..1 + link_len] == link.as_bytes()).then_some(s_idx)
+                });
+                hint.filter(|&s_idx| {
+                    self.node.slots[s_idx].as_ref().is_some_and(|s| {
+                        s.closed.is_none()
+                            && matches!(s.phase, Phase::Established(_))
+                            && s.local_link_id.as_bytes() == &first[1..1 + link_len]
+                    })
+                })
+                .or_else(|| self.node.find_link(first, false))
+            } else {
+                None
+            };
+            let Some(i) = slot_idx else {
+                if is_data {
+                    match self.node.on_data_inner(
+                        self.now,
+                        iface,
+                        peer,
+                        &mut buf[start0..start0 + len0],
+                        None,
+                        None,
+                        true,
+                    ) {
+                        Some((s_idx, link)) => {
+                            self.last_slot = Some((s_idx, link));
+                            self.record_touched(s_idx);
+                        }
+                        None => self.node.stats.packets_dropped += 1,
+                    }
+                } else {
+                    self.flush_touched();
+                    self.last_slot = None;
+                    self.node.dispatch(
+                        self.now,
+                        iface,
+                        peer,
+                        &mut buf[start0..start0 + len0],
+                        false,
+                    );
+                }
+                idx += 1;
+                continue;
+            };
+            let Some(link) = self.node.slots[i].as_ref().map(|s| s.local_link_id) else {
+                idx += 1;
+                continue;
+            };
+            // Gather a contiguous run of data packets with the same link ID (up to 32).
+            let mut end = idx + 1;
+            while end < spans.len() && end - idx < 32 {
+                let (st, ln) = spans[end];
+                if ln <= link_len
+                    || ((buf[st] >> 3) & 7) != 0
+                    || &buf[st + 1..st + 1 + link_len] != link.as_bytes()
+                {
+                    break;
+                }
+                end += 1;
+            }
+            let run = &spans[idx..end];
+            if run.len() == 1 {
+                match self.node.on_data_inner(
+                    self.now,
+                    iface,
+                    peer,
+                    &mut buf[start0..start0 + len0],
+                    None,
+                    Some(i),
+                    true,
+                ) {
+                    Some((s_idx, l)) => {
+                        self.last_slot = Some((s_idx, l));
+                        self.record_touched(s_idx);
+                    }
+                    None => self.node.stats.packets_dropped += 1,
+                }
+                idx = end;
+                continue;
+            }
+            let mut results: [Result<(u64, core::ops::Range<usize>), crate::session::Error>; 32] =
+                [const { Err(crate::session::Error::Decrypt) }; 32];
+            if let Some(s) = self.node.slots[i].as_mut()
+                && let Phase::Established(session) = &mut s.phase
+            {
+                session.open_batch_in_place(buf, run, &mut results[..run.len()]);
+            } else {
+                for &(st, ln) in run {
+                    self.flush_touched();
+                    self.last_slot = None;
+                    self.node
+                        .dispatch(self.now, iface, peer, &mut buf[st..st + ln], false);
+                }
+                idx = end;
+                continue;
+            }
+            self.last_slot = Some((i, link));
+            self.record_touched(i);
+            for (&(st, ln), res) in run.iter().zip(&results[..run.len()]) {
+                let Ok((pn, range)) = res else {
+                    self.node.stats.packets_dropped += 1;
+                    continue;
+                };
+                if self
+                    .node
+                    .deliver_opened_data(
+                        self.now,
+                        iface,
+                        peer,
+                        i,
+                        ln,
+                        *pn,
+                        &buf[st + range.start..st + range.end],
+                        true,
+                    )
+                    .is_none()
+                {
+                    self.node.stats.packets_dropped += 1;
+                }
+            }
+            idx = end;
+        }
     }
 
     /// Processes one already-opened data packet inside this batch (equivalent to

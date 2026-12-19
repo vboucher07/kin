@@ -33,7 +33,7 @@ use kin_crypto::aead::{noise_nonce, open_in_place, seal_in_place};
     target_arch = "x86_64",
     all(target_arch = "aarch64", target_endian = "little")
 ))]
-use kin_crypto::aes_gcm::Aes256Gcm;
+use kin_crypto::aes_gcm::{Aes256Gcm, OpenIntoPacket, OpenPacket, SealPacket};
 use kin_crypto::util::{ct_eq, zeroize};
 
 /// Packet numbers must stay below this (RFC 9000's bound, which the reconstruction relies on).
@@ -326,6 +326,86 @@ impl SealJob {
         };
         tag_out.copy_from_slice(&tag);
     }
+
+    /// Encrypts a list of `(offset, len, SealJob)` packets inside `buf`. Contiguous runs sharing
+    /// the same AES-256-GCM key with ascending non-overlapping offsets are sealed in one batched
+    /// AEAD call without heap allocation; all other entries fall back to [`Self::seal`].
+    pub fn seal_spans(buf: &mut [u8], items: &[(usize, usize, SealJob)]) {
+        #[cfg(any(
+            target_arch = "x86_64",
+            all(target_arch = "aarch64", target_endian = "little")
+        ))]
+        {
+            const CHUNK: usize = 32;
+            let mut i = 0;
+            while i < items.len() {
+                if let SealKey::Aes(pair) = &items[i].2.key {
+                    // Find a contiguous run with the same AES key and ascending non-overlapping
+                    // spans in `buf` (up to CHUNK packets).
+                    let mut end = i + 1;
+                    let mut prev_end = items[i].0 + items[i].1;
+                    while end < items.len() && end - i < CHUNK {
+                        let (off, len, ref job) = items[end];
+                        let same = matches!(&job.key, SealKey::Aes(p) if alloc::sync::Arc::ptr_eq(pair, p));
+                        if !same || off < prev_end {
+                            break;
+                        }
+                        prev_end = off + len;
+                        end += 1;
+                    }
+                    let run = &items[i..end];
+                    if run.len() >= 2 {
+                        let mut rest: &mut [u8] = buf;
+                        let mut base = 0usize;
+                        let mut pkts: [SealPacket<'_>; CHUNK] =
+                            core::array::from_fn(|_| SealPacket {
+                                nonce: [0; 12],
+                                aad: &[],
+                                buf: &mut [],
+                                tag: [0; TAG_LEN],
+                            });
+                        let mut tag_outs: [&mut [u8]; CHUNK] =
+                            core::array::from_fn(|_| &mut [][..]);
+                        for (slot, &(off, len, ref job)) in run.iter().enumerate() {
+                            let (_, after_skip) = rest.split_at_mut(off - base);
+                            let (pkt, tail) = after_skip.split_at_mut(len);
+                            rest = tail;
+                            base = off + len;
+                            let h = usize::from(job.header_len);
+                            let p = usize::from(job.payload_len);
+                            let (body, tag_out) = pkt[h..h + p + TAG_LEN].split_at_mut(p);
+                            pkts[slot] = SealPacket {
+                                nonce: noise_nonce(job.pn),
+                                aad: &job.aad[..usize::from(job.aad_len)],
+                                buf: body,
+                                tag: [0; TAG_LEN],
+                            };
+                            tag_outs[slot] = tag_out;
+                        }
+                        pair.0.seal_batch(&mut pkts[..run.len()]);
+                        for (p, tag_out) in pkts[..run.len()]
+                            .iter()
+                            .zip(tag_outs[..run.len()].iter_mut())
+                        {
+                            tag_out.copy_from_slice(&p.tag);
+                        }
+                        i = end;
+                        continue;
+                    }
+                }
+                let (off, len, ref job) = items[i];
+                job.seal(&mut buf[off..off + len]);
+                i += 1;
+            }
+        }
+        #[cfg(not(any(
+            target_arch = "x86_64",
+            all(target_arch = "aarch64", target_endian = "little")
+        )))]
+        for &(off, len, ref job) in items {
+            job.seal(&mut buf[off..off + len]);
+        }
+    }
 }
 
 #[cfg(feature = "alloc")]
@@ -426,6 +506,135 @@ impl OpenShare {
         }
         self.largest.fetch_max(pn + 1, Ordering::Relaxed);
         Ok((pn, self.id))
+    }
+
+    /// Batched version of [`Self::open_into`]: decrypts `packets` into ascending non-overlapping
+    /// `(start, len)` spans in `out_buf` (matching each packet's length) and writes per-packet
+    /// results into `results`. Uses batched AES-256-GCM when available.
+    pub fn open_into_batch(
+        &self,
+        packets: &[&[u8]],
+        out_buf: &mut [u8],
+        out_spans: &[(usize, usize)],
+        results: &mut [Result<(u64, u64), Error>],
+    ) {
+        use core::sync::atomic::Ordering;
+        let n = packets.len().min(out_spans.len()).min(results.len());
+        #[cfg(any(
+            target_arch = "x86_64",
+            all(target_arch = "aarch64", target_endian = "little")
+        ))]
+        if n >= 2
+            && let OpenKey::Aes(pair) = &self.key
+        {
+            // Verify spans are ascending, non-overlapping, and match packet lengths.
+            let mut monotonic = true;
+            let mut prev_end = 0usize;
+            for k in 0..n {
+                let (start, len) = out_spans[k];
+                if start < prev_end || len != packets[k].len() || start + len > out_buf.len() {
+                    monotonic = false;
+                    break;
+                }
+                prev_end = start + len;
+            }
+            if monotonic {
+                const SUB: usize = 32;
+                let link_len = self.link.as_bytes().len();
+                let mut largest = self.largest.load(Ordering::Relaxed).checked_sub(1);
+                let mut max_pn: Option<u64> = None;
+                let mut idx = 0;
+                while idx < n {
+                    let sub_end = (idx + SUB).min(n);
+                    let mut rest: &mut [u8] = out_buf;
+                    let mut base = 0usize;
+                    let mut valid_idx: [(usize, u64); SUB] = [(0, 0); SUB];
+                    let mut batch: [OpenIntoPacket<'_>; SUB] =
+                        core::array::from_fn(|_| OpenIntoPacket {
+                            nonce: [0; 12],
+                            aad: &[],
+                            ct: &[],
+                            pt_out: &mut [],
+                            tag: [0; TAG_LEN],
+                            ok: false,
+                        });
+                    let mut count = 0usize;
+                    for k in idx..sub_end {
+                        let (start, len) = out_spans[k];
+                        let (_, after_skip) = rest.split_at_mut(start - base);
+                        let (out, tail) = after_skip.split_at_mut(len);
+                        rest = tail;
+                        base = start + len;
+                        let packet = packets[k];
+                        if packet.len() < TAG_LEN {
+                            results[k] = Err(Error::Decrypt);
+                            continue;
+                        }
+                        let parsed = (|| -> Result<(u64, usize), Error> {
+                            let pkt = DataPacket::parse(packet, link_len)?;
+                            if !ct_eq(pkt.link_id, self.link.as_bytes()) {
+                                return Err(Error::WrongLinkId);
+                            }
+                            if pkt.key_phase {
+                                return Err(Error::UnsupportedKeyPhase);
+                            }
+                            let pn = decode_packet_number(pkt.truncated_pn, pkt.pn_len, largest)?;
+                            if pn >= MAX_PACKET_NUMBER {
+                                return Err(Error::Wire(crate::wire::Error::InvalidPacketNumber));
+                            }
+                            Ok((pn, pkt.header_len()))
+                        })();
+                        let (pn, h) = match parsed {
+                            Ok(v) => v,
+                            Err(e) => {
+                                results[k] = Err(e);
+                                continue;
+                            }
+                        };
+                        if largest.is_none_or(|l| pn > l) {
+                            largest = Some(pn);
+                        }
+                        let ct_end = packet.len() - TAG_LEN;
+                        let Ok(tag): Result<[u8; TAG_LEN], _> = packet[ct_end..].try_into() else {
+                            results[k] = Err(Error::Decrypt);
+                            continue;
+                        };
+                        out[..h].copy_from_slice(&packet[..h]);
+                        out[ct_end..].copy_from_slice(&tag);
+                        valid_idx[count] = (k, pn);
+                        batch[count] = OpenIntoPacket {
+                            nonce: noise_nonce(pn),
+                            aad: &packet[..h],
+                            ct: &packet[h..ct_end],
+                            pt_out: &mut out[h..ct_end],
+                            tag,
+                            ok: false,
+                        };
+                        count += 1;
+                    }
+                    if count > 0 {
+                        pair.1.open_into_batch(&mut batch[..count]);
+                        for (&(k, pn), pkt) in valid_idx[..count].iter().zip(&batch[..count]) {
+                            if pkt.ok {
+                                max_pn = Some(max_pn.map_or(pn, |m| m.max(pn)));
+                                results[k] = Ok((pn, self.id));
+                            } else {
+                                results[k] = Err(Error::Decrypt);
+                            }
+                        }
+                    }
+                    idx = sub_end;
+                }
+                if let Some(m) = max_pn {
+                    self.largest.fetch_max(m + 1, Ordering::Relaxed);
+                }
+                return;
+            }
+        }
+        for k in 0..n {
+            let (start, len) = out_spans[k];
+            results[k] = self.open_into(packets[k], &mut out_buf[start..start + len]);
+        }
     }
 
     /// The session's (local) link ID: the one its packets carry.
@@ -845,6 +1054,161 @@ impl<const WORDS: usize> Session<WORDS> {
         Ok((pn, header_len..ct_end))
     }
 
+    /// Batched version of [`Self::open_in_place`] over ascending non-overlapping `(start, len)`
+    /// spans in `buf`, writing per-packet results into `out`.
+    ///
+    /// On AES-256-GCM sessions with `spans.len() >= 2`, authenticates and decrypts valid packets
+    /// in one batched AEAD call while preserving exact anti-replay semantics (including duplicates
+    /// within the same batch).
+    pub fn open_batch_in_place(
+        &mut self,
+        buf: &mut [u8],
+        spans: &[(usize, usize)],
+        out: &mut [Result<(u64, core::ops::Range<usize>), Error>],
+    ) {
+        let n = spans.len().min(out.len());
+        #[cfg(any(
+            target_arch = "x86_64",
+            all(target_arch = "aarch64", target_endian = "little")
+        ))]
+        if n >= 2 {
+            let aes_key: Option<&Aes256Gcm> = match &self.keys {
+                #[cfg(feature = "alloc")]
+                DataKeys::AesGcm(pair) => Some(&pair.1),
+                #[cfg(not(feature = "alloc"))]
+                DataKeys::AesGcm { recv, .. } => Some(recv),
+                DataKeys::ChaCha { .. } => None,
+            };
+            if let Some(aes) = aes_key {
+                let mut monotonic = true;
+                let mut prev_end = 0usize;
+                for &(start, len) in &spans[..n] {
+                    if start < prev_end || start + len > buf.len() {
+                        monotonic = false;
+                        break;
+                    }
+                    prev_end = start + len;
+                }
+                if monotonic {
+                    // Process in sub-batches of at most 32 packets (stack-only, no heap needed;
+                    // also keeps truncated packet numbers well within 1-byte decode range).
+                    const SUB: usize = 32;
+                    let link_len = self.local_link_id.as_bytes().len();
+                    let mut idx = 0;
+                    while idx < n {
+                        let sub_end = (idx + SUB).min(n);
+                        let sub_n = sub_end - idx;
+                        let mut rest: &mut [u8] = buf;
+                        let mut base = 0usize;
+                        // Pre-validate headers & collect slice splits.
+                        let mut meta: [(usize, u64, usize, usize); SUB] = [(0, 0, 0, 0); SUB];
+                        let mut meta_n = 0usize;
+                        let mut ref_largest = self.window.largest;
+                        let mut pkts: [OpenPacket<'_>; SUB] =
+                            core::array::from_fn(|_| OpenPacket {
+                                nonce: [0; 12],
+                                aad: &[],
+                                buf: &mut [],
+                                tag: [0; TAG_LEN],
+                                ok: false,
+                            });
+                        for local in 0..sub_n {
+                            let k = idx + local;
+                            let (start, len) = spans[k];
+                            let (_, after_skip) = rest.split_at_mut(start - base);
+                            let (packet, tail) = after_skip.split_at_mut(len);
+                            rest = tail;
+                            base = start + len;
+                            let parsed = (|| -> Result<(u64, usize), Error> {
+                                let pkt = DataPacket::parse(packet, link_len)?;
+                                if !ct_eq(pkt.link_id, self.local_link_id.as_bytes()) {
+                                    return Err(Error::WrongLinkId);
+                                }
+                                if pkt.key_phase {
+                                    return Err(Error::UnsupportedKeyPhase);
+                                }
+                                let pn = decode_packet_number(
+                                    pkt.truncated_pn,
+                                    pkt.pn_len,
+                                    ref_largest,
+                                )?;
+                                if pn >= MAX_PACKET_NUMBER {
+                                    return Err(Error::Wire(
+                                        crate::wire::Error::InvalidPacketNumber,
+                                    ));
+                                }
+                                self.window.check(pn)?;
+                                Ok((pn, pkt.header_len()))
+                            })();
+                            let (pn, header_len) = match parsed {
+                                Ok(v) => v,
+                                Err(e) => {
+                                    out[k] = Err(e);
+                                    continue;
+                                }
+                            };
+                            let ct_end = packet.len() - TAG_LEN;
+                            let (head, tag_slice) = packet.split_at_mut(ct_end);
+                            let Ok(tag): Result<[u8; TAG_LEN], _> = (&*tag_slice).try_into() else {
+                                out[k] = Err(Error::Decrypt);
+                                continue;
+                            };
+                            let (header, body) = head.split_at_mut(header_len);
+                            if ref_largest.is_none_or(|l| pn > l) {
+                                ref_largest = Some(pn);
+                            }
+                            meta[meta_n] = (k, pn, header_len, ct_end);
+                            pkts[meta_n] = OpenPacket {
+                                nonce: noise_nonce(pn),
+                                aad: header,
+                                buf: body,
+                                tag,
+                                ok: false,
+                            };
+                            meta_n += 1;
+                        }
+                        if meta_n > 0 {
+                            aes.open_batch(&mut pkts[..meta_n]);
+                            #[cfg(all(feature = "alloc", target_has_atomic = "64"))]
+                            let mut max_pn: Option<u64> = None;
+                            for (m_i, pkt) in pkts[..meta_n].iter_mut().enumerate() {
+                                let (k, pn, header_len, ct_end) = meta[m_i];
+                                if !pkt.ok {
+                                    out[k] = Err(Error::Decrypt);
+                                    continue;
+                                }
+                                // Re-check replay window sequentially to catch duplicates
+                                // inside the same batch.
+                                if let Err(e) = self.window.check(pn) {
+                                    zeroize(pkt.buf);
+                                    out[k] = Err(e);
+                                    continue;
+                                }
+                                self.window.mark(pn);
+                                #[cfg(all(feature = "alloc", target_has_atomic = "64"))]
+                                {
+                                    max_pn = Some(max_pn.map_or(pn, |m| m.max(pn)));
+                                }
+                                out[k] = Ok((pn, header_len..ct_end));
+                            }
+                            #[cfg(all(feature = "alloc", target_has_atomic = "64"))]
+                            if let (Some(m), Some(sh)) = (max_pn, &self.share) {
+                                sh.largest
+                                    .fetch_max(m + 1, core::sync::atomic::Ordering::Relaxed);
+                            }
+                        }
+                        idx = sub_end;
+                    }
+                    return;
+                }
+            }
+        }
+        for k in 0..n {
+            let (start, len) = spans[k];
+            out[k] = self.open_in_place(&mut buf[start..start + len]);
+        }
+    }
+
     /// This session's receive key, for another thread to open its packets with
     /// ([`OpenShare::open_in_place`]); the same one every time.
     #[cfg(all(feature = "alloc", target_has_atomic = "64"))]
@@ -1072,6 +1436,91 @@ mod tests {
                 w.mark(pn);
                 seen[pn as usize] = true;
                 largest = Some(largest.map_or(pn, |l| l.max(pn)));
+            }
+        }
+    }
+
+    #[cfg(all(
+        feature = "alloc",
+        any(
+            target_arch = "x86_64",
+            all(target_arch = "aarch64", target_endian = "little")
+        )
+    ))]
+    #[test]
+    fn aes_batch_seal_and_open_rejects_tampered_and_duplicate() {
+        let k = |a, b| crate::noise::HandshakeResult {
+            send_key: [a; 32],
+            recv_key: [b; 32],
+            handshake_hash: [0; 32],
+            path_key: [0; 32],
+            suite: Suite::Aes256Gcm,
+        };
+        let mut tx =
+            Session::<STD_WINDOW_WORDS>::new(&k(0x11, 0x22), &[1, 2, 3, 4], &[5, 6, 7, 8]).unwrap();
+        let mut rx =
+            Session::<STD_WINDOW_WORDS>::new(&k(0x22, 0x11), &[5, 6, 7, 8], &[1, 2, 3, 4]).unwrap();
+
+        let lens = [0usize, 13, 127, 128, 1342, 1372, 1372, 1372, 255, 1372];
+        let stride = 1500usize;
+        let mut tx_buf = alloc::vec![0u8; (lens.len() + 1) * stride];
+        let mut jobs = alloc::vec::Vec::new();
+        let mut spans = alloc::vec::Vec::new();
+        let mut expected_pts = alloc::vec::Vec::new();
+
+        for (i, &plen) in lens.iter().enumerate() {
+            let off = i * stride;
+            let hl = tx.next_header_len().unwrap();
+            let pt: alloc::vec::Vec<u8> =
+                (0..plen).map(|b| ((b * 7 + i * 13) & 0xff) as u8).collect();
+            tx_buf[off + hl..off + hl + plen].copy_from_slice(&pt);
+            let (total, job) = tx.seal_later(&mut tx_buf[off..off + stride], plen).unwrap();
+            jobs.push((off, total, job));
+            spans.push((off, total));
+            expected_pts.push(pt);
+        }
+
+        // Batch seal all packets.
+        SealJob::seal_spans(&mut tx_buf, &jobs);
+
+        // Append a duplicate copy of packet 4 at the end to verify same-batch replay rejection!
+        let dup_off = lens.len() * stride;
+        let (p4_off, p4_len) = spans[4];
+        let p4_copy = tx_buf[p4_off..p4_off + p4_len].to_vec();
+        tx_buf[dup_off..dup_off + p4_len].copy_from_slice(&p4_copy);
+        spans.push((dup_off, p4_len));
+
+        // Tamper with packet 5's tag.
+        let (p5_off, p5_len) = spans[5];
+        tx_buf[p5_off + p5_len - 1] ^= 0x01;
+
+        let mut results = alloc::vec![Err(Error::Decrypt); spans.len()];
+        rx.open_batch_in_place(&mut tx_buf, &spans, &mut results);
+
+        for (i, res) in results.iter().enumerate() {
+            let (off, len) = spans[i];
+            if i == 5 {
+                assert_eq!(*res, Err(Error::Decrypt), "tampered packet 5 must fail");
+            } else if i == lens.len() {
+                assert_eq!(
+                    *res,
+                    Err(Error::Duplicate),
+                    "same-batch duplicate must fail"
+                );
+                // Duplicate payload must be zeroed.
+                let hl = 1 + 4 + 1; // 1-byte pn
+                assert!(
+                    tx_buf[off + hl..off + len - TAG_LEN]
+                        .iter()
+                        .all(|&b| b == 0)
+                );
+            } else {
+                let (pn, range) = res.clone().expect("valid packet must open");
+                assert_eq!(pn, i as u64);
+                assert_eq!(
+                    &tx_buf[off + range.start..off + range.end],
+                    expected_pts[i].as_slice()
+                );
             }
         }
     }

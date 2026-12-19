@@ -1045,10 +1045,10 @@ fn probe(_socket: &UdpSocket, _config: Config) -> Capabilities {
 
 /// One received packet: where it sits in the slot buffer and which message it came from.
 #[derive(Clone, Copy, Debug)]
-struct PacketMeta {
-    start: usize,
-    len: usize,
-    msg: usize,
+pub(crate) struct PacketMeta {
+    pub(crate) start: usize,
+    pub(crate) len: usize,
+    pub(crate) msg: usize,
 }
 
 /// Preallocated receive buffers for [`BatchSocket::recv_batch`]: `slots` buffers of
@@ -1147,6 +1147,12 @@ impl RecvBuffers {
     pub fn get_mut(&mut self, i: usize) -> (SocketAddr, &mut [u8]) {
         let p = self.packets[i];
         (self.srcs[p.msg], &mut self.data[p.start..p.start + p.len])
+    }
+
+    /// Backing buffer, per-message source addresses, and ascending non-overlapping packet spans
+    /// from the last `recv_batch`, for zero-copy batched decryption.
+    pub(crate) fn parts_mut(&mut self) -> (&mut [u8], &[SocketAddr], &[PacketMeta]) {
+        (&mut self.data, &self.srcs, &self.packets)
     }
 
     fn clear(&mut self) {

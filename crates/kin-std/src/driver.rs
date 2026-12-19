@@ -920,6 +920,49 @@ impl Batch {
         }
         self.pkts.push((iface, src, peer, start, p.len(), opened));
     }
+
+    /// Like [`Self::push_opened`] for a contiguous burst of data packets belonging to `sh`:
+    /// opens them in one batched AEAD call directly into `self.data`, falling back to raw copy
+    /// on any packet that fails authentication.
+    fn push_opened_batch(
+        &mut self,
+        iface: IfaceId,
+        entries: &[(SocketAddr, PeerId, &[u8])],
+        sh: &OpenShare,
+    ) {
+        if entries.len() == 1 {
+            let (src, peer, p) = entries[0];
+            self.push_opened(iface, src, peer, p, sh);
+            return;
+        }
+        let total: usize = entries.iter().map(|e| e.2.len()).sum();
+        let need = self.used + total;
+        if self.data.len() < need {
+            self.data.resize(need.max(self.data.len() * 2), 0);
+        }
+        let mut pkts: [&[u8]; 32] = [&[]; 32];
+        let mut spans: [(usize, usize); 32] = [(0, 0); 32];
+        let mut results: [Result<(u64, u64), kin_net::session::Error>; 32] =
+            [const { Err(kin_net::session::Error::Decrypt) }; 32];
+        let n = entries.len().min(32);
+        for k in 0..n {
+            let p = entries[k].2;
+            let start = self.used;
+            self.used += p.len();
+            pkts[k] = p;
+            spans[k] = (start, p.len());
+        }
+        sh.open_into_batch(&pkts[..n], &mut self.data, &spans[..n], &mut results[..n]);
+        for k in 0..n {
+            let (src, peer, p) = entries[k];
+            let (start, len) = spans[k];
+            let opened = results[k].ok();
+            if opened.is_none() {
+                self.data[start..start + len].copy_from_slice(p);
+            }
+            self.pkts.push((iface, src, peer, start, len, opened));
+        }
+    }
 }
 
 /// A UDP interface's receive thread: reads batches, maps addresses to peer IDs and routes
@@ -991,6 +1034,23 @@ fn receive_loop(
             .iter()
             .map(|t| t.queued.load(Ordering::Relaxed) > 0)
             .collect();
+        let mut run_shard: Option<(usize, LinkId, Arc<OpenShare>)> = None;
+        let mut run_entries: [(SocketAddr, PeerId, &[u8]); 32] =
+            [(SocketAddr::from(([0, 0, 0, 0], 0)), 0, &[]); 32];
+        let mut run_len = 0usize;
+        let flush_run = |pending: &mut [Option<Batch>],
+                         run_shard: &mut Option<(usize, LinkId, Arc<OpenShare>)>,
+                         run_entries: &[(SocketAddr, PeerId, &[u8])],
+                         run_len: &mut usize| {
+            if let Some((k, _, sh)) = run_shard.take()
+                && *run_len > 0
+            {
+                pending[k]
+                    .get_or_insert_with(|| pool.try_recv().unwrap_or_else(|_| fresh()))
+                    .push_opened_batch(iface, &run_entries[..*run_len], &sh);
+                *run_len = 0;
+            }
+        };
         for (src, p) in bufs.iter() {
             let p = match key {
                 _ if p.is_empty() => continue,
@@ -1005,27 +1065,39 @@ fn receive_loop(
                 continue;
             }
             let peer = peers.id_for(src);
-            // A data packet of a session whose key we have: opened here (see `OpenTable`).
+            // A data packet of a session whose key we have: opened here in batches (see `OpenTable`).
             if (p[0] >> 3) & 7 == 0
                 && let Some(id) = p.get(1..1 + link_len)
                 && let Ok(link) = LinkId::new(id)
             {
                 let k = usize::from(id[0]) % n;
-                if behind[k]
-                    && let Some(sh) = keys[k].1.get(&link)
-                {
-                    pending[k]
-                        .get_or_insert_with(|| pool.try_recv().unwrap_or_else(|_| fresh()))
-                        .push_opened(iface, src, peer, p, sh);
-                    continue;
+                if behind[k] {
+                    if let Some((rk, rlink, _)) = &run_shard
+                        && *rk == k
+                        && *rlink == link
+                        && run_len < 32
+                    {
+                        run_entries[run_len] = (src, peer, p);
+                        run_len += 1;
+                        continue;
+                    }
+                    if let Some(sh) = keys[k].1.get(&link) {
+                        flush_run(&mut pending, &mut run_shard, &run_entries, &mut run_len);
+                        run_shard = Some((k, link, sh.clone()));
+                        run_entries[0] = (src, peer, p);
+                        run_len = 1;
+                        continue;
+                    }
                 }
             }
+            flush_run(&mut pending, &mut run_shard, &run_entries, &mut run_len);
             route(p, peer, n, |k| {
                 pending[k]
                     .get_or_insert_with(|| pool.try_recv().unwrap_or_else(|_| fresh()))
                     .push(iface, src, peer, p)
             });
         }
+        flush_run(&mut pending, &mut run_shard, &run_entries, &mut run_len);
         for (k, slot) in pending.iter_mut().enumerate() {
             if let Some(b) = slot.take() {
                 if b.pkts.is_empty() {
@@ -1172,6 +1244,9 @@ pub struct Driver<'a> {
     /// still needs ([`StdNode::poll_transmit_unsealed`]), done on the sender thread for piped
     /// batches and just before sending otherwise.
     seals: Vec<Option<SealJob>>,
+    /// Reusable scratch list of `(offset, len, SealJob)` passed to [`SealJob::seal_spans`] by
+    /// [`Self::seal_inline`], avoiding per-flush heap allocation.
+    seal_batch: Vec<(usize, usize, SealJob)>,
     /// The node's [`StdNode::sessions_version`] when its keys were last published.
     opens_version: u64,
 }
@@ -1205,8 +1280,9 @@ impl TxPipe {
         let c = counts.clone();
         let thread = std::thread::Builder::new().name(name).spawn(move || {
             while let Ok(mut job) = rx.recv() {
-                for (off, len, s) in job.seals.drain(..) {
-                    s.seal(&mut job.buf[off..off + len]);
+                if !job.seals.is_empty() {
+                    SealJob::seal_spans(&mut job.buf, &job.seals);
+                    job.seals.clear();
                 }
                 let txs: Vec<Transmit<'_>> = job
                     .txs
@@ -1388,6 +1464,7 @@ impl<'a> Driver<'a> {
             pipes: r.ifaces.iter().map(|_| None).collect(),
             thread_name: r.opts.thread_name,
             seals: Vec::new(),
+            seal_batch: Vec::new(),
             opens_version: 0,
         }
     }
@@ -1587,12 +1664,17 @@ impl<'a> Driver<'a> {
 
     /// Encrypts the packets for interface `i` that are still unsealed, in `tx_buf`.
     fn seal_inline(&mut self, i: usize, slot: usize) {
+        self.seal_batch.clear();
         for &(f, _, off, len) in &self.tx_meta {
             if usize::from(f) == i
                 && let Some(s) = self.seals.get_mut(off / slot).and_then(Option::take)
             {
-                s.seal(&mut self.tx_buf[off..off + len]);
+                self.seal_batch.push((off, len, s));
             }
+        }
+        if !self.seal_batch.is_empty() {
+            SealJob::seal_spans(&mut self.tx_buf, &self.seal_batch);
+            self.seal_batch.clear();
         }
     }
 
@@ -1745,18 +1827,50 @@ impl<'a> Driver<'a> {
         self.relay_out.clear();
         if !relay {
             let mut batch = self.node.recv_batch(now);
-            for i in 0..n {
-                let (from, data) = bufs.get_mut(i);
-                if data.is_empty() {
+            let (data, srcs, metas) = bufs.parts_mut();
+            let mut idx = 0;
+            while idx < metas.len() {
+                let m = metas[idx];
+                if m.len == 0 {
+                    idx += 1;
                     continue; // A wake-up datagram (see `Waker`), or junk.
                 }
+                let from = srcs[m.msg];
                 if let Iface::Udp { socket, .. } = &self.ifaces[0]
-                    && driver_control(socket.socket(), None, from, data, self.observed)
+                    && driver_control(
+                        socket.socket(),
+                        None,
+                        from,
+                        &data[m.start..m.start + m.len],
+                        self.observed,
+                    )
                 {
+                    idx += 1;
                     continue;
                 }
                 let peer = peers.id_for(from);
-                batch.handle_packet(0, peer, data);
+                if ((data[m.start] >> 3) & 7) == 0 {
+                    let mut spans = [(0usize, 0usize); 32];
+                    spans[0] = (m.start, m.len);
+                    let mut count = 1usize;
+                    let mut end = idx + 1;
+                    while end < metas.len() && count < 32 {
+                        let m2 = metas[end];
+                        if m2.len == 0 || srcs[m2.msg] != from || ((data[m2.start] >> 3) & 7) != 0 {
+                            break;
+                        }
+                        spans[count] = (m2.start, m2.len);
+                        count += 1;
+                        end += 1;
+                    }
+                    if count >= 2 {
+                        batch.handle_data_spans(0, peer, data, &spans[..count]);
+                        idx = end;
+                        continue;
+                    }
+                }
+                batch.handle_packet(0, peer, &mut data[m.start..m.start + m.len]);
+                idx += 1;
             }
             batch.finish();
             self.stats.packets_received += n as u64;
@@ -1839,13 +1953,41 @@ impl<'a> Driver<'a> {
             });
         if batchable {
             let mut batch = self.node.recv_batch(now);
-            for &(iface, _, peer, start, len, opened) in &b.pkts {
-                let data = &mut b.data[start..start + len];
+            let mut idx = 0;
+            while idx < b.pkts.len() {
+                let (iface, _, peer, start, len, opened) = b.pkts[idx];
                 if let Some((pn, id)) = opened {
-                    batch.handle_opened(iface, peer, data, pn, id);
-                } else {
-                    batch.handle_packet(iface, peer, data);
+                    batch.handle_opened(iface, peer, &mut b.data[start..start + len], pn, id);
+                    idx += 1;
+                    continue;
                 }
+                if len > 0 && ((b.data[start] >> 3) & 7) == 0 {
+                    let mut spans = [(0usize, 0usize); 32];
+                    spans[0] = (start, len);
+                    let mut count = 1usize;
+                    let mut end = idx + 1;
+                    while end < b.pkts.len() && count < 32 {
+                        let (i2, _, p2, st2, ln2, op2) = b.pkts[end];
+                        if i2 != iface
+                            || p2 != peer
+                            || op2.is_some()
+                            || ln2 == 0
+                            || ((b.data[st2] >> 3) & 7) != 0
+                        {
+                            break;
+                        }
+                        spans[count] = (st2, ln2);
+                        count += 1;
+                        end += 1;
+                    }
+                    if count >= 2 {
+                        batch.handle_data_spans(iface, peer, &mut b.data, &spans[..count]);
+                        idx = end;
+                        continue;
+                    }
+                }
+                batch.handle_packet(iface, peer, &mut b.data[start..start + len]);
+                idx += 1;
             }
             batch.finish();
         } else {
