@@ -360,6 +360,7 @@ impl Enc {
                 "ble" => 4,
                 "stream" => 5,
                 "can" => 6,
+                "ethernet" => 7,
                 _ => 0,
             };
             self.str(&i.name)
@@ -656,6 +657,7 @@ impl<'a> Dec<'a> {
                 4 => "ble",
                 5 => "stream",
                 6 => "can",
+                7 => "ethernet",
                 _ => "?",
             };
             let (local, rate, cost) = (self.addr()?, self.u64()?, self.u32()?);

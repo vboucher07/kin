@@ -309,6 +309,119 @@ pub(crate) fn serial_rs485_rts<T>(_: &T) -> io::Result<()> {
     ))
 }
 
+/// A raw Ethernet socket (Linux `AF_PACKET`) on `dev` for frames of `ethertype`: the socket,
+/// interface index, MAC address and MTU. [`io::ErrorKind::Unsupported`] elsewhere.
+pub(crate) fn packet_open(
+    dev: &str,
+    ethertype: u16,
+    read_timeout: Duration,
+) -> io::Result<(std::fs::File, i32, [u8; 6], u16)> {
+    #[cfg(all(
+        target_os = "linux",
+        any(
+            target_pointer_width = "64",
+            all(
+                target_pointer_width = "32",
+                target_endian = "little",
+                target_env = "musl"
+            )
+        )
+    ))]
+    {
+        linux::packet_open(dev, ethertype, read_timeout)
+    }
+    #[cfg(not(all(
+        target_os = "linux",
+        any(
+            target_pointer_width = "64",
+            all(
+                target_pointer_width = "32",
+                target_endian = "little",
+                target_env = "musl"
+            )
+        )
+    )))]
+    {
+        let _ = (dev, ethertype, read_timeout);
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "raw Ethernet needs Linux",
+        ))
+    }
+}
+
+/// Sends one Ethernet frame (see [`packet_open`]) without blocking.
+pub(crate) fn packet_send(
+    sock: &std::fs::File,
+    ifindex: i32,
+    ethertype: u16,
+    dst: [u8; 6],
+    data: &[u8],
+) -> io::Result<()> {
+    #[cfg(all(
+        target_os = "linux",
+        any(
+            target_pointer_width = "64",
+            all(
+                target_pointer_width = "32",
+                target_endian = "little",
+                target_env = "musl"
+            )
+        )
+    ))]
+    {
+        linux::packet_send(sock, ifindex, ethertype, dst, data)
+    }
+    #[cfg(not(all(
+        target_os = "linux",
+        any(
+            target_pointer_width = "64",
+            all(
+                target_pointer_width = "32",
+                target_endian = "little",
+                target_env = "musl"
+            )
+        )
+    )))]
+    {
+        let _ = (sock, ifindex, ethertype, dst, data);
+        Err(io::ErrorKind::Unsupported.into())
+    }
+}
+
+/// Receives one Ethernet frame (see [`packet_open`]): its length and the sender's MAC.
+pub(crate) fn packet_recv(sock: &std::fs::File, buf: &mut [u8]) -> io::Result<(usize, [u8; 6])> {
+    #[cfg(all(
+        target_os = "linux",
+        any(
+            target_pointer_width = "64",
+            all(
+                target_pointer_width = "32",
+                target_endian = "little",
+                target_env = "musl"
+            )
+        )
+    ))]
+    {
+        linux::packet_recv(sock, buf)
+    }
+    #[cfg(not(all(
+        target_os = "linux",
+        any(
+            target_pointer_width = "64",
+            all(
+                target_pointer_width = "32",
+                target_endian = "little",
+                target_env = "musl"
+            )
+        )
+    )))]
+    {
+        let _ = (sock, buf);
+        Err(io::ErrorKind::Unsupported.into())
+    }
+}
+
 /// Extended-identifier flag of a SocketCAN frame's `can_id`.
 pub(crate) const CAN_EFF_FLAG: u32 = 0x8000_0000;
 

@@ -17,6 +17,7 @@
 //! iface pico serial device=/dev/ttyACM0
 //! iface far  stream rate=10M -- ssh far.example.org kin link /run/kin/link.sock
 //! iface bus  can dev=can0 node=5 fd=on rate=1M
+//! iface lan  ethernet dev=eth0
 //! iface cafe udp bind=10.0.0.5:4243 relay=off
 //! ```
 //! - `identity PATH`: the identity seed file (a command line `--identity` wins).
@@ -44,6 +45,9 @@
 //!     connection, such as `kin link PATH`, is a peer). Rate defaults to 10M. No `key-file` yet.
 //!     `node=1..254` (not with `listen=`): multi-drop addressing as on serial, for a shared
 //!     medium behind the stream.
+//!   - ethernet ([`ethernet`], Linux `AF_PACKET`, needs `CAP_NET_RAW`): `dev=` (required),
+//!     `ethertype=` (default 0x88b5). One packet per frame; every Kin machine on the segment
+//!     is a peer. MTU from the device, rate from its link speed. No `key-file` yet.
 //!   - can ([`can`], Linux SocketCAN): `dev=` (required), `node=1..254` (required: this node's
 //!     bus address), `fd=on|off` (default off: send CAN FD frames; both kinds are received),
 //!     `frame=` (data bytes per CAN FD frame, default 64), `prefix=` (13-bit identifier
@@ -115,6 +119,7 @@
 pub mod ble;
 pub mod can;
 pub mod discover;
+pub mod ethernet;
 pub mod netkey;
 pub(crate) mod serial;
 pub mod stream;
@@ -181,6 +186,8 @@ pub enum IfaceKind {
         /// The kernel drives the RS-485 transmitter with RTS (`rs485=rts`, Linux).
         rs485_rts: bool,
     },
+    /// Raw Ethernet frames ([`ethernet`]); every Kin machine on the segment is a peer.
+    Ethernet(ethernet::EthernetConfig),
     /// A CAN bus through SocketCAN ([`can`]); every node on it is a peer.
     Can(can::CanConfig),
     /// Serial framing over a command's stdio or a Unix socket ([`stream`]).
@@ -558,6 +565,7 @@ fn parse_iface(name: &str, kind: &str, kv: &[&str]) -> Result<IfaceConfig, Strin
     let (mut bus_node, mut rs485_rts) = (None, false);
     let (mut can_dev, mut can_node, mut can_fd, mut can_frame) = (None, None, false, None);
     let mut can_prefix = kin_net::wire::can::DEFAULT_PREFIX;
+    let mut eth_type = ethernet::DEFAULT_ETHERTYPE;
     if !valid_name(name) {
         return Err(format!(
             "interface name {name:?}: 1-15 of a-z 0-9 - _ expected"
@@ -686,7 +694,14 @@ fn parse_iface(name: &str, kind: &str, kv: &[&str]) -> Result<IfaceConfig, Strin
                 connect.push(v.to_string())
             }
             ("serial", "device") => device = Some(PathBuf::from(v)),
-            ("can", "dev") => can_dev = Some(v.to_string()),
+            ("can" | "ethernet", "dev") => can_dev = Some(v.to_string()),
+            ("ethernet", "ethertype") => {
+                eth_type = v
+                    .strip_prefix("0x")
+                    .and_then(|h| u16::from_str_radix(h, 16).ok())
+                    .filter(|&t| t >= 0x0600)
+                    .ok_or_else(|| format!("ethertype: expected 0x0600-0xffff, got {v:?}"))?
+            }
             ("can", "node") => {
                 can_node = Some(
                     v.parse::<u8>()
@@ -764,12 +779,12 @@ fn parse_iface(name: &str, kind: &str, kv: &[&str]) -> Result<IfaceConfig, Strin
                     .filter(|&b| b >= 300)
                     .ok_or_else(|| format!("baud: expected a rate >= 300, got {v:?}"))?
             }
-            ("udp" | "tcp" | "serial" | "stream" | "can", _) => {
+            ("udp" | "tcp" | "serial" | "stream" | "can" | "ethernet", _) => {
                 return Err(format!("unknown {kind} key {k:?}"));
             }
             _ => {
                 return Err(format!(
-                    "unknown interface kind {kind:?} (udp, tcp, serial, stream, can)"
+                    "unknown interface kind {kind:?} (udp, tcp, serial, stream, can, ethernet)"
                 ));
             }
         }
@@ -802,6 +817,13 @@ fn parse_iface(name: &str, kind: &str, kv: &[&str]) -> Result<IfaceConfig, Strin
         "stream" if bus_node.is_some() && stream_listen.is_some() => {
             return Err("stream: node= is for a shared medium, not listen=".into());
         }
+        "ethernet" if key_file.is_some() => {
+            return Err("ethernet: key-file isn't supported on Ethernet interfaces yet".into());
+        }
+        "ethernet" => IfaceKind::Ethernet(ethernet::EthernetConfig {
+            dev: can_dev.ok_or("ethernet: dev=NAME is required")?,
+            ethertype: eth_type,
+        }),
         "can" if key_file.is_some() => {
             return Err("can: key-file isn't supported on CAN interfaces yet".into());
         }
@@ -847,7 +869,7 @@ fn parse_iface(name: &str, kind: &str, kv: &[&str]) -> Result<IfaceConfig, Strin
         },
         _ => {
             return Err(format!(
-                "unknown interface kind {kind:?} (udp, tcp, serial, stream, can, ble)"
+                "unknown interface kind {kind:?} (udp, tcp, serial, stream, can, ethernet, ble)"
             ));
         }
     };
@@ -914,6 +936,15 @@ pub fn detect_rate(ip: IpAddr) -> u64 {
         .map_or(FALLBACK_RATE, |mbit| mbit as u64 * 1_000_000)
 }
 
+/// The link speed of network device `dev` (`/sys/class/net/<dev>/speed`), else the fallback.
+pub fn link_rate(dev: &str) -> u64 {
+    std::fs::read_to_string(format!("/sys/class/net/{dev}/speed"))
+        .ok()
+        .and_then(|s| s.trim().parse::<i64>().ok())
+        .filter(|&mbit| mbit > 0)
+        .map_or(FALLBACK_RATE, |mbit| mbit as u64 * 1_000_000)
+}
+
 /// The device of the IPv4 default route, from `/proc/net/route`.
 fn default_route_dev() -> Option<String> {
     let t = std::fs::read_to_string("/proc/net/route").ok()?;
@@ -955,6 +986,28 @@ mod tests {
             "iface bt ble addr=02:11:22:33:44:55 addr-type=x\n",
             "iface bt ble addr=02:11:22:33:44:55 key-file=k\n",
             "iface bt ble addr=02:11:22:33:44:55 device=/dev/x\n",
+        ] {
+            assert!(NetConfig::parse(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn parse_ethernet() {
+        let c = NetConfig::parse("iface lan ethernet dev=eth0 ethertype=0x88b6\n").unwrap();
+        assert_eq!(
+            c.ifaces[0].kind,
+            IfaceKind::Ethernet(ethernet::EthernetConfig {
+                dev: "eth0".into(),
+                ethertype: 0x88B6,
+            })
+        );
+        let c = NetConfig::parse("iface lan ethernet dev=eth0\n").unwrap();
+        assert!(matches!(&c.ifaces[0].kind, IfaceKind::Ethernet(e) if e.ethertype == 0x88B5));
+        for bad in [
+            "iface l ethernet\n",
+            "iface l ethernet dev=eth0 ethertype=0x0500\n",
+            "iface l ethernet dev=eth0 ethertype=88b5\n",
+            "iface l ethernet dev=eth0 node=3\n",
         ] {
             assert!(NetConfig::parse(bad).is_err(), "{bad}");
         }

@@ -14,6 +14,9 @@ to the wire format) is a new minor version; see [CONTRIBUTING.md](CONTRIBUTING.m
   connect to (`connect=PATH`) or one to listen on (`listen=PATH`, each connection a peer).
   Commands are restarted and sockets reconnected when they end.
 - `kin link SOCKET`: joins stdin and stdout to a `stream` interface's `listen=` socket.
+- `ethernet` interfaces (Linux): Kin directly in Ethernet frames with its own EtherType, so
+  machines on one switch or cable talk without any IP configuration (`iface lan ethernet
+  dev=eth0`, needs `CAP_NET_RAW`).
 - Multi-drop serial lines (RS-485): `node=` on `serial` (and `stream`) interfaces gives each node
   an address, every node on the line is a peer, and a node sends only once the line is quiet.
   `rs485=rts` has the kernel drive the transmitter (Linux).
