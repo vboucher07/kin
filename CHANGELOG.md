@@ -7,6 +7,18 @@ to the wire format) is a new minor version; see [CONTRIBUTING.md](CONTRIBUTING.m
 
 ## [Unreleased]
 
+### Added
+
+- `kin tun` on Linux opens the TUN device with segmentation offload (`IFF_VNET_HDR`): the kernel
+  hands over and takes 64 KB TCP packets, which Kin splits into and joins from MTU-sized
+  datagrams, and packets move to and from sessions in batches. On a 1 Gbit/s link this cuts
+  Kin's CPU time through the tunnel from about 5.3 to 3.35 CPU-seconds per GB, and the kernel's
+  own TCP work inside the tunnel too. `--no-offload` turns it off; kernels that refuse it fall
+  back to one packet per read and write.
+- `Connection::send_datagrams` and `Connection::recv_datagrams_timeout`: batched datagram send
+  and receive.
+- `TunDevice::open_offload`, `TunDevice::offload` and `run_tun_bridge`.
+
 ## [0.2.0] - 2026-12-19
 
 First public release.

@@ -22,6 +22,8 @@ use kin_net::node::SessionId;
 
 use crate::endpoint::{Connection, Endpoint};
 use crate::sys;
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "freebsd"))))]
+use crate::tun_offload;
 
 /// Kin destination name for IPv6-over-Kin peers.
 pub const SERVICE_IP: &str = "kin.ip";
@@ -85,6 +87,10 @@ pub fn parse_ipv6_addrs(pkt: &[u8]) -> Option<(Ipv6Addr, Ipv6Addr)> {
 
 /// A TUN interface (`IFF_TUN | IFF_NO_PI` on Linux, `utun` on macOS, `/dev/tun` on FreeBSD,
 /// Wintun on Windows), carrying one raw IPv6 packet per read/write.
+///
+/// Opened with [`Self::open_offload`] on Linux, the kernel may hand over and take up to 64 KB
+/// TCP packets: [`run_tun_bridge`] splits and joins them in batches, and [`Read`] / [`Write`]
+/// still deal in single IPv6 packets.
 #[derive(Debug)]
 pub struct TunDevice {
     #[cfg(unix)]
@@ -92,6 +98,14 @@ pub struct TunDevice {
     #[cfg(windows)]
     dev: sys::windows::WintunDevice,
     name: String,
+    /// `IFF_VNET_HDR` with TCP segmentation offload (Linux).
+    offload: bool,
+    /// Packets split from the last offload read, for [`Read`] (Linux only).
+    #[cfg_attr(
+        not(all(unix, not(any(target_os = "macos", target_os = "freebsd")))),
+        allow(dead_code)
+    )]
+    pending: VecDeque<Vec<u8>>,
 }
 
 impl TunDevice {
@@ -101,13 +115,44 @@ impl TunDevice {
         #[cfg(unix)]
         {
             let (file, name) = sys::tun_open(name)?;
-            Ok(Self { file, name })
+            Ok(Self {
+                file,
+                name,
+                offload: false,
+                pending: VecDeque::new(),
+            })
         }
         #[cfg(windows)]
         {
             let (dev, name) = sys::windows::WintunDevice::open(name)?;
-            Ok(Self { dev, name })
+            Ok(Self {
+                dev,
+                name,
+                offload: false,
+                pending: VecDeque::new(),
+            })
         }
+    }
+
+    /// Like [`Self::open`], with segmentation offload where the platform allows it (Linux:
+    /// `IFF_VNET_HDR`, TCP over IPv6); otherwise the same as [`Self::open`]. See
+    /// [`Self::offload`].
+    pub fn open_offload(name: &str) -> io::Result<Self> {
+        #[cfg(unix)]
+        if let Ok((file, name)) = sys::tun_open_offload(name) {
+            return Ok(Self {
+                file,
+                name,
+                offload: true,
+                pending: VecDeque::new(),
+            });
+        }
+        Self::open(name)
+    }
+
+    /// True if the device was opened with segmentation offload.
+    pub fn offload(&self) -> bool {
+        self.offload
     }
 
     /// The kernel interface name (e.g. `"kin0"`).
@@ -122,6 +167,8 @@ impl TunDevice {
             Ok(Self {
                 file: self.file.try_clone()?,
                 name: self.name.clone(),
+                offload: self.offload,
+                pending: VecDeque::new(),
             })
         }
         #[cfg(windows)]
@@ -129,6 +176,8 @@ impl TunDevice {
             Ok(Self {
                 dev: self.dev.clone(),
                 name: self.name.clone(),
+                offload: false,
+                pending: VecDeque::new(),
             })
         }
     }
@@ -280,7 +329,23 @@ impl Read for TunDevice {
         }
         #[cfg(all(unix, not(any(target_os = "macos", target_os = "freebsd"))))]
         {
-            self.file.read(buf)
+            if !self.offload {
+                return self.file.read(buf);
+            }
+            while self.pending.is_empty() {
+                let mut frame = vec![0u8; OFFLOAD_FRAME];
+                let n = self.file.read(&mut frame)?;
+                if n == 0 {
+                    return Ok(0);
+                }
+                let mut v = Vec::new();
+                tun_offload::split(&frame[..n], &mut v);
+                self.pending.extend(v);
+            }
+            let p = self.pending.pop_front().unwrap_or_default();
+            let n = p.len().min(buf.len());
+            buf[..n].copy_from_slice(&p[..n]);
+            Ok(n)
         }
     }
 }
@@ -307,7 +372,14 @@ impl Write for TunDevice {
         }
         #[cfg(all(unix, not(any(target_os = "macos", target_os = "freebsd"))))]
         {
-            self.file.write(buf)
+            if !self.offload {
+                return self.file.write(buf);
+            }
+            let mut f = Vec::with_capacity(tun_offload::VNET_HDR_LEN + buf.len());
+            f.extend_from_slice(&[0u8; tun_offload::VNET_HDR_LEN]);
+            f.extend_from_slice(buf);
+            let n = self.file.write(&f)?;
+            Ok(n.saturating_sub(tun_offload::VNET_HDR_LEN))
         }
     }
 
@@ -319,6 +391,92 @@ impl Write for TunDevice {
         #[cfg(unix)]
         {
             self.file.flush()
+        }
+    }
+}
+
+/// Largest frame read from an offload TUN: a 64 KB packet and its `virtio_net_hdr`.
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "freebsd"))))]
+const OFFLOAD_FRAME: usize = 65_536 + tun_offload::VNET_HDR_LEN;
+
+/// Most datagrams the bridge takes from a session per wake-up.
+const RECV_BATCH: usize = 64;
+
+/// Whole IPv6 packets from the TUN side of the bridge.
+trait PacketRead: Send + 'static {
+    /// Waits for packets and appends at least one to `out` (empty `out` and `Ok(false)` at
+    /// EOF).
+    fn read_packets(&mut self, out: &mut Vec<Vec<u8>>) -> io::Result<bool>;
+}
+
+/// Whole IPv6 packets to the TUN side of the bridge.
+trait PacketWrite: Send + 'static {
+    fn write_packets(&mut self, pkts: &[Vec<u8>]);
+}
+
+/// A [`Read`] / [`Write`] that carries one IPv6 packet per call.
+struct Plain<T>(T);
+
+impl<R: Read + Send + 'static> PacketRead for Plain<R> {
+    fn read_packets(&mut self, out: &mut Vec<Vec<u8>>) -> io::Result<bool> {
+        let mut buf = [0u8; 2048];
+        let n = self.0.read(&mut buf)?;
+        if n == 0 {
+            return Ok(false);
+        }
+        out.push(buf[..n].to_vec());
+        Ok(true)
+    }
+}
+
+impl<W: Write + Send + 'static> PacketWrite for Plain<W> {
+    fn write_packets(&mut self, pkts: &[Vec<u8>]) {
+        for p in pkts {
+            let _ = self.0.write_all(p);
+        }
+    }
+}
+
+impl PacketRead for TunDevice {
+    fn read_packets(&mut self, out: &mut Vec<Vec<u8>>) -> io::Result<bool> {
+        #[cfg(all(unix, not(any(target_os = "macos", target_os = "freebsd"))))]
+        if self.offload {
+            let mut frame = vec![0u8; OFFLOAD_FRAME];
+            loop {
+                let n = self.file.read(&mut frame)?;
+                if n == 0 {
+                    return Ok(false);
+                }
+                if tun_offload::split(&frame[..n], out) > 0 {
+                    return Ok(true);
+                }
+            }
+        }
+        let mut buf = [0u8; 2048];
+        let n = self.read(&mut buf)?;
+        if n == 0 {
+            return Ok(false);
+        }
+        out.push(buf[..n].to_vec());
+        Ok(true)
+    }
+}
+
+impl PacketWrite for TunDevice {
+    fn write_packets(&mut self, pkts: &[Vec<u8>]) {
+        #[cfg(all(unix, not(any(target_os = "macos", target_os = "freebsd"))))]
+        if self.offload {
+            let mut c = tun_offload::Coalescer::default();
+            for p in pkts {
+                c.push(p);
+            }
+            for f in c.finish().iter() {
+                let _ = self.file.write(f);
+            }
+            return;
+        }
+        for p in pkts {
+            let _ = self.write_all(p);
         }
     }
 }
@@ -406,9 +564,10 @@ impl RouterState {
 
 /// Bridges raw IPv6 packets between `(reader, writer)` (a [`TunDevice`] or in-memory pipe in
 /// tests) and `ep`'s `"kin.ip"` destination until `stop` is set or `reader` returns EOF.
+/// One packet per read and write; [`run_tun_bridge`] batches with a [`TunDevice`].
 pub fn run_bridge<R, W>(
     ep: Endpoint,
-    mut reader: R,
+    reader: R,
     writer: W,
     cfg: TunConfig,
     stop: Arc<AtomicBool>,
@@ -417,6 +576,28 @@ where
     R: Read + Send + 'static,
     W: Write + Send + 'static,
 {
+    bridge(ep, Plain(reader), Plain(writer), cfg, stop)
+}
+
+/// [`run_bridge`] for a [`TunDevice`]: with segmentation offload ([`TunDevice::open_offload`])
+/// each read and write moves up to 64 KB, and packets go to and from sessions in batches.
+pub fn run_tun_bridge(
+    ep: Endpoint,
+    tun: TunDevice,
+    cfg: TunConfig,
+    stop: Arc<AtomicBool>,
+) -> io::Result<()> {
+    let writer = tun.try_clone()?;
+    bridge(ep, tun, writer, cfg, stop)
+}
+
+fn bridge<R: PacketRead, W: PacketWrite>(
+    ep: Endpoint,
+    mut reader: R,
+    writer: W,
+    cfg: TunConfig,
+    stop: Arc<AtomicBool>,
+) -> io::Result<()> {
     let mtu = usize::from(cfg.mtu.clamp(DEFAULT_MTU, MAX_MTU));
     let dest = ep.add_destination(SERVICE_IP)?;
     let self_ip = ipv6_for_address(&dest.address);
@@ -517,15 +698,17 @@ where
         })
     };
 
-    // Outbound TUN reader loop.
-    let mut buf = [0u8; 2048];
+    // Outbound TUN reader loop: each read gives one or more packets (a split 64 KB packet with
+    // offload); consecutive packets to the same peer go to its session in one batch.
+    let mut pkts: Vec<Vec<u8>> = Vec::new();
     let read_res = loop {
         if stop.load(Ordering::Relaxed) {
             break Ok(());
         }
-        let n = match reader.read(&mut buf) {
-            Ok(0) => break Ok(()),
-            Ok(n) => n,
+        pkts.clear();
+        match reader.read_packets(&mut pkts) {
+            Ok(false) => break Ok(()),
+            Ok(true) => {}
             Err(e)
                 if matches!(
                     e.kind(),
@@ -537,87 +720,30 @@ where
                 continue;
             }
             Err(e) => break Err(e),
-        };
-        let pkt = &buf[..n];
-        if pkt.len() > mtu {
-            continue;
         }
-        let Some((src, dst)) = parse_ipv6_addrs(pkt) else {
-            continue;
-        };
-        if src != self_ip || !is_kin_ipv6(dst) || dst == self_ip {
-            continue;
-        }
-
-        // Fast path: send on an existing active session or enqueue while connecting.
-        let mut connect_target: Option<Address> = None;
-        let mut active_conn: Option<Connection> = None;
-        {
-            let mut st = state.lock().unwrap();
-            match st.peers.get_mut(&dst) {
-                Some(PeerEntry::Active {
-                    conn, last_active, ..
-                }) => {
-                    *last_active = Instant::now();
-                    active_conn = Some(conn.clone());
-                }
-                Some(PeerEntry::Connecting { queued, .. }) => {
-                    if queued.len() < CONNECT_QUEUE_MAX {
-                        queued.push_back(pkt.to_vec());
-                    }
-                }
-                None => {
-                    let addr = match st.ip_to_addr.get(&dst).copied() {
-                        Some(a) => Some(a),
-                        None => {
-                            st.refresh_announces(&ep, false);
-                            st.ip_to_addr.get(&dst).copied()
-                        }
-                    };
-                    if let Some(addr) = addr {
-                        let mut queued = VecDeque::with_capacity(4);
-                        queued.push_back(pkt.to_vec());
-                        st.peers.insert(
-                            dst,
-                            PeerEntry::Connecting {
-                                queued,
-                                started: Instant::now(),
-                            },
-                        );
-                        connect_target = Some(addr);
-                    }
-                }
+        let mut run: Vec<&[u8]> = Vec::new();
+        let mut run_dst = None;
+        for pkt in &pkts {
+            if pkt.len() > mtu {
+                continue;
             }
-        }
-
-        if let Some(conn) = active_conn {
-            if let Err(e) = conn.send_datagram(pkt)
-                && matches!(
-                    e.kind(),
-                    io::ErrorKind::BrokenPipe
-                        | io::ErrorKind::ConnectionReset
-                        | io::ErrorKind::NotConnected
-                )
-            {
-                remove_if_same(&state, dst, conn.id());
+            let Some((src, dst)) = parse_ipv6_addrs(pkt) else {
+                continue;
+            };
+            if src != self_ip || !is_kin_ipv6(dst) || dst == self_ip {
+                continue;
             }
-        } else if let Some(addr) = connect_target {
-            let ep = Arc::clone(&ep);
-            let state = Arc::clone(&state);
-            let writer = Arc::clone(&writer);
-            let stop = Arc::clone(&stop);
-            let timeout = cfg.connect_timeout;
-            thread::spawn(move || match ep.connect(&addr, timeout) {
-                Ok(conn) => {
-                    install_active(&state, &writer, &stop, self_ip, dst, conn, true);
+            if run_dst != Some(dst) {
+                if let Some(d) = run_dst {
+                    send_run(&ep, &state, &writer, &stop, &cfg, self_ip, d, &run);
                 }
-                Err(_) => {
-                    let mut st = state.lock().unwrap();
-                    if matches!(st.peers.get(&dst), Some(PeerEntry::Connecting { .. })) {
-                        st.peers.remove(&dst);
-                    }
-                }
-            });
+                run.clear();
+                run_dst = Some(dst);
+            }
+            run.push(pkt);
+        }
+        if let Some(d) = run_dst {
+            send_run(&ep, &state, &writer, &stop, &cfg, self_ip, d, &run);
         }
     };
 
@@ -640,6 +766,95 @@ where
     read_res
 }
 
+/// Sends `pkts` (all to `dst`) on its session, queues them while one is being opened, or
+/// starts opening one.
+#[allow(clippy::too_many_arguments)]
+fn send_run<W: PacketWrite>(
+    ep: &Arc<Endpoint>,
+    state: &Arc<Mutex<RouterState>>,
+    writer: &Arc<Mutex<W>>,
+    stop: &Arc<AtomicBool>,
+    cfg: &TunConfig,
+    self_ip: Ipv6Addr,
+    dst: Ipv6Addr,
+    pkts: &[&[u8]],
+) {
+    let mut connect_target: Option<Address> = None;
+    let mut active_conn: Option<Connection> = None;
+    {
+        let mut st = state.lock().unwrap();
+        match st.peers.get_mut(&dst) {
+            Some(PeerEntry::Active {
+                conn, last_active, ..
+            }) => {
+                *last_active = Instant::now();
+                active_conn = Some(conn.clone());
+            }
+            Some(PeerEntry::Connecting { queued, .. }) => {
+                for p in pkts {
+                    if queued.len() < CONNECT_QUEUE_MAX {
+                        queued.push_back(p.to_vec());
+                    }
+                }
+            }
+            None => {
+                let addr = match st.ip_to_addr.get(&dst).copied() {
+                    Some(a) => Some(a),
+                    None => {
+                        st.refresh_announces(ep, false);
+                        st.ip_to_addr.get(&dst).copied()
+                    }
+                };
+                if let Some(addr) = addr {
+                    let queued: VecDeque<Vec<u8>> = pkts
+                        .iter()
+                        .take(CONNECT_QUEUE_MAX)
+                        .map(|p| p.to_vec())
+                        .collect();
+                    st.peers.insert(
+                        dst,
+                        PeerEntry::Connecting {
+                            queued,
+                            started: Instant::now(),
+                        },
+                    );
+                    connect_target = Some(addr);
+                }
+            }
+        }
+    }
+
+    if let Some(conn) = active_conn {
+        if let Err(e) = conn.send_datagrams(pkts)
+            && matches!(
+                e.kind(),
+                io::ErrorKind::BrokenPipe
+                    | io::ErrorKind::ConnectionReset
+                    | io::ErrorKind::NotConnected
+            )
+        {
+            remove_if_same(state, dst, conn.id());
+        }
+    } else if let Some(addr) = connect_target {
+        let ep = Arc::clone(ep);
+        let state = Arc::clone(state);
+        let writer = Arc::clone(writer);
+        let stop = Arc::clone(stop);
+        let timeout = cfg.connect_timeout;
+        thread::spawn(move || match ep.connect(&addr, timeout) {
+            Ok(conn) => {
+                install_active(&state, &writer, &stop, self_ip, dst, conn, true);
+            }
+            Err(_) => {
+                let mut st = state.lock().unwrap();
+                if matches!(st.peers.get(&dst), Some(PeerEntry::Connecting { .. })) {
+                    st.peers.remove(&dst);
+                }
+            }
+        });
+    }
+}
+
 fn remove_if_same(state: &Mutex<RouterState>, peer_ip: Ipv6Addr, id: SessionId) {
     let mut st = state.lock().unwrap();
     if matches!(
@@ -655,7 +870,7 @@ fn remove_if_same(state: &Mutex<RouterState>, peer_ip: Ipv6Addr, id: SessionId) 
 /// [`RACE_WINDOW`]), both keep the one opened by the lower IPv6 address and close the other, so
 /// they agree and none is left running untracked. An older session is replaced: the peer would
 /// not open a new one while it still used the old.
-fn install_active<W: Write + Send + 'static>(
+fn install_active<W: PacketWrite>(
     state: &Arc<Mutex<RouterState>>,
     writer: &Arc<Mutex<W>>,
     stop: &Arc<AtomicBool>,
@@ -692,25 +907,22 @@ fn install_active<W: Write + Send + 'static>(
         }
     };
 
-    for pkt in queued {
-        let _ = conn.send_datagram(&pkt);
-    }
+    let queued: Vec<&[u8]> = queued.iter().map(Vec::as_slice).collect();
+    let _ = conn.send_datagrams(&queued);
 
     let state = Arc::clone(state);
     let writer = Arc::clone(writer);
     let stop = Arc::clone(stop);
     thread::spawn(move || {
-        let mut buf = [0u8; 2048];
+        let mut batch: Vec<Vec<u8>> = Vec::new();
         while !stop.load(Ordering::Relaxed) {
-            match conn.recv_datagram_timeout(&mut buf, Duration::from_millis(200)) {
-                Ok(n) => {
-                    let pkt = &buf[..n];
-                    let Some((src, dst)) = parse_ipv6_addrs(pkt) else {
-                        continue;
-                    };
-                    // Source spoofing check: packet must claim the authenticated peer's IPv6
-                    // address and target our own IPv6 address.
-                    if src != peer_ip || dst != self_ip {
+            batch.clear();
+            match conn.recv_datagrams_timeout(&mut batch, RECV_BATCH, Duration::from_millis(200)) {
+                Ok(_) => {
+                    // Source spoofing check: each packet must claim the authenticated peer's
+                    // IPv6 address and target our own IPv6 address.
+                    batch.retain(|pkt| parse_ipv6_addrs(pkt) == Some((peer_ip, self_ip)));
+                    if batch.is_empty() {
                         continue;
                     }
                     {
@@ -725,8 +937,7 @@ fn install_active<W: Write + Send + 'static>(
                             *last_active = Instant::now();
                         }
                     }
-                    let mut w = writer.lock().unwrap();
-                    let _ = w.write_all(pkt);
+                    writer.lock().unwrap().write_packets(&batch);
                 }
                 Err(e) if e.kind() == io::ErrorKind::TimedOut => {}
                 Err(_) => break,

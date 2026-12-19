@@ -14,7 +14,7 @@ use std::time::Duration;
 use kin_net::identity::{Address, NameHash};
 use kin_std::tun::{
     DEFAULT_IDLE, DEFAULT_MTU, MAX_MTU, SERVICE_IP, TunConfig, TunDevice, ipv6_for_address,
-    run_bridge,
+    run_tun_bridge,
 };
 
 use crate::{
@@ -24,6 +24,7 @@ use crate::{
 
 const TUN_USAGE: &str = "usage:
   rtr tun [--dev NAME] [--mtu N] [--idle SECS] [--no-setup] [--no-dns] [--dns-port N]
+          [--no-offload]
   rtr tun addr [ADDRESS]";
 
 pub(crate) fn run(o: &Opts, args: &[&str]) -> Result<()> {
@@ -57,6 +58,7 @@ pub(crate) fn run(o: &Opts, args: &[&str]) -> Result<()> {
     let mut setup = true;
     let mut dns = true;
     let mut dns_port: u16 = 53;
+    let mut offload = true;
     let mut i = 0;
     while i < args.len() {
         match args[i] {
@@ -84,6 +86,10 @@ pub(crate) fn run(o: &Opts, args: &[&str]) -> Result<()> {
                 dns = false;
                 i += 1;
             }
+            "--no-offload" => {
+                offload = false;
+                i += 1;
+            }
             "--dns-port" if i + 1 < args.len() => {
                 dns_port = args[i + 1]
                     .parse()
@@ -103,18 +109,20 @@ pub(crate) fn run(o: &Opts, args: &[&str]) -> Result<()> {
     let ep = endpoint(o, threads)?;
     let self_ip = ipv6_for_address(&ep.address_of(SERVICE_IP));
 
-    let tun = TunDevice::open(dev).map_err(|e| format!("open TUN {dev:?}: {e}"))?;
+    let tun = if offload {
+        TunDevice::open_offload(dev)
+    } else {
+        TunDevice::open(dev)
+    }
+    .map_err(|e| format!("open TUN {dev:?}: {e}"))?;
     let actual_name = tun.name().to_string();
     if setup {
         tun.configure(self_ip, mtu)
             .map_err(|e| format!("configure TUN {actual_name}: {e}"))?;
     }
-    let writer = tun
-        .try_clone()
-        .map_err(|e| format!("clone TUN fd {actual_name}: {e}"))?;
-
     println!(
-        "tun {actual_name} {self_ip}/8 mtu {mtu} on {} ({SERVICE_IP} {})",
+        "tun {actual_name} {self_ip}/8 mtu {mtu}{} on {} ({SERVICE_IP} {})",
+        if tun.offload() { " offload" } else { "" },
         bound_on(&ep),
         ep.address_of(SERVICE_IP)
     );
@@ -131,7 +139,7 @@ pub(crate) fn run(o: &Opts, args: &[&str]) -> Result<()> {
         reannounce: REANNOUNCE,
     };
     let stop = Arc::new(AtomicBool::new(false));
-    run_bridge(ep, tun, writer, cfg, stop).map_err(|e| format!("tun {actual_name}: {e}"))
+    run_tun_bridge(ep, tun, cfg, stop).map_err(|e| format!("tun {actual_name}: {e}"))
 }
 
 /// Starts DNS on the TUN's address (needs the address configured: with `--no-setup`, once it is).
