@@ -24,3 +24,8 @@ verify-memo = ["std"]
 
 [lints]
 workspace = true
+
+# Without `std` there is no runtime CPU detection, so this would time the portable code.
+[[example]]
+name = "aead_rate"
+required-features = ["std"]
