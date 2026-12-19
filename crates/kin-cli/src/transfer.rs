@@ -145,7 +145,10 @@ pub(crate) fn send(o: &Opts, addr: &str, path: &Path) -> Result<()> {
         .ok_or("file name must be 1-255 bytes of UTF-8")?;
     let mut n = sessions_for(o, size);
     // A node thread per session, and the receive thread (no more than `--threads` if given).
-    let ep = client_threads(o, o.threads.unwrap_or(1 + n).clamp(1, 1 + MAX_SESSIONS))?;
+    // One session runs on one thread (direct mode: the node reads the socket itself), so the
+    // ACKs that come back don't each cross from a receive thread to the node's.
+    let threads = if n == 1 { 1 } else { 1 + n };
+    let ep = client_threads(o, o.threads.unwrap_or(threads).clamp(1, 1 + MAX_SESSIONS))?;
     // Through a daemon (one node thread) or `--threads`, more sessions than node threads gain
     // nothing.
     n = n.min(ep.shards());
