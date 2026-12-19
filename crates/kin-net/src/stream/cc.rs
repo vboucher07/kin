@@ -23,6 +23,12 @@
 //! groups: one GSO send, and one GRO receive where the path keeps them together. The long-run
 //! rate is unchanged; below ~43 Mbit/s the quantum is one packet.
 //!
+//! On calm high-rate paths (the 1 ms quanta), early packets only go out in the poll that
+//! sent a due one (`Pacer::burst_at`). Otherwise
+//! every wake-up for some other reason (an ACK arriving, a timer) would send the little
+//! credit built up since the last send, so groups shrank to ~14 packets at 1 Gbit/s instead of
+//! a whole quantum, and the receiver saw as many datagrams, wake-ups and ACKs.
+//!
 //! `t_ns` counts nanoseconds since the clock's epoch so the per-packet interval is exact
 //! (a `u64` of ns lasts 584 years of uptime).
 
@@ -140,11 +146,19 @@ const QUANTUM_HIGH_MAX: u64 = 46;
 pub(crate) struct Pacer {
     /// When the packets paced so far have drained at the pacing rate, ns since the epoch.
     t_ns: u64,
+    /// `now` (ns) of the poll in which a due packet last went out: the rest of its send quantum
+    /// may go out early, but only in that same poll. A later wake-up (an ACK, say) before the
+    /// next packet is due sends nothing paced, so each wake-up sends a whole quantum rather
+    /// than the credit built up since the last one.
+    burst_at: u64,
 }
 
 impl Pacer {
     pub(crate) const fn new() -> Self {
-        Pacer { t_ns: 0 }
+        Pacer {
+            t_ns: 0,
+            burst_at: u64::MAX,
+        }
     }
 
     /// The burst allowance in ns at `rate` bytes/s (see the module docs).
@@ -177,12 +191,15 @@ impl Pacer {
     /// May a packet go out at `now`? A rate of 0 means unpaced. `large` allows 1 ms quanta above
     /// [`QUANTUM_HIGH_RATE`] (set only when the path is calm: no reordering, low flight jitter).
     pub(crate) fn can_send(&self, now: Instant, rate: u64, mps: u64, large: bool) -> bool {
+        let now_ns = now.as_us().saturating_mul(1000);
+        // Whole quanta only on calm high-rate paths, where wake-ups cost most; below that a
+        // wake-up may still send what built up (a 100 Mbit/s multipath route that dies then
+        // recovers faster when packets aren't held for the next due one).
+        let whole = large && rate >= QUANTUM_HIGH_RATE;
         rate == 0
-            || self.t_ns
-                <= now
-                    .as_us()
-                    .saturating_mul(1000)
-                    .saturating_add(Self::ahead_ns(rate, mps, large))
+            || self.t_ns <= now_ns
+            || ((!whole || self.burst_at == now_ns)
+                && self.t_ns <= now_ns.saturating_add(Self::ahead_ns(rate, mps, large)))
     }
 
     /// An ack-eliciting packet of `bytes` went out at `now`.
@@ -191,6 +208,9 @@ impl Pacer {
             return;
         }
         let now_ns = now.as_us().saturating_mul(1000);
+        if self.t_ns <= now_ns {
+            self.burst_at = now_ns;
+        }
         let floor = now_ns.saturating_sub(Self::burst_ns(rate, mps, burst_us));
         self.t_ns = self
             .t_ns
@@ -307,14 +327,28 @@ mod tests {
     fn late_wakeup_catches_up_within_the_burst() {
         let mut p = Pacer::new();
         drive(&mut p, 0, 1000, GBIT, true);
-        // Wake 60 µs late: the ~5.5 missed packets go out at once, but no more than the burst.
-        let now = Instant::from_us(1060);
+        // Wake 60 µs after the next packet was due: the ~5.5 packets due by then go out, then
+        // the rest of one 46-packet quantum early, and no more.
+        let now = Instant::from_us(p.next_time(GBIT).unwrap().as_us() + 60);
         let mut n = 0;
         while p.can_send(now, GBIT, MPS, true) {
             p.on_sent(now, MPS, GBIT, MPS, 125);
             n += 1;
         }
-        assert!((5..=7).contains(&n), "{n}");
+        assert!((50..=53).contains(&n), "{n}");
+    }
+
+    /// A wake-up before the next packet is due (an ACK, say) sends nothing paced: early packets
+    /// only go out in the poll that sent a due one, so each wake sends a whole quantum.
+    #[test]
+    fn early_wakeup_sends_nothing() {
+        let mut p = Pacer::new();
+        drive(&mut p, 0, 1000, GBIT, true);
+        let due = p.next_time(GBIT).unwrap().as_us();
+        for us in [due - 300, due - 100, due - 1] {
+            assert!(!p.can_send(Instant::from_us(us), GBIT, MPS, true), "{us}");
+        }
+        assert!(p.can_send(Instant::from_us(due), GBIT, MPS, true));
     }
 
     #[test]
