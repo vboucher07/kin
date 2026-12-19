@@ -13,6 +13,8 @@
 //! Only IPv6 is handled (the TUN bridge carries IPv6 only). Anything else passes through
 //! unchanged, one packet per write.
 
+use crate::tun::PacketBuf;
+
 /// Length of `struct virtio_net_hdr` (without `num_buffers`).
 pub(crate) const VNET_HDR_LEN: usize = 10;
 
@@ -107,27 +109,26 @@ fn tcp_checksum_v6(pkt: &mut [u8], t: usize) {
 }
 
 /// Splits one frame read from an offload TUN (`virtio_net_hdr` + IP packet) into ordinary IP
-/// packets with complete checksums, appending each to `out` (reused buffers). Returns how many
-/// were produced; 0 for a frame that can't be handled (dropped, as a NIC would).
-pub(crate) fn split(frame: &[u8], out: &mut Vec<Vec<u8>>) -> usize {
+/// packets with complete checksums, appending each to `out`. Returns how many were produced; 0
+/// for a frame that can't be handled (dropped, as a NIC would).
+pub(crate) fn split(frame: &[u8], out: &mut PacketBuf) -> usize {
     let Some(h) = VnetHdr::parse(frame) else {
         return 0;
     };
     let pkt = &frame[VNET_HDR_LEN..];
     match h.gso_type & !GSO_ECN {
         GSO_NONE => {
-            let mut p = pkt.to_vec();
+            let start = usize::from(h.csum_start);
+            let at = start + usize::from(h.csum_offset);
+            if h.flags & F_NEEDS_CSUM != 0 && at + 2 > pkt.len() {
+                return 0;
+            }
+            let p = out.push_parts(&[pkt]);
             if h.flags & F_NEEDS_CSUM != 0 {
-                let start = usize::from(h.csum_start);
-                let at = start + usize::from(h.csum_offset);
-                if at + 2 > p.len() {
-                    return 0;
-                }
                 // The field holds the pseudo-header sum; the rest of the sum is ours to add.
                 let c = !fold(sum(&p[start..], 0));
                 p[at..at + 2].copy_from_slice(&c.to_be_bytes());
             }
-            out.push(p);
             1
         }
         GSO_TCPV6 => split_tcp6(pkt, h, out),
@@ -135,7 +136,7 @@ pub(crate) fn split(frame: &[u8], out: &mut Vec<Vec<u8>>) -> usize {
     }
 }
 
-fn split_tcp6(pkt: &[u8], h: VnetHdr, out: &mut Vec<Vec<u8>>) -> usize {
+fn split_tcp6(pkt: &[u8], h: VnetHdr, out: &mut PacketBuf) -> usize {
     let t = usize::from(h.csum_start);
     let mss = usize::from(h.gso_size);
     if pkt.len() < IPV6_HDR || pkt[0] >> 4 != 6 || t < IPV6_HDR || t + 20 > pkt.len() || mss == 0 {
@@ -152,9 +153,7 @@ fn split_tcp6(pkt: &[u8], h: VnetHdr, out: &mut Vec<Vec<u8>>) -> usize {
     let n = payload.len().div_ceil(mss).max(1);
     for i in 0..n {
         let chunk = &payload[(i * mss).min(payload.len())..((i + 1) * mss).min(payload.len())];
-        let mut p = Vec::with_capacity(hl + chunk.len());
-        p.extend_from_slice(&pkt[..hl]);
-        p.extend_from_slice(chunk);
+        let p = out.push_parts(&[&pkt[..hl], chunk]);
         let plen = (p.len() - IPV6_HDR) as u16;
         p[4..6].copy_from_slice(&plen.to_be_bytes());
         let seq = seq0.wrapping_add((i * mss) as u32);
@@ -167,8 +166,7 @@ fn split_tcp6(pkt: &[u8], h: VnetHdr, out: &mut Vec<Vec<u8>>) -> usize {
             fl &= !TCP_CWR;
         }
         p[t + 13] = fl;
-        tcp_checksum_v6(&mut p, t);
-        out.push(p);
+        tcp_checksum_v6(p, t);
     }
     n
 }
@@ -191,8 +189,16 @@ struct Group {
 #[derive(Default)]
 pub(crate) struct Coalescer {
     groups: Vec<Group>,
+    /// Packet buffers of finished groups, for reuse.
+    spare: Vec<Vec<u8>>,
     /// Frames ready to write, in order: `virtio_net_hdr` + packet.
-    frames: Vec<Vec<u8>>,
+    frames: PacketBuf,
+}
+
+impl core::fmt::Debug for Coalescer {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("Coalescer").finish_non_exhaustive()
+    }
 }
 
 /// Bytes that must be equal for two segments to join (as Linux GRO checks): the IPv6 first
@@ -263,8 +269,11 @@ impl Coalescer {
             // Out of order or too big: the flow's current group ends here.
             g.closed = true;
         }
+        let mut buf = self.spare.pop().unwrap_or_default();
+        buf.clear();
+        buf.extend_from_slice(p);
         self.groups.push(Group {
-            pkt: p.to_vec(),
+            pkt: buf,
             mss: len,
             segs: 1,
             next_seq: seq.wrapping_add(len as u32),
@@ -273,25 +282,25 @@ impl Coalescer {
     }
 
     fn flush_frame_plain(&mut self, p: &[u8]) {
-        let mut f = Vec::with_capacity(VNET_HDR_LEN + p.len());
-        f.extend_from_slice(&[0u8; VNET_HDR_LEN]);
-        f.extend_from_slice(p);
-        self.frames.push(f);
+        self.frames.push_parts(&[&[0u8; VNET_HDR_LEN], p]);
     }
 
     /// Finishes every group and returns the frames to write, each `virtio_net_hdr` + packet.
-    pub(crate) fn finish(&mut self) -> &mut Vec<Vec<u8>> {
+    pub(crate) fn finish(&mut self) -> &PacketBuf {
         self.emit_groups();
-        &mut self.frames
+        &self.frames
+    }
+
+    /// Forgets the frames returned by [`Self::finish`], keeping the buffers.
+    pub(crate) fn clear(&mut self) {
+        self.frames.clear();
     }
 
     fn emit_groups(&mut self) {
-        for g in self.groups.drain(..) {
-            let mut f = Vec::with_capacity(VNET_HDR_LEN + g.pkt.len());
-            f.extend_from_slice(&[0u8; VNET_HDR_LEN]);
-            f.extend_from_slice(&g.pkt);
+        let mut groups = core::mem::take(&mut self.groups);
+        for mut g in groups.drain(..) {
             if g.segs > 1 {
-                let p = &mut f[VNET_HDR_LEN..];
+                let p = &mut g.pkt[..];
                 let plen = (p.len() - IPV6_HDR) as u16;
                 p[4..6].copy_from_slice(&plen.to_be_bytes());
                 // CHECKSUM_PARTIAL: the field holds the pseudo-header sum and the kernel
@@ -309,12 +318,15 @@ impl Coalescer {
                     csum_start: IPV6_HDR as u16,
                     csum_offset: 16,
                 };
-                let hdr: &mut [u8; VNET_HDR_LEN] =
-                    (&mut f[..VNET_HDR_LEN]).try_into().expect("header length");
-                h.write(hdr);
+                let mut hdr = [0u8; VNET_HDR_LEN];
+                h.write(&mut hdr);
+                self.frames.push_parts(&[&hdr, &g.pkt]);
+            } else {
+                self.frames.push_parts(&[&[0u8; VNET_HDR_LEN], &g.pkt]);
             }
-            self.frames.push(f);
+            self.spare.push(g.pkt);
         }
+        self.groups = groups;
     }
 }
 
@@ -377,7 +389,7 @@ mod tests {
         };
         h.write((&mut frame[..]).try_into().unwrap());
         frame.extend_from_slice(&big);
-        let mut out = Vec::new();
+        let mut out = PacketBuf::default();
         assert_eq!(split(&frame, &mut out), 3);
         let mut joined = Vec::new();
         for (i, p) in out.iter().enumerate() {
@@ -408,10 +420,10 @@ mod tests {
         };
         h.write((&mut frame[..]).try_into().unwrap());
         frame.extend_from_slice(&p);
-        let mut out = Vec::new();
+        let mut out = PacketBuf::default();
         assert_eq!(split(&frame, &mut out), 1);
-        assert!(checksum_ok(&out[0]));
-        assert_eq!(out[0], tcp6(5, 0x10, b"abcdef"));
+        assert!(checksum_ok(out.get(0)));
+        assert_eq!(out.get(0), &tcp6(5, 0x10, b"abcdef")[..]);
     }
 
     #[test]
@@ -424,20 +436,26 @@ mod tests {
             c.push(&tcp6(seq, 0x10 | if last { TCP_PSH } else { 0 }, chunk));
             seq += chunk.len() as u32;
         }
-        let frames = c.finish().clone();
-        assert_eq!(frames.len(), 1);
-        let h = VnetHdr::parse(&frames[0]).unwrap();
+        let frame = {
+            let frames = c.finish();
+            assert_eq!(frames.len(), 1);
+            frames.get(0).to_vec()
+        };
+        let h = VnetHdr::parse(&frame).unwrap();
         assert_eq!(
             (h.gso_type, h.gso_size, h.flags),
             (GSO_TCPV6, 1200, F_NEEDS_CSUM)
         );
         // What the kernel would cut it into again matches the original segments.
-        let mut out = Vec::new();
-        assert_eq!(split(&frames[0], &mut out), 5);
+        let mut out = PacketBuf::default();
+        assert_eq!(split(&frame, &mut out), 5);
         let joined: Vec<u8> = out.iter().flat_map(|p| p[60..].to_vec()).collect();
         assert_eq!(joined, data);
-        assert!(out.iter().all(|p| checksum_ok(p)));
-        assert!(out[4][IPV6_HDR + 13] & TCP_PSH != 0);
+        assert!(out.iter().all(checksum_ok));
+        assert!(out.get(4)[IPV6_HDR + 13] & TCP_PSH != 0);
+        // Reused after clear: the next batch starts empty.
+        c.clear();
+        assert_eq!(c.finish().len(), 0);
     }
 
     #[test]
@@ -461,6 +479,6 @@ mod tests {
         assert_eq!(frames.len(), 5);
         let gso: Vec<u8> = frames.iter().map(|f| f[1]).collect();
         assert_eq!(gso, vec![GSO_TCPV6, 0, 0, 0, 0]);
-        assert_eq!(frames[2][VNET_HDR_LEN + IPV6_HDR + 13], TCP_SYN);
+        assert_eq!(frames.get(2)[VNET_HDR_LEN + IPV6_HDR + 13], TCP_SYN);
     }
 }
