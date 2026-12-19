@@ -18,6 +18,7 @@
 //! iface far  stream rate=10M -- ssh far.example.org kin link /run/kin/link.sock
 //! iface bus  can dev=can0 node=5 fd=on rate=1M
 //! iface lan  ethernet dev=eth0
+//! iface vhf  kiss connect=127.0.0.1:8001 node=12
 //! iface cafe udp bind=10.0.0.5:4243 relay=off
 //! ```
 //! - `identity PATH`: the identity seed file (a command line `--identity` wins).
@@ -45,6 +46,9 @@
 //!     connection, such as `kin link PATH`, is a peer). Rate defaults to 10M. No `key-file` yet.
 //!     `node=1..254` (not with `listen=`): multi-drop addressing as on serial, for a shared
 //!     medium behind the stream.
+//!   - kiss ([`kiss`]): a TNC at `device=PATH` (with `baud=`, default 115200) or
+//!     `connect=HOST:PORT` (Direwolf: 8001); `port=0..15` (TNC port, default 0); `node=1..254`
+//!     for several stations on a channel. MTU defaults to 500, rate to 1200. No `key-file` yet.
 //!   - ethernet ([`ethernet`], Linux `AF_PACKET`, needs `CAP_NET_RAW`): `dev=` (required),
 //!     `ethertype=` (default 0x88b5). One packet per frame; every Kin machine on the segment
 //!     is a peer. MTU from the device, rate from its link speed. No `key-file` yet.
@@ -120,6 +124,7 @@ pub mod ble;
 pub mod can;
 pub mod discover;
 pub mod ethernet;
+pub mod kiss;
 pub mod netkey;
 pub(crate) mod serial;
 pub mod stream;
@@ -186,6 +191,8 @@ pub enum IfaceKind {
         /// The kernel drives the RS-485 transmitter with RTS (`rs485=rts`, Linux).
         rs485_rts: bool,
     },
+    /// A packet radio TNC speaking KISS ([`kiss`]), over serial or TCP.
+    Kiss(kiss::KissConfig),
     /// Raw Ethernet frames ([`ethernet`]); every Kin machine on the segment is a peer.
     Ethernet(ethernet::EthernetConfig),
     /// A CAN bus through SocketCAN ([`can`]); every node on it is a peer.
@@ -566,6 +573,7 @@ fn parse_iface(name: &str, kind: &str, kv: &[&str]) -> Result<IfaceConfig, Strin
     let (mut can_dev, mut can_node, mut can_fd, mut can_frame) = (None, None, false, None);
     let mut can_prefix = kin_net::wire::can::DEFAULT_PREFIX;
     let mut eth_type = ethernet::DEFAULT_ETHERTYPE;
+    let (mut kiss_connect, mut kiss_port) = (None, 0u8);
     if !valid_name(name) {
         return Err(format!(
             "interface name {name:?}: 1-15 of a-z 0-9 - _ expected"
@@ -693,7 +701,15 @@ fn parse_iface(name: &str, kind: &str, kv: &[&str]) -> Result<IfaceConfig, Strin
                 }
                 connect.push(v.to_string())
             }
-            ("serial", "device") => device = Some(PathBuf::from(v)),
+            ("serial" | "kiss", "device") => device = Some(PathBuf::from(v)),
+            ("kiss", "connect") => kiss_connect = Some(v.to_string()),
+            ("kiss", "port") => {
+                kiss_port = v
+                    .parse::<u8>()
+                    .ok()
+                    .filter(|&p| p <= 15)
+                    .ok_or_else(|| format!("port: expected 0-15, got {v:?}"))?
+            }
             ("can" | "ethernet", "dev") => can_dev = Some(v.to_string()),
             ("ethernet", "ethertype") => {
                 eth_type = v
@@ -733,7 +749,7 @@ fn parse_iface(name: &str, kind: &str, kv: &[&str]) -> Result<IfaceConfig, Strin
                     .filter(|&p| p <= 0x1FFF)
                     .ok_or_else(|| format!("prefix: expected 0-0x1fff, got {v:?}"))?
             }
-            ("serial" | "stream", "node") => {
+            ("serial" | "stream" | "kiss", "node") => {
                 bus_node = Some(
                     v.parse::<u8>()
                         .ok()
@@ -772,19 +788,19 @@ fn parse_iface(name: &str, kind: &str, kv: &[&str]) -> Result<IfaceConfig, Strin
                     format!("psm: expected an LE dynamic PSM 0x80-0xff, got {v:?}")
                 })?
             }
-            ("serial", "baud") => {
+            ("serial" | "kiss", "baud") => {
                 baud = v
                     .parse::<u32>()
                     .ok()
                     .filter(|&b| b >= 300)
                     .ok_or_else(|| format!("baud: expected a rate >= 300, got {v:?}"))?
             }
-            ("udp" | "tcp" | "serial" | "stream" | "can" | "ethernet", _) => {
+            ("udp" | "tcp" | "serial" | "stream" | "can" | "ethernet" | "kiss", _) => {
                 return Err(format!("unknown {kind} key {k:?}"));
             }
             _ => {
                 return Err(format!(
-                    "unknown interface kind {kind:?} (udp, tcp, serial, stream, can, ethernet)"
+                    "unknown interface kind {kind:?} (udp, tcp, serial, stream, can, ethernet, kiss)"
                 ));
             }
         }
@@ -817,6 +833,18 @@ fn parse_iface(name: &str, kind: &str, kv: &[&str]) -> Result<IfaceConfig, Strin
         "stream" if bus_node.is_some() && stream_listen.is_some() => {
             return Err("stream: node= is for a shared medium, not listen=".into());
         }
+        "kiss" if key_file.is_some() => {
+            return Err("kiss: key-file isn't supported on KISS interfaces yet".into());
+        }
+        "kiss" => IfaceKind::Kiss(kiss::KissConfig {
+            target: match (device, kiss_connect) {
+                (Some(device), None) => kiss::KissTarget::Serial { device, baud },
+                (None, Some(a)) => kiss::KissTarget::Tcp(a),
+                _ => return Err("kiss: exactly one of device=PATH or connect=HOST:PORT".into()),
+            },
+            port: kiss_port,
+            node: bus_node,
+        }),
         "ethernet" if key_file.is_some() => {
             return Err("ethernet: key-file isn't supported on Ethernet interfaces yet".into());
         }
@@ -869,7 +897,7 @@ fn parse_iface(name: &str, kind: &str, kv: &[&str]) -> Result<IfaceConfig, Strin
         },
         _ => {
             return Err(format!(
-                "unknown interface kind {kind:?} (udp, tcp, serial, stream, can, ethernet, ble)"
+                "unknown interface kind {kind:?} (udp, tcp, serial, stream, can, ethernet, kiss, ble)"
             ));
         }
     };
@@ -986,6 +1014,33 @@ mod tests {
             "iface bt ble addr=02:11:22:33:44:55 addr-type=x\n",
             "iface bt ble addr=02:11:22:33:44:55 key-file=k\n",
             "iface bt ble addr=02:11:22:33:44:55 device=/dev/x\n",
+        ] {
+            assert!(NetConfig::parse(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn parse_kiss() {
+        let c = NetConfig::parse("iface vhf kiss connect=127.0.0.1:8001 node=12 port=1\n").unwrap();
+        assert_eq!(
+            c.ifaces[0].kind,
+            IfaceKind::Kiss(kiss::KissConfig {
+                target: kiss::KissTarget::Tcp("127.0.0.1:8001".into()),
+                port: 1,
+                node: Some(12),
+            })
+        );
+        let c = NetConfig::parse("iface r kiss device=/dev/ttyUSB0 baud=9600\n").unwrap();
+        assert!(matches!(
+            &c.ifaces[0].kind,
+            IfaceKind::Kiss(k) if k.node.is_none()
+                && k.target == kiss::KissTarget::Serial { device: "/dev/ttyUSB0".into(), baud: 9600 }
+        ));
+        for bad in [
+            "iface r kiss\n",
+            "iface r kiss device=/dev/x connect=h:1\n",
+            "iface r kiss connect=h:1 port=16\n",
+            "iface r kiss connect=h:1 node=255\n",
         ] {
             assert!(NetConfig::parse(bad).is_err(), "{bad}");
         }

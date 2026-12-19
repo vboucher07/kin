@@ -27,6 +27,9 @@ iface lora1 serial device=/dev/serial/by-id/usb-Kin_... baud=921600 mtu=512 arq=
 # Kin over SSH: the far host runs a stream interface with listen=/run/kin/link.sock
 iface far stream rate=20M -- ssh -T far.example.org kin link /run/kin/link.sock
 
+# Packet radio through Direwolf's KISS port; station 12 on a shared channel
+iface vhf kiss connect=127.0.0.1:8001 node=12 rate=1200
+
 # Raw Ethernet frames, no IP needed (Linux, CAP_NET_RAW)
 iface lan ethernet dev=eth0
 
@@ -79,7 +82,7 @@ global kin.files
 Syntax:
 
 ```text
-iface <NAME> <udp|tcp|serial|stream|can|ethernet|ble> [key=value ...]
+iface <NAME> <udp|tcp|serial|stream|can|ethernet|kiss|ble> [key=value ...]
 iface <NAME> stream [key=value ...] -- COMMAND [ARGS ...]
 ```
 
@@ -142,6 +145,25 @@ With a command or `connect=`, `node=1..254` uses the same multi-drop addressing 
 behind the stream (an RS-485 bus reached through a network serial server, for example).
 
 `key-file` isn't supported yet. Unix sockets aren't available on Windows; commands are.
+
+**`kiss`:** Kin over a packet radio TNC or software modem that speaks KISS (Direwolf, hardware TNCs, radios with a
+built-in TNC), one packet per KISS data frame. The TNC does channel access (carrier sense and persistence). Exactly
+one of:
+- `device=PATH` (with `baud=N`, default `115200`) — a TNC on a serial port.
+- `connect=HOST:PORT` — a TNC over TCP; Direwolf listens on port 8001. Reconnects after 1 s, doubling up to 30 s.
+
+Also:
+- `port=0..15` *(default `0`)* — the TNC port, on multi-port TNCs.
+- `node=1..254` — this station's address when several Kin stations share the channel (the same addressing as a
+  multi-drop serial line). Without it the link has one peer.
+
+The MTU defaults to 500 bytes (what most TNCs accept in one frame) and the rate to 1200 bit/s; set both to match
+the modem. Packets under 1280 bytes mean sessions use the classic key exchange, not the post-quantum one.
+`key-file` isn't supported yet.
+
+Kin always encrypts. Many countries forbid encryption meant to hide the content of amateur radio transmissions,
+so on amateur bands Kin is likely not allowed; use it on licence-free bands or under licences that permit it. Check
+your local rules.
 
 **`ethernet` (Linux):** Kin packets carried directly in Ethernet frames with their own EtherType, one packet per
 frame. Machines on the same switch or cable talk with no IP configuration at all. Every Kin machine on the segment

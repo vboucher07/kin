@@ -122,7 +122,7 @@ impl Bus {
 
     /// The sender and the packet of a frame for this node, or `None` for one that isn't
     /// (another node's, or our own echo on a two-wire line).
-    fn unwrap<'a>(&self, p: &'a [u8]) -> Option<(u8, &'a [u8])> {
+    pub(crate) fn unwrap<'a>(&self, p: &'a [u8]) -> Option<(u8, &'a [u8])> {
         match p {
             [dst, src, rest @ ..]
                 if (*dst == self.node || *dst == BUS_BROADCAST)
@@ -148,6 +148,31 @@ pub(crate) struct SerialIface {
     rx: Mutex<Option<Receiver<Vec<u8>>>>,
     /// Frames dropped on receive (bad CRC/COBS, too long): line quality, for logs.
     pub(crate) bad_frames: AtomicU64,
+}
+
+/// The serial port type: reads return within about 100 ms when nothing arrives.
+#[cfg(unix)]
+pub(crate) type Port = SerialPort;
+/// The serial port type: reads return within about 100 ms when nothing arrives.
+#[cfg(windows)]
+pub(crate) type Port = SerialPort;
+
+/// Opens `device` in raw mode at `baud`.
+pub(crate) fn open_port(device: &Path, baud: u32) -> io::Result<Port> {
+    #[cfg(unix)]
+    {
+        configure_port(device, baud)?;
+        let port = OpenOptions::new().read(true).write(true).open(device)?;
+        #[cfg(target_os = "macos")]
+        if baud > 230_400 {
+            crate::sys::macos::set_serial_baud(&port, baud)?;
+        }
+        Ok(port)
+    }
+    #[cfg(windows)]
+    {
+        SerialPort::open(device, baud)
+    }
 }
 
 #[cfg(unix)]
@@ -200,18 +225,7 @@ impl SerialIface {
         node: Option<u8>,
         rs485_rts: bool,
     ) -> io::Result<Self> {
-        #[cfg(unix)]
-        let port = {
-            configure_port(device, baud)?;
-            let port = OpenOptions::new().read(true).write(true).open(device)?;
-            #[cfg(target_os = "macos")]
-            if baud > 230_400 {
-                crate::sys::macos::set_serial_baud(&port, baud)?;
-            }
-            port
-        };
-        #[cfg(windows)]
-        let port = SerialPort::open(device, baud)?;
+        let port = open_port(device, baud)?;
         if rs485_rts {
             crate::sys::serial_rs485_rts(&port)?;
         }

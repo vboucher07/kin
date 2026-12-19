@@ -14,6 +14,9 @@ to the wire format) is a new minor version; see [CONTRIBUTING.md](CONTRIBUTING.m
   connect to (`connect=PATH`) or one to listen on (`listen=PATH`, each connection a peer).
   Commands are restarted and sockets reconnected when they end.
 - `kin link SOCKET`: joins stdin and stdout to a `stream` interface's `listen=` socket.
+- `kiss` interfaces: Kin over packet radio TNCs and software modems such as Direwolf, on a
+  serial port or TCP (`iface vhf kiss connect=127.0.0.1:8001`), one or several stations per
+  channel. The KISS codec (`kin_net::wire::kiss`) is `no_std`.
 - `ethernet` interfaces (Linux): Kin directly in Ethernet frames with its own EtherType, so
   machines on one switch or cable talk without any IP configuration (`iface lan ethernet
   dev=eth0`, needs `CAP_NET_RAW`).
