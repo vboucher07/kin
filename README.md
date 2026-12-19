@@ -115,9 +115,15 @@ machine:
 | | Kin | TCP + TLS 1.3 | QUIC (quinn) | WireGuard + TCP |
 |---|---:|---:|---:|---:|
 | 1 Gbit/s link | 118.5 MB/s | 119.3 MB/s | 116.1 MB/s | 114.4 MB/s |
+| CPU time at 1 Gbit/s, both ends | 1.65 s/GB ¹ (file: 2.01) | 0.45 s/GB | 2.09 s/GB | ~10 s/GB |
 | 100 Mbit/s, 40 ms, 5 % loss | 8.33 MB/s | 0.18 MB/s | 8.46 MB/s | 0.13 MB/s |
 | No link limit, one connection | 2 222 MB/s | 4 626 MB/s | 1 013 MB/s | 696 MB/s |
 | Request and reply, 40 ms RTT, cold | 41 ms | ~121 ms | ~82 ms | ~80 ms |
+
+¹ Transport only (`kin-mem`: constant in-memory buffer, discarded on arrival — the same work `netcmp`
+does for TLS and QUIC, leaving out file I/O). End-to-end file transfer (`kin send` to `kin listen`,
+which also reads and writes the 1 GB file on tmpfs) is 2.01 s/GB. WireGuard's number counts whole-host
+CPU including kernel `wg-crypt` threads.
 
 The full table, the conditions, and how to reproduce it are in
 [Comparison with other protocols](docs/book/src/comparison.md).

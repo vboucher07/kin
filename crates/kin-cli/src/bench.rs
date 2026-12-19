@@ -254,3 +254,101 @@ pub fn run(
     }
     Ok(())
 }
+
+/// Hidden `kin bench listen`: transport-only listener using the exact same `Endpoint`/`Stream`
+/// defaults as `kin listen`, reading every stream into a discard buffer instead of writing a file.
+pub fn listen(o: &crate::Opts) -> Result<()> {
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let threads = o.threads.unwrap_or(1 + cores.saturating_sub(1).clamp(1, 4));
+    let ep = crate::endpoint(o, threads)?;
+    let dest = crate::add_destination(o, &ep, &o.name).map_err(crate::io_err)?;
+    ep.announce_every(&dest, b"", crate::REANNOUNCE)
+        .map_err(crate::io_err)?;
+    let shards = ep.shards();
+    println!(
+        "listening on {} as {} {} ({shards} node thread{})",
+        crate::bound_on(&ep),
+        o.name,
+        dest.address,
+        if shards == 1 { "" } else { "s" }
+    );
+    crate::print_identity(o, &ep);
+    crate::print_interfaces(ep.interfaces());
+    loop {
+        let c = ep.accept().map_err(crate::io_err)?;
+        std::thread::spawn(move || serve_discard(c));
+    }
+}
+
+/// One transport-only connection: echoes `P` pings (like `kin listen`) and discards streams.
+fn serve_discard(c: Connection) {
+    let dg = c.clone();
+    let datagrams = std::thread::spawn(move || {
+        let mut b = [0u8; 2048];
+        while let Ok(n) = dg.recv_datagram(&mut b) {
+            if b.first() == Some(&b'P') && n == 9 {
+                b[0] = b'Q';
+                let _ = dg.send_datagram(&b[..9]);
+            }
+        }
+    });
+    while let Ok(mut s) = c.accept_stream() {
+        std::thread::spawn(move || {
+            let mut buf = vec![0u8; 256 * 1024];
+            while let Ok(n) = s.read(&mut buf) {
+                if n == 0 {
+                    let _ = s.finish();
+                    break;
+                }
+            }
+        });
+    }
+    let _ = datagrams.join();
+    let _ = c.wait_closed(None);
+}
+
+/// Hidden `kin bench send <address> <bytes>`: transport-only sender using the exact same
+/// `Endpoint`/`Stream` defaults as `kin send`, writing a constant in-memory buffer.
+pub fn send(o: &crate::Opts, addr: &str, bytes: u64) -> Result<()> {
+    let addr = crate::parse_addr(addr)?;
+    let ep = crate::client_threads(o, o.threads.unwrap_or(2).clamp(1, 2))?;
+    let (c, hs) = crate::connect(&ep, &addr)?;
+    eprintln!("connected in {:.1} ms", hs.as_secs_f64() * 1e3);
+    let mut s = c.open_stream().map_err(|e| format!("stream: {e}"))?;
+    let data = vec![0xa5u8; 1 << 20];
+    let start = StdInstant::now();
+    let mut left = bytes;
+    while left > 0 {
+        let want = (left as usize).min(data.len());
+        s.write_all(&data[..want])
+            .map_err(|e| format!("stream: {e}"))?;
+        left -= want as u64;
+    }
+    s.finish().map_err(|e| format!("stream: {e}"))?;
+    let mut rest = Vec::new();
+    s.read_to_end(&mut rest)
+        .map_err(|e| format!("stream: {e}"))?;
+    let took = start.elapsed();
+    let stats = c.stats().ok();
+    let _ = c.close();
+    let secs = took.as_secs_f64();
+    let mb_s = if secs > 0.0 {
+        bytes as f64 / 1e6 / secs
+    } else {
+        0.0
+    };
+    println!("sent bench: {bytes} bytes in {secs:.2} s = {mb_s:.1} MB/s");
+    if let Some(st) = stats {
+        println!(
+            "  packets {} lost {} (spurious {}) retransmitted {} B, probe timeouts {}, srtt {:.2} ms, cwnd {} B",
+            st.transport.packets_sent,
+            st.transport.packets_lost,
+            st.transport.spurious_losses,
+            st.transport.bytes_retransmitted,
+            st.transport.ptos,
+            st.transport.srtt_us as f64 / 1000.0,
+            st.transport.cwnd
+        );
+    }
+    Ok(())
+}

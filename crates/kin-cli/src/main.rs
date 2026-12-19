@@ -506,6 +506,13 @@ fn main() -> ExitCode {
             ["dht", rest @ ..] => area::dht(&o, rest),
             ["tun", rest @ ..] => tun::run(&o, rest),
             ["dump", rest @ ..] => dump::run(rest),
+            ["bench", "listen"] => bench::listen(&o),
+            ["bench", "send", addr, bytes] => {
+                let bytes: u64 = bytes
+                    .parse()
+                    .map_err(|_| format!("bad byte count {bytes:?}"))?;
+                bench::send(&o, addr, bytes)
+            }
             ["bench"] => bench::run(
                 o.conns.max(1),
                 o.size_mib << 20,
@@ -553,13 +560,13 @@ fn mb_s(bytes: u64, d: Duration) -> f64 {
     bytes as f64 / 1e6 / d.as_secs_f64().max(1e-9)
 }
 
-fn io_err(e: io::Error) -> String {
+pub(crate) fn io_err(e: io::Error) -> String {
     format!("network: {e}")
 }
 
 /// The daemon's endpoint if there is one (`daemon.rs`), else binds one with `threads`
 /// driver threads.
-fn endpoint(o: &Opts, threads: usize) -> Result<Endpoint> {
+pub(crate) fn endpoint(o: &Opts, threads: usize) -> Result<Endpoint> {
     match daemon::connect(o)? {
         Some(ep) => Ok(ep),
         None => bind_endpoint(o, threads),
