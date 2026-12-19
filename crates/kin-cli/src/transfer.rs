@@ -23,7 +23,7 @@
 
 use std::collections::HashMap;
 use std::fs::File;
-use std::io::{self, BufWriter, Read, Write};
+use std::io::{self, Read, Write};
 #[cfg(unix)]
 use std::os::unix::fs::FileExt;
 #[cfg(windows)]
@@ -344,11 +344,12 @@ pub(crate) fn receive_file(mut s: Stream, dir: &Path, peer: [u8; 32]) -> Result<
     }
 }
 
-/// A version 1 transfer: the file in order, through a buffer.
+/// A version 1 transfer: the file in order, written straight to disk (the reader already pulls
+/// large chunks, so a second user-space buffer would only add a copy).
 struct Incoming {
     size: u64,
     got: u64,
-    out: Option<BufWriter<File>>,
+    out: Option<File>,
     name: String,
     part: PathBuf,
     start: StdInstant,
@@ -362,7 +363,7 @@ impl Incoming {
         Ok(Incoming {
             size,
             got: 0,
-            out: Some(BufWriter::with_capacity(1 << 20, f)),
+            out: Some(f),
             name: name.into(),
             part,
             start: StdInstant::now(),
@@ -385,9 +386,7 @@ impl Incoming {
         if self.got != self.size {
             return Err(format!("short file: {} of {} bytes", self.got, self.size));
         }
-        if let Some(mut out) = self.out.take() {
-            out.flush().map_err(|e| format!("write: {e}"))?;
-        }
+        self.out.take();
         publish(&self.part, &dir.join(&self.name), self.size, self.start)
     }
 }
