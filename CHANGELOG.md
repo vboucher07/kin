@@ -8,6 +8,8 @@ to the wire format) is a new minor version; see [CONTRIBUTING.md](CONTRIBUTING.m
 ## [Unreleased]
 
 ### Added
+- Book: running Kin through web proxies and firewalls over WebSocket and HTTPS, with a
+  `stream` interface, websocat and a web server.
 
 - `stream` interfaces: Kin's serial framing over a command's stdin and stdout
   (`iface far stream -- ssh far.example.org kin link /run/kin/link.sock`), a Unix socket to
