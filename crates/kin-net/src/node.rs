@@ -8250,16 +8250,18 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
                 },
             );
         }
-        let jitter = self.area_jitter_ms(AREA_ANNOUNCE_MS / 10);
-        for o in self.own_area.iter_mut().flatten() {
-            if now >= o.next {
-                o.next = now.add_ms(AREA_ANNOUNCE_MS - jitter);
-                o.seq = o
-                    .seq
-                    .saturating_add(1)
-                    .max(cfg.announce_epoch.saturating_add(now.as_ms()))
-                    .min(MAX_ANNOUNCE_SEQUENCE);
-                o.pending = true;
+        if self.own_area.iter().flatten().any(|o| now >= o.next) {
+            let jitter = self.area_jitter_ms(AREA_ANNOUNCE_MS / 10);
+            for o in self.own_area.iter_mut().flatten() {
+                if now >= o.next {
+                    o.next = now.add_ms(AREA_ANNOUNCE_MS - jitter);
+                    o.seq = o
+                        .seq
+                        .saturating_add(1)
+                        .max(cfg.announce_epoch.saturating_add(now.as_ms()))
+                        .min(MAX_ANNOUNCE_SEQUENCE);
+                    o.pending = true;
+                }
             }
         }
         #[cfg(feature = "dht")]
