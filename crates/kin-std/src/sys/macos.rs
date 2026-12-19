@@ -278,12 +278,21 @@ pub(super) fn udp_bind_shared(addr: SocketAddr) -> io::Result<UdpSocket> {
     Ok(s)
 }
 
-/// Sets `SO_RCVBUF` (`recv`) or `SO_SNDBUF` to `bytes`.
+/// Sets `SO_RCVBUF` (`recv`) or `SO_SNDBUF` to `bytes`, or as close below it as the system
+/// allows: a request above `kern.ipc.maxsockbuf` fails outright (`ENOBUFS`) and would leave the
+/// small default (42 KB for UDP on FreeBSD, less than one 64 KB send burst), so each refusal
+/// halves the request, down to 64 KB.
 pub(super) fn set_buffer_size(socket: &UdpSocket, recv: bool, bytes: usize) -> io::Result<usize> {
     let fd = socket.as_raw_fd();
     let opt = if recv { SO_RCVBUF } else { SO_SNDBUF };
-    let v = c_int::try_from(bytes).unwrap_or(c_int::MAX);
-    setsockopt_int(fd, SOL_SOCKET, opt, v)?;
+    let mut v = c_int::try_from(bytes).unwrap_or(c_int::MAX);
+    loop {
+        match setsockopt_int(fd, SOL_SOCKET, opt, v) {
+            Ok(()) => break,
+            Err(_) if v / 2 >= 64 * 1024 => v /= 2,
+            Err(e) => return Err(e),
+        }
+    }
     getsockopt_int(fd, SOL_SOCKET, opt).map(|n| usize::try_from(n).unwrap_or(0))
 }
 
