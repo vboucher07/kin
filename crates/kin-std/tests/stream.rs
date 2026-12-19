@@ -96,8 +96,9 @@ fn over_a_command() {
     // This test binary, re-run with only `link_helper`, is the far end (`kin link PATH`).
     let exe = std::env::current_exe().unwrap();
     let cmd = format!(
-        "{HELPER_ENV}={} exec {} --exact link_helper --nocapture --test-threads=1 -q",
+        "{HELPER_ENV}={} exec {}{} --exact link_helper --nocapture --test-threads=1 -q",
         path.display(),
+        runner_prefix(),
         exe.display()
     );
     let client = bind(
@@ -107,6 +108,16 @@ fn over_a_command() {
     client.wait_announce(&dest, T).unwrap();
     exchange(srv, &client, &dest, 256 << 10);
     let _ = std::fs::remove_file(path);
+}
+
+/// The cargo runner the tests run under, with a trailing space, or nothing. Cross-tests run
+/// through one (`CARGO_TARGET_<TRIPLE>_RUNNER=qemu-arm`), and a foreign binary can only be
+/// re-run through it: without binfmt registration the shell can't execute it directly.
+fn runner_prefix() -> String {
+    std::env::vars()
+        .find(|(k, _)| k.starts_with("CARGO_TARGET_") && k.ends_with("_RUNNER"))
+        .map(|(_, v)| format!("{v} "))
+        .unwrap_or_default()
 }
 
 /// Not a test of its own: `kin link` for [`over_a_command`]. The test harness's own lines on
