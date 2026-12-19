@@ -690,9 +690,9 @@ fn service(r: &Remote, c: &Arc<ConnShared>, enc: &mut Enc) {
             }
             more |= !st.dgram_out.is_empty();
             if changed {
-                let waiters = st.waiters > 0;
+                let w = super::Wake::all(st);
                 drop(guard);
-                c.notify_unlocked(waiters);
+                c.notify_unlocked(w);
             }
         }
         if r.write(&enc.buf).is_err() || !more {
