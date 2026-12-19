@@ -86,6 +86,51 @@ fn check_lengths(aad_len: usize, buf_len: usize) {
     );
 }
 
+/// One packet in a batch passed to [`Aes256Gcm::seal_batch`].
+#[derive(Debug)]
+pub struct SealPacket<'a> {
+    /// 96-bit nonce (must be unique per key).
+    pub nonce: [u8; NONCE_LEN],
+    /// Associated data.
+    pub aad: &'a [u8],
+    /// Plaintext encrypted in place.
+    pub buf: &'a mut [u8],
+    /// Output 16-byte authentication tag written by [`Aes256Gcm::seal_batch`].
+    pub tag: [u8; TAG_LEN],
+}
+
+/// One packet in a batch passed to [`Aes256Gcm::open_batch`].
+#[derive(Debug)]
+pub struct OpenPacket<'a> {
+    /// 96-bit nonce.
+    pub nonce: [u8; NONCE_LEN],
+    /// Associated data.
+    pub aad: &'a [u8],
+    /// Ciphertext decrypted in place (zeroed on authentication failure).
+    pub buf: &'a mut [u8],
+    /// 16-byte authentication tag to verify before decrypting.
+    pub tag: [u8; TAG_LEN],
+    /// Set to `true` if authentication succeeded, `false` otherwise.
+    pub ok: bool,
+}
+
+/// One packet in a batch passed to [`Aes256Gcm::open_into_batch`].
+#[derive(Debug)]
+pub struct OpenIntoPacket<'a> {
+    /// 96-bit nonce.
+    pub nonce: [u8; NONCE_LEN],
+    /// Associated data.
+    pub aad: &'a [u8],
+    /// Ciphertext bytes.
+    pub ct: &'a [u8],
+    /// Output plaintext buffer (same length as `ct`; zeroed on failure).
+    pub pt_out: &'a mut [u8],
+    /// 16-byte authentication tag to verify before decrypting.
+    pub tag: [u8; TAG_LEN],
+    /// Set to `true` if authentication succeeded, `false` otherwise.
+    pub ok: bool,
+}
+
 /// Pre-expanded AES-256-GCM key, amortising key expansion and GHASH subkey setup across messages.
 ///
 /// Key material is wiped on drop. `Debug` prints nothing secret.
@@ -257,6 +302,77 @@ impl Aes256Gcm {
             KeyInner::Portable(k) => {
                 pt_out.copy_from_slice(ct);
                 k.open_in_place(nonce, aad, pt_out, tag)
+            }
+        }
+    }
+
+    /// Encrypts a batch of packets in place under this key, writing each packet's authentication
+    /// tag into [`SealPacket::tag`].
+    ///
+    /// On CPUs with hardware AES, computes tag masks in parallel and pipelines per-packet CTR and
+    /// GHASH work.
+    pub fn seal_batch(&self, packets: &mut [SealPacket<'_>]) {
+        for p in packets.iter() {
+            check_lengths(p.aad.len(), p.buf.len());
+        }
+        match &self.inner {
+            #[cfg(any(
+                target_arch = "x86_64",
+                all(target_arch = "aarch64", target_endian = "little")
+            ))]
+            KeyInner::Hw(k) => k.seal_batch(packets),
+            KeyInner::Portable(k) => {
+                for p in packets {
+                    p.tag = k.seal_in_place(&p.nonce, p.aad, p.buf);
+                }
+            }
+        }
+    }
+
+    /// Authenticates and decrypts a batch of packets in place under this key.
+    ///
+    /// Every packet's tag is verified in constant time before its ciphertext is decrypted. A
+    /// packet whose tag fails has its buffer zeroed and [`OpenPacket::ok`] set to `false` without
+    /// affecting other packets in the batch.
+    pub fn open_batch(&self, packets: &mut [OpenPacket<'_>]) {
+        for p in packets.iter() {
+            check_lengths(p.aad.len(), p.buf.len());
+        }
+        match &self.inner {
+            #[cfg(any(
+                target_arch = "x86_64",
+                all(target_arch = "aarch64", target_endian = "little")
+            ))]
+            KeyInner::Hw(k) => k.open_batch(packets),
+            KeyInner::Portable(k) => {
+                for p in packets {
+                    p.ok = k.open_in_place(&p.nonce, p.aad, p.buf, &p.tag).is_ok();
+                }
+            }
+        }
+    }
+
+    /// Like [`Self::open_batch`], decrypting each packet from `ct` directly into `pt_out`.
+    pub fn open_into_batch(&self, packets: &mut [OpenIntoPacket<'_>]) {
+        for p in packets.iter() {
+            assert_eq!(
+                p.ct.len(),
+                p.pt_out.len(),
+                "open_into_batch length mismatch"
+            );
+            check_lengths(p.aad.len(), p.ct.len());
+        }
+        match &self.inner {
+            #[cfg(any(
+                target_arch = "x86_64",
+                all(target_arch = "aarch64", target_endian = "little")
+            ))]
+            KeyInner::Hw(k) => k.open_into_batch(packets),
+            KeyInner::Portable(k) => {
+                for p in packets {
+                    p.pt_out.copy_from_slice(p.ct);
+                    p.ok = k.open_in_place(&p.nonce, p.aad, p.pt_out, &p.tag).is_ok();
+                }
             }
         }
     }

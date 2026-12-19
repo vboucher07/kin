@@ -28,7 +28,7 @@
 
 use crate::aead::AeadError;
 
-use super::{KEY_LEN, NONCE_LEN, TAG_LEN};
+use super::{KEY_LEN, NONCE_LEN, OpenIntoPacket, OpenPacket, SealPacket, TAG_LEN};
 
 #[cfg(target_arch = "x86_64")]
 mod x86_aesni;
@@ -183,6 +183,65 @@ impl HwKey {
         }
         pt_out.copy_from_slice(ct);
         self.open_in_place(nonce, aad, pt_out, tag)
+    }
+
+    pub(super) fn seal_batch(&self, packets: &mut [SealPacket<'_>]) {
+        match self {
+            #[cfg(target_arch = "x86_64")]
+            Self::Vaes(k) => {
+                // SAFETY: `Self::Vaes` is only constructed after verifying `has_vaes()`.
+                unsafe { k.seal_batch(packets) }
+            }
+            #[cfg(target_arch = "x86_64")]
+            Self::AesNi(k) => {
+                // SAFETY: `Self::AesNi` is only constructed after verifying `has_aesni()`.
+                unsafe { k.seal_batch(packets) }
+            }
+            #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+            Self::ArmAes(k) => {
+                for p in packets {
+                    // SAFETY: `Self::ArmAes` is only constructed after verifying `has_arm_aes()`.
+                    p.tag = unsafe { k.seal_in_place(&p.nonce, p.aad, p.buf) };
+                }
+            }
+        }
+    }
+
+    pub(super) fn open_batch(&self, packets: &mut [OpenPacket<'_>]) {
+        match self {
+            #[cfg(target_arch = "x86_64")]
+            Self::Vaes(k) => {
+                // SAFETY: `Self::Vaes` is only constructed after verifying `has_vaes()`.
+                unsafe { k.open_batch(packets) }
+            }
+            #[cfg(target_arch = "x86_64")]
+            Self::AesNi(k) => {
+                // SAFETY: `Self::AesNi` is only constructed after verifying `has_aesni()`.
+                unsafe { k.open_batch(packets) }
+            }
+            #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+            Self::ArmAes(k) => {
+                for p in packets {
+                    // SAFETY: `Self::ArmAes` is only constructed after verifying `has_arm_aes()`.
+                    p.ok = unsafe { k.open_in_place(&p.nonce, p.aad, p.buf, &p.tag) }.is_ok();
+                }
+            }
+        }
+    }
+
+    pub(super) fn open_into_batch(&self, packets: &mut [OpenIntoPacket<'_>]) {
+        #[cfg(target_arch = "x86_64")]
+        if let Self::Vaes(k) = self {
+            // SAFETY: `Self::Vaes` is only constructed after verifying `has_vaes()`.
+            unsafe { k.open_into_batch(packets) };
+            return;
+        }
+        for p in packets {
+            p.pt_out.copy_from_slice(p.ct);
+            p.ok = self
+                .open_in_place(&p.nonce, p.aad, p.pt_out, &p.tag)
+                .is_ok();
+        }
     }
 }
 
@@ -457,6 +516,140 @@ mod tests {
                 bad_buf.iter().all(|&b| b == 0),
                 "{name}: buffer not zeroed on bad tag len={len}"
             );
+        }
+
+        // Batch differential tests across sizes, mixed lengths, and tampered positions.
+        let batch_lens = [
+            0usize, 1, 15, 16, 17, 63, 112, 113, 127, 128, 129, 255, 256, 1342, 1350, 1372, 1400,
+        ];
+        for batch_n in [0usize, 1, 2, 3, 7, 8, 9, 16, 25] {
+            rng.fill(&mut key);
+            let port = PortableKey::new(&key);
+            let hw = make_hw(&key);
+
+            let mut nonces = std::vec::Vec::with_capacity(batch_n);
+            let mut aads = std::vec::Vec::with_capacity(batch_n);
+            let mut pts = std::vec::Vec::with_capacity(batch_n);
+            let mut cts_port = std::vec::Vec::with_capacity(batch_n);
+            let mut tags_port = std::vec::Vec::with_capacity(batch_n);
+            for j in 0..batch_n {
+                let mut n = [0u8; NONCE_LEN];
+                rng.fill(&mut n);
+                let aad_l = [0, 5, 9, 16, 33][j % 5];
+                let mut aad = std::vec![0u8; aad_l];
+                rng.fill(&mut aad);
+                let plen = batch_lens[(j * 5 + batch_n) % batch_lens.len()];
+                let mut pt = std::vec![0u8; plen];
+                rng.fill(&mut pt);
+                let mut ct = pt.clone();
+                let tag = port.seal_in_place(&n, &aad, &mut ct);
+                nonces.push(n);
+                aads.push(aad);
+                pts.push(pt);
+                cts_port.push(ct);
+                tags_port.push(tag);
+            }
+
+            // seal_batch matches portable.
+            let mut bufs = pts.clone();
+            let mut spkts: std::vec::Vec<SealPacket<'_>> = bufs
+                .iter_mut()
+                .enumerate()
+                .map(|(j, b)| SealPacket {
+                    nonce: nonces[j],
+                    aad: &aads[j],
+                    buf: b.as_mut_slice(),
+                    tag: [0u8; TAG_LEN],
+                })
+                .collect();
+            hw.seal_batch(&mut spkts);
+            for j in 0..batch_n {
+                assert_eq!(
+                    spkts[j].buf,
+                    cts_port[j].as_slice(),
+                    "{name}: seal_batch ct {j}/{batch_n}"
+                );
+                assert_eq!(
+                    spkts[j].tag, tags_port[j],
+                    "{name}: seal_batch tag {j}/{batch_n}"
+                );
+            }
+
+            // open_batch with tampered packets in various positions.
+            let mut open_bufs = cts_port.clone();
+            let mut open_tags = tags_port.clone();
+            let mut expect_ok = std::vec![true; batch_n];
+            for j in 0..batch_n {
+                if j % 4 == 1 || (batch_n > 2 && j == batch_n - 1) {
+                    open_tags[j][j % TAG_LEN] ^= 0x80;
+                    expect_ok[j] = false;
+                }
+            }
+            let mut opkts: std::vec::Vec<OpenPacket<'_>> = open_bufs
+                .iter_mut()
+                .enumerate()
+                .map(|(j, b)| OpenPacket {
+                    nonce: nonces[j],
+                    aad: &aads[j],
+                    buf: b.as_mut_slice(),
+                    tag: open_tags[j],
+                    ok: false,
+                })
+                .collect();
+            hw.open_batch(&mut opkts);
+            for j in 0..batch_n {
+                assert_eq!(
+                    opkts[j].ok, expect_ok[j],
+                    "{name}: open_batch ok {j}/{batch_n}"
+                );
+                if expect_ok[j] {
+                    assert_eq!(
+                        opkts[j].buf,
+                        pts[j].as_slice(),
+                        "{name}: open_batch pt {j}/{batch_n}"
+                    );
+                } else {
+                    assert!(
+                        opkts[j].buf.iter().all(|&b| b == 0),
+                        "{name}: open_batch failed buf not zeroed {j}/{batch_n}"
+                    );
+                }
+            }
+
+            // open_into_batch with the same tampered pattern.
+            let mut out_bufs: std::vec::Vec<std::vec::Vec<u8>> =
+                pts.iter().map(|p| std::vec![0xCCu8; p.len()]).collect();
+            let mut ipkts: std::vec::Vec<OpenIntoPacket<'_>> = out_bufs
+                .iter_mut()
+                .enumerate()
+                .map(|(j, out)| OpenIntoPacket {
+                    nonce: nonces[j],
+                    aad: &aads[j],
+                    ct: &cts_port[j],
+                    pt_out: out.as_mut_slice(),
+                    tag: open_tags[j],
+                    ok: false,
+                })
+                .collect();
+            hw.open_into_batch(&mut ipkts);
+            for j in 0..batch_n {
+                assert_eq!(
+                    ipkts[j].ok, expect_ok[j],
+                    "{name}: open_into_batch ok {j}/{batch_n}"
+                );
+                if expect_ok[j] {
+                    assert_eq!(
+                        ipkts[j].pt_out,
+                        pts[j].as_slice(),
+                        "{name}: open_into_batch pt {j}/{batch_n}"
+                    );
+                } else {
+                    assert!(
+                        ipkts[j].pt_out.iter().all(|&b| b == 0),
+                        "{name}: open_into_batch failed out not zeroed {j}/{batch_n}"
+                    );
+                }
+            }
         }
     }
 
