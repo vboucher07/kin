@@ -280,6 +280,22 @@ unsafe extern "C" {
     fn eventfd(initval: c_uint, flags: c_int) -> c_int;
     fn socket(domain: c_int, ty: c_int, protocol: c_int) -> c_int;
     fn if_nametoindex(name: *const std::ffi::c_char) -> c_uint;
+    fn sendto(
+        fd: c_int,
+        buf: *const c_void,
+        len: usize,
+        flags: c_int,
+        addr: *const c_void,
+        addrlen: u32,
+    ) -> isize;
+    fn recvfrom(
+        fd: c_int,
+        buf: *mut c_void,
+        len: usize,
+        flags: c_int,
+        addr: *mut c_void,
+        addrlen: *mut u32,
+    ) -> isize;
     fn bind(fd: c_int, addr: *const c_void, len: u32) -> c_int;
     fn connect(fd: c_int, addr: *const c_void, len: u32) -> c_int;
     fn ioctl(fd: c_int, request: IoctlReq, ...) -> c_int;
@@ -681,6 +697,197 @@ pub(super) fn l2cap_connect(
     }
     setsockopt_timeval(fd, SO_RCVTIMEO, read_timeout)?;
     Ok(f)
+}
+
+const AF_PACKET: c_int = 17;
+const SIOCGIFMTU: IoctlReq = 0x8921;
+const SIOCGIFHWADDR: IoctlReq = 0x8927;
+/// `sll_pkttype` of a frame this host sent.
+const PACKET_OUTGOING: u8 = 4;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct sockaddr_ll {
+    sll_family: u16,
+    sll_protocol: u16,
+    sll_ifindex: c_int,
+    sll_hatype: u16,
+    sll_pkttype: u8,
+    sll_halen: u8,
+    sll_addr: [u8; 8],
+}
+
+/// `struct ifreq` with the union read as raw bytes (16 on every Linux target we build).
+#[repr(C)]
+struct ifreq_raw {
+    ifr_name: [u8; IFNAMSIZ],
+    ifr_data: [u8; 16],
+    _pad: [u8; IFREQ_PAD + 2 - 16],
+}
+
+const _: () = assert!(size_of::<sockaddr_ll>() == 20);
+const _: () = assert!(size_of::<ifreq_raw>() == size_of::<ifreq_tun>());
+
+/// An `AF_PACKET` datagram socket on `dev` for frames of `ethertype`: the kernel adds and
+/// strips the Ethernet header. Returns the socket, the interface index, its MAC address and
+/// MTU. Reads time out after `read_timeout`.
+pub(super) fn packet_open(
+    dev: &str,
+    ethertype: u16,
+    read_timeout: std::time::Duration,
+) -> io::Result<(File, i32, [u8; 6], u16)> {
+    let bytes = dev.as_bytes();
+    if bytes.is_empty() || bytes.len() >= IFNAMSIZ || bytes.contains(&0) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "bad interface name",
+        ));
+    }
+    let name = std::ffi::CString::new(dev).map_err(|_| io::ErrorKind::InvalidInput)?;
+    // SAFETY: `name` is a valid C string for the call.
+    let ifindex = unsafe { if_nametoindex(name.as_ptr()) };
+    if ifindex == 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            format!("no network interface {dev}"),
+        ));
+    }
+    // SAFETY: plain syscall; the result is checked.
+    let s = unsafe {
+        socket(
+            AF_PACKET,
+            SOCK_DGRAM | SOCK_CLOEXEC,
+            c_int::from(ethertype.to_be()),
+        )
+    };
+    if s < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: `s` is a fresh socket nothing else owns; the File closes it.
+    let f = unsafe { File::from_raw_fd(s) };
+    let mut req = ifreq_raw {
+        ifr_name: [0; IFNAMSIZ],
+        ifr_data: [0; 16],
+        _pad: [0; IFREQ_PAD + 2 - 16],
+    };
+    req.ifr_name[..bytes.len()].copy_from_slice(bytes);
+    // SAFETY: `req` is a live ifreq-sized buffer the kernel fills.
+    if unsafe { ioctl(s, SIOCGIFHWADDR, &raw mut req) } < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // `ifr_hwaddr`: sa_family (2 bytes), then the address.
+    let mut mac = [0u8; 6];
+    mac.copy_from_slice(&req.ifr_data[2..8]);
+    // SAFETY: as above.
+    if unsafe { ioctl(s, SIOCGIFMTU, &raw mut req) } < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let mtu = i32::from_ne_bytes([
+        req.ifr_data[0],
+        req.ifr_data[1],
+        req.ifr_data[2],
+        req.ifr_data[3],
+    ]);
+    let addr = sockaddr_ll {
+        sll_family: AF_PACKET as u16,
+        sll_protocol: ethertype.to_be(),
+        sll_ifindex: ifindex as c_int,
+        sll_hatype: 0,
+        sll_pkttype: 0,
+        sll_halen: 0,
+        sll_addr: [0; 8],
+    };
+    // SAFETY: `addr` is a valid sockaddr_ll for the call's duration.
+    if unsafe { bind(s, (&raw const addr).cast(), size_of::<sockaddr_ll>() as u32) } < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    setsockopt_timeval(s, SO_RCVTIMEO, read_timeout)?;
+    // Room for bursts at line rate; best effort (capped by rmem_max without CAP_NET_ADMIN).
+    for (force, plain) in [(SO_RCVBUFFORCE, SO_RCVBUF), (SO_SNDBUFFORCE, SO_SNDBUF)] {
+        if setsockopt_int(s, SOL_SOCKET, force, 4 << 20).is_err() {
+            let _ = setsockopt_int(s, SOL_SOCKET, plain, 4 << 20);
+        }
+    }
+    Ok((
+        f,
+        ifindex as i32,
+        mac,
+        u16::try_from(mtu.clamp(0, 65535)).unwrap_or(1500),
+    ))
+}
+
+/// Sends one frame of `ethertype` carrying `data` to `dst` without blocking.
+pub(super) fn packet_send(
+    sock: &File,
+    ifindex: i32,
+    ethertype: u16,
+    dst: [u8; 6],
+    data: &[u8],
+) -> io::Result<()> {
+    let mut sll_addr = [0u8; 8];
+    sll_addr[..6].copy_from_slice(&dst);
+    let addr = sockaddr_ll {
+        sll_family: AF_PACKET as u16,
+        sll_protocol: ethertype.to_be(),
+        sll_ifindex: ifindex,
+        sll_hatype: 0,
+        sll_pkttype: 0,
+        sll_halen: 6,
+        sll_addr,
+    };
+    // SAFETY: `data` and `addr` are live for the call; the lengths are theirs.
+    let r = unsafe {
+        sendto(
+            sock.as_raw_fd(),
+            data.as_ptr().cast(),
+            data.len(),
+            MSG_DONTWAIT,
+            (&raw const addr).cast(),
+            size_of::<sockaddr_ll>() as u32,
+        )
+    };
+    if r < 0 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
+}
+
+/// Receives one frame into `buf`: its length and the sender's MAC address. Frames this host
+/// sent itself are skipped.
+pub(super) fn packet_recv(sock: &File, buf: &mut [u8]) -> io::Result<(usize, [u8; 6])> {
+    loop {
+        let mut addr = sockaddr_ll {
+            sll_family: 0,
+            sll_protocol: 0,
+            sll_ifindex: 0,
+            sll_hatype: 0,
+            sll_pkttype: 0,
+            sll_halen: 0,
+            sll_addr: [0; 8],
+        };
+        let mut len = size_of::<sockaddr_ll>() as u32;
+        // SAFETY: `buf` and `addr` are live and writable for the call; lengths are theirs.
+        let r = unsafe {
+            recvfrom(
+                sock.as_raw_fd(),
+                buf.as_mut_ptr().cast(),
+                buf.len(),
+                0,
+                (&raw mut addr).cast(),
+                &raw mut len,
+            )
+        };
+        if r < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        if addr.sll_pkttype == PACKET_OUTGOING || addr.sll_halen != 6 {
+            continue;
+        }
+        let mut mac = [0u8; 6];
+        mac.copy_from_slice(&addr.sll_addr[..6]);
+        return Ok((r as usize, mac));
+    }
 }
 
 const TIOCSRS485: IoctlReq = 0x542F;

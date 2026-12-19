@@ -27,6 +27,9 @@ iface lora1 serial device=/dev/serial/by-id/usb-Kin_... baud=921600 mtu=512 arq=
 # Kin over SSH: the far host runs a stream interface with listen=/run/kin/link.sock
 iface far stream rate=20M -- ssh -T far.example.org kin link /run/kin/link.sock
 
+# Raw Ethernet frames, no IP needed (Linux, CAP_NET_RAW)
+iface lan ethernet dev=eth0
+
 # RS-485 line through a USB adapter; node 3 of several
 iface rs serial device=/dev/serial/by-id/usb-FTDI_USB_RS485-if00 baud=115200 node=3
 
@@ -76,7 +79,7 @@ global kin.files
 Syntax:
 
 ```text
-iface <NAME> <udp|tcp|serial|stream|can|ble> [key=value ...]
+iface <NAME> <udp|tcp|serial|stream|can|ethernet|ble> [key=value ...]
 iface <NAME> stream [key=value ...] -- COMMAND [ARGS ...]
 ```
 
@@ -139,6 +142,16 @@ With a command or `connect=`, `node=1..254` uses the same multi-drop addressing 
 behind the stream (an RS-485 bus reached through a network serial server, for example).
 
 `key-file` isn't supported yet. Unix sockets aren't available on Windows; commands are.
+
+**`ethernet` (Linux):** Kin packets carried directly in Ethernet frames with their own EtherType, one packet per
+frame. Machines on the same switch or cable talk with no IP configuration at all. Every Kin machine on the segment
+is a peer, found by broadcast; the MTU comes from the device and the default rate from its link speed.
+- `dev=NAME` *(required)* — the network interface, e.g. `eth0`.
+- `ethertype=0x0600..0xffff` *(default `0x88b5`, IEEE 802 local experimental)* — the EtherType of Kin's frames.
+
+Raw sockets need `CAP_NET_RAW`: run as root, give the binary the capability
+(`setcap cap_net_raw+ep $(which kin)`), or add `AmbientCapabilities=CAP_NET_RAW` to the service unit. Frames don't
+cross routers. `key-file` isn't supported yet.
 
 **`can` (Linux SocketCAN):** Kin packets cut into CAN frames; every node on the bus is a peer.
 - `dev=NAME` *(required)* — the SocketCAN interface, e.g. `can0` (set its bit rates with `ip link` first).
