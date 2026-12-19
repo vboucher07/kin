@@ -928,6 +928,9 @@ pub struct Transport<B: Storage, const N: usize, const P: usize, const R: usize>
     ack_pending: bool,
     ack_count: u32,
     ack_deadline: Option<Instant>,
+    /// Deferred ACK-deadline calculation during a receive batch (`handle_frames_batched`).
+    batch_ack_dirty: bool,
+    batch_ooo: bool,
     /// Ack-eliciting packets received in order since the start or the last gap (for ACK
     /// decimation).
     in_order_run: u64,
@@ -1080,6 +1083,8 @@ impl<B: Storage, const N: usize, const P: usize, const R: usize> Transport<B, N,
             ack_pending: false,
             ack_count: 0,
             ack_deadline: None,
+            batch_ack_dirty: false,
+            batch_ooo: false,
             in_order_run: 0,
             sent: SentRing::new(),
             largest_sent: None,
@@ -1992,11 +1997,64 @@ impl<B: Storage, const N: usize, const P: usize, const R: usize> Transport<B, N,
     /// Processes the frames of a received packet numbered `pn` (already authenticated and
     /// de-duplicated by the session). The payload is validated in full before anything is
     /// applied.
+    /// Processes all frames of one decrypted packet `pn`, updating ACK state immediately.
     pub fn handle_frames(
         &mut self,
         now: Instant,
         pn: u64,
         frames: FrameIter<'_>,
+    ) -> Result<(), RecvError> {
+        self.handle_frames_inner(now, pn, frames, false)
+    }
+
+    /// Like [`Self::handle_frames`], deferring ACK-deadline computation until
+    /// [`Self::finish_recv_batch`] so a burst of packets computes it once.
+    pub fn handle_frames_batched(
+        &mut self,
+        now: Instant,
+        pn: u64,
+        frames: FrameIter<'_>,
+    ) -> Result<(), RecvError> {
+        self.handle_frames_inner(now, pn, frames, true)
+    }
+
+    /// Finalises ACK scheduling for packets fed via [`Self::handle_frames_batched`].
+    pub fn finish_recv_batch(&mut self, now: Instant) {
+        if self.batch_ack_dirty {
+            let ooo = self.batch_ooo;
+            self.batch_ack_dirty = false;
+            self.batch_ooo = false;
+            self.update_ack_deadline(now, ooo);
+        }
+    }
+
+    fn update_ack_deadline(&mut self, now: Instant, out_of_order: bool) {
+        let decimate = self.in_order_run > ACK_DECIMATE_AFTER && self.pc.rtt.min > 0;
+        let every = if decimate {
+            let win_cap = (self.rwin / (4 * self.cfg.max_payload.max(1) as u64)).max(2);
+            ACK_DECIMATED.min(u32::try_from(win_cap).unwrap_or(u32::MAX))
+        } else {
+            2
+        };
+        let deadline = if self.ack_count >= every || out_of_order {
+            now
+        } else if decimate {
+            let delay = (self.pc.rtt.min / 4)
+                .max(ACK_DECIMATE_MIN_US)
+                .min(self.cfg.max_ack_delay_ms * 1000);
+            now.add_us(delay)
+        } else {
+            now.add_ms(self.cfg.max_ack_delay_ms)
+        };
+        self.ack_deadline = Some(self.ack_deadline.map_or(deadline, |d| d.min(deadline)));
+    }
+
+    fn handle_frames_inner(
+        &mut self,
+        now: Instant,
+        pn: u64,
+        frames: FrameIter<'_>,
+        defer_ack: bool,
     ) -> Result<(), RecvError> {
         if self.state != State::Open {
             return Err(RecvError::Closed);
@@ -2096,24 +2154,12 @@ impl<B: Storage, const N: usize, const P: usize, const R: usize> Transport<B, N,
             } else {
                 self.in_order_run + 1
             };
-            let decimate = self.in_order_run > ACK_DECIMATE_AFTER && self.pc.rtt.min > 0;
-            let every = if decimate {
-                let win_cap = (self.rwin / (4 * self.cfg.max_payload.max(1) as u64)).max(2);
-                ACK_DECIMATED.min(u32::try_from(win_cap).unwrap_or(u32::MAX))
+            if defer_ack {
+                self.batch_ack_dirty = true;
+                self.batch_ooo |= out_of_order;
             } else {
-                2
-            };
-            let deadline = if self.ack_count >= every || out_of_order {
-                now
-            } else if decimate {
-                let delay = (self.pc.rtt.min / 4)
-                    .max(ACK_DECIMATE_MIN_US)
-                    .min(self.cfg.max_ack_delay_ms * 1000);
-                now.add_us(delay)
-            } else {
-                now.add_ms(self.cfg.max_ack_delay_ms)
-            };
-            self.ack_deadline = Some(self.ack_deadline.map_or(deadline, |d| d.min(deadline)));
+                self.update_ack_deadline(now, out_of_order);
+            }
         }
         Ok(())
     }

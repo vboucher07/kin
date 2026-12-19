@@ -2105,3 +2105,103 @@ fn handle_timeout_skips_rng_when_no_own_area_due() {
         "handle_timeout must not draw randomness when no own-area announce is due"
     );
 }
+
+#[test]
+fn transmit_batch_and_recv_batch_deliver_stream() {
+    use kin_net::node::{Dest, Transmit};
+
+    let mut sim = Sim::new(2, 0.0, 1);
+    sim.run_for(50);
+
+    let addr = sim.addrs[1];
+    let s0 = sim.nodes[0].connect(Instant(sim.now), &addr).unwrap();
+    sim.flush();
+    sim.run_for(100);
+    let s1 = sim.events[1]
+        .iter()
+        .find_map(|e| match *e {
+            Event::SessionUp(id) => Some(id),
+            _ => None,
+        })
+        .expect("responder session up");
+
+    let stream = sim.nodes[0].open_stream(s0).unwrap();
+    let payload: Vec<u8> = (0..32_768).map(|i| (i % 251) as u8).collect();
+    let mut off = 0;
+    let mut got = Vec::new();
+    let stride = sim.nodes[0].config().max_packet_size;
+    let mut tx_buf = vec![0u8; 32 * stride];
+    let mut txs = [Transmit {
+        iface: 0,
+        dest: Dest::Broadcast,
+        len: 0,
+    }; 32];
+    let mut seals: Vec<Option<kin_net::session::SealJob>> = (0..32).map(|_| None).collect();
+    let mut max_batch = 0usize;
+
+    for step in 0..40 {
+        let now = Instant(sim.now + step * 5_000);
+        if off < payload.len() {
+            off += sim.nodes[0]
+                .stream_write(s0, stream, &payload[off..])
+                .unwrap();
+        }
+        // Alternate sealed and unsealed batch polling to exercise both paths.
+        let n = if step % 2 == 0 {
+            sim.nodes[0].poll_transmit_batch(now, &mut tx_buf, stride, &mut txs)
+        } else {
+            seals.fill_with(|| None);
+            let n = sim.nodes[0].poll_transmit_unsealed_batch(
+                now,
+                &mut tx_buf,
+                stride,
+                &mut txs,
+                &mut seals,
+            );
+            for k in 0..n {
+                if let Some(s) = seals[k].take() {
+                    let len = txs[k].len;
+                    s.seal(&mut tx_buf[k * stride..k * stride + len]);
+                }
+            }
+            n
+        };
+        max_batch = max_batch.max(n);
+        let _ = sim.nodes[0].poll_timeout();
+
+        // Deliver the whole burst to node 1 via RecvBatch.
+        {
+            let mut batch = sim.nodes[1].recv_batch(now);
+            for (k, t) in txs[..n].iter().enumerate() {
+                batch.handle_packet(0, 0, &mut tx_buf[k * stride..k * stride + t.len]);
+            }
+            batch.finish();
+        }
+        // Check cached poll_timeout on both nodes (debug builds assert exact match).
+        let _ = sim.nodes[1].poll_timeout();
+        // Send any ACKs back from node 1 to node 0 via batch APIs too.
+        let ack_n = sim.nodes[1].poll_transmit_batch(now, &mut tx_buf, stride, &mut txs);
+        if ack_n > 0 {
+            let mut batch = sim.nodes[0].recv_batch(now);
+            for (k, t) in txs[..ack_n].iter().enumerate() {
+                batch.handle_packet(0, 1, &mut tx_buf[k * stride..k * stride + t.len]);
+            }
+            batch.finish();
+        }
+        let mut rbuf = [0u8; 4096];
+        loop {
+            match sim.nodes[1].stream_read(s1, stream, &mut rbuf) {
+                Ok(r) if r.len > 0 => got.extend_from_slice(&rbuf[..r.len]),
+                _ => break,
+            }
+        }
+        if got.len() == payload.len() {
+            break;
+        }
+    }
+    assert!(
+        max_batch > 1,
+        "expected multi-packet batch, got {max_batch}"
+    );
+    assert_eq!(got, payload);
+}
