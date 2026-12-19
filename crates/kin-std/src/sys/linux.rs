@@ -75,6 +75,12 @@ type IoctlReq = c_int;
 type IoctlReq = std::ffi::c_ulong;
 /// `_IOW('T', 202, int)` — identical on x86_64, aarch64, riscv64 and armv7 Linux.
 const TUNSETIFF: IoctlReq = 0x4004_54ca;
+/// `_IOW('T', 208, unsigned int)`: the offloads the TUN device accepts from the kernel.
+const TUNSETOFFLOAD: IoctlReq = 0x4004_54d0;
+/// Prefix each packet with a `struct virtio_net_hdr` (segmentation and checksum offload).
+const IFF_VNET_HDR: u16 = 0x4000;
+const TUN_F_CSUM: std::ffi::c_ulong = 0x01;
+const TUN_F_TSO6: std::ffi::c_ulong = 0x04;
 const EPERM: i32 = 1;
 const EINTR: i32 = 4;
 const EIO: i32 = 5;
@@ -699,6 +705,44 @@ pub(super) fn tun_open(name: &str) -> io::Result<(File, String)> {
     // SAFETY: `file` is a valid open `/dev/net/tun` fd and `req` is a properly sized, aligned
     // `struct ifreq` (checked at compile time) live for the call.
     if unsafe { ioctl(file.as_raw_fd(), TUNSETIFF, &raw mut req) } < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let end = req
+        .ifr_name
+        .iter()
+        .position(|&b| b == 0)
+        .unwrap_or(IFNAMSIZ);
+    let actual = String::from_utf8_lossy(&req.ifr_name[..end]).into_owned();
+    Ok((file, actual))
+}
+
+/// [`tun_open`] with `IFF_VNET_HDR` and TCP-over-IPv6 segmentation offload: reads and writes
+/// carry a 10-byte `virtio_net_hdr` and up to 64 KB TCP segments (see `tun_offload`). Fails
+/// (and the caller falls back to [`tun_open`]) on kernels that refuse the offloads.
+pub(super) fn tun_open_offload(name: &str) -> io::Result<(File, String)> {
+    let bytes = name.as_bytes();
+    if bytes.len() >= IFNAMSIZ || bytes.contains(&0) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "TUN interface name must be shorter than 16 bytes without NUL",
+        ));
+    }
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open("/dev/net/tun")?;
+    let mut req = ifreq_tun {
+        ifr_name: [0u8; IFNAMSIZ],
+        ifr_flags: IFF_TUN | IFF_NO_PI | IFF_VNET_HDR,
+        _pad: [0u8; IFREQ_PAD],
+    };
+    req.ifr_name[..bytes.len()].copy_from_slice(bytes);
+    // SAFETY: as in `tun_open`.
+    if unsafe { ioctl(file.as_raw_fd(), TUNSETIFF, &raw mut req) } < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: `TUNSETOFFLOAD` takes the flags by value; `file` is the TUN fd set up above.
+    if unsafe { ioctl(file.as_raw_fd(), TUNSETOFFLOAD, TUN_F_CSUM | TUN_F_TSO6) } < 0 {
         return Err(io::Error::last_os_error());
     }
     let end = req

@@ -309,6 +309,44 @@ pub(crate) fn l2cap_connect(
     }
 }
 
+/// Opens a Linux TUN device with segmentation offload (`IFF_VNET_HDR`, TCP over IPv6);
+/// `Unsupported` elsewhere.
+#[cfg(unix)]
+pub(crate) fn tun_open_offload(name: &str) -> io::Result<(std::fs::File, String)> {
+    #[cfg(all(
+        target_os = "linux",
+        any(
+            target_pointer_width = "64",
+            all(
+                target_pointer_width = "32",
+                target_endian = "little",
+                target_env = "musl"
+            )
+        )
+    ))]
+    {
+        linux::tun_open_offload(name)
+    }
+    #[cfg(not(all(
+        target_os = "linux",
+        any(
+            target_pointer_width = "64",
+            all(
+                target_pointer_width = "32",
+                target_endian = "little",
+                target_env = "musl"
+            )
+        )
+    )))]
+    {
+        let _ = name;
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "TUN offload needs Linux",
+        ))
+    }
+}
+
 /// Opens a TUN device (`IFF_TUN | IFF_NO_PI` on Linux, `utun` on macOS, `/dev/tun` on FreeBSD).
 /// Returns the open device file and its kernel-assigned interface name.
 #[cfg(unix)]

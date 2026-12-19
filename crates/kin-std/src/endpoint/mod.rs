@@ -2186,6 +2186,37 @@ impl Connection {
         })
     }
 
+    /// Queues every datagram of `datagrams` in order (each at most [`MAX_DATAGRAM`] bytes),
+    /// waiting while the send queue is full. Takes the lock once per run that fits and wakes
+    /// the driver once, so it costs much less than one [`Self::send_datagram`] per datagram.
+    pub fn send_datagrams(&self, datagrams: &[&[u8]]) -> io::Result<()> {
+        if datagrams.iter().any(|d| d.len() > MAX_DATAGRAM) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("datagram larger than {MAX_DATAGRAM} bytes"),
+            ));
+        }
+        let c = &self.c;
+        let mut next = 0;
+        c.wait(None, false, |st| {
+            if let Some(r) = st.closed {
+                return Some(Err(closed_err(r)));
+            }
+            let start = next;
+            while next < datagrams.len() && st.dgram_out.len() < DGRAM_OUT_CAP {
+                st.dgram_out.push_back(OutMsg {
+                    data: datagrams[next].to_vec(),
+                    opts: MessageOpts::default(),
+                });
+                next += 1;
+            }
+            if next > start {
+                c.kick(st);
+            }
+            (next == datagrams.len()).then_some(Ok(()))
+        })
+    }
+
     /// Queues an unreliable datagram (at most [`MAX_DATAGRAM`] bytes), waiting while the
     /// send queue is full.
     pub fn send_datagram(&self, data: &[u8]) -> io::Result<()> {
@@ -2315,6 +2346,24 @@ impl Connection {
             if let Some(d) = st.dgram_in.pop_front() {
                 let n = d.len().min(buf.len());
                 buf[..n].copy_from_slice(&d[..n]);
+                return Some(Ok(n));
+            }
+            st.closed.map(|r| Err(closed_err(r)))
+        })
+    }
+
+    /// Waits at most `timeout` for a datagram, then moves every received one (at most `max`)
+    /// to the end of `out` without copying. Returns how many (`TimedOut` if none came).
+    pub fn recv_datagrams_timeout(
+        &self,
+        out: &mut Vec<Vec<u8>>,
+        max: usize,
+        timeout: Duration,
+    ) -> io::Result<usize> {
+        self.c.wait(deadline(Some(timeout)), false, |st| {
+            if !st.dgram_in.is_empty() {
+                let n = st.dgram_in.len().min(max.max(1));
+                out.extend(st.dgram_in.drain(..n));
                 return Some(Ok(n));
             }
             st.closed.map(|r| Err(closed_err(r)))

@@ -29,4 +29,6 @@ pub mod pair;
 pub mod rng;
 pub mod sys;
 pub mod tun;
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "freebsd"))))]
+mod tun_offload;
 pub mod udp;

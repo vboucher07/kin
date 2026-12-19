@@ -163,7 +163,7 @@ commands:
   dial <DIGITS> [--home tel.ca] [--names-only]   (a phone number: its names, each resolved for `call`)
   emergency   (who answers calls for help here: the town this area names, or one remembered)
   dump <FILE.pcap> [--udp-port P] [--label-len N] [--hex] [--max N]   (decode the Kin packets in a capture)
-  tun [--dev kin0] [--mtu 1280] [--idle 120] [--no-setup] [--no-dns] [--dns-port N] | tun addr [ADDRESS]   (IPv6 over Kin TUN on Linux)
+  tun [--dev kin0] [--mtu 1280] [--idle 120] [--no-setup] [--no-dns] [--dns-port N] [--no-offload] | tun addr [ADDRESS]   (IPv6 over Kin TUN on Linux)
   serve-web --dir DIR [--allow-file PATH] [--open] [--site RECORD] [--zone ZONEDIR]   (pages built by `web build`, at kin://<node>/)
   fetch <kin://node/path> [--out FILE] [--aliases PATH] [--watch] [--event NAME[=VALUE]]...
   web build <SRC> [--out DIR] | web show <FILE.rwp>   (compile .rwt pages, inspect RWP)
@@ -344,7 +344,7 @@ fn parse_args() -> Result<Opts> {
             }
             // A flag without a value, for `pipe`, `tun`, `dump` and `dial`.
             "--reconnect" | "--open" | "--watch" | "--no-setup" | "--hex" | "--no-dns"
-            | "--names-only" | "--dns" | "--number" => o.args.push(a),
+            | "--no-offload" | "--names-only" | "--dns" | "--number" => o.args.push(a),
             "-h" | "--help" => return Err(USAGE.into()),
             "-V" | "--version" => {
                 println!("kin {}", env!("CARGO_PKG_VERSION"));
