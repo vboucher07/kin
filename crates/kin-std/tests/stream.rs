@@ -44,7 +44,10 @@ fn sock(tag: &str) -> PathBuf {
 }
 
 /// The server answers one stream with the bytes XORed; the client checks the answer.
-fn exchange(srv: Endpoint, client: &Endpoint, dest: &Address, len: usize) {
+/// `lossy`: the line can lose frames (the multi-drop hub's collisions), so the client's close
+/// may never reach the server, which then stops waiting for it after `T`. A close isn't
+/// retransmitted; the client has checked the answer by then.
+fn exchange(srv: Endpoint, client: &Endpoint, dest: &Address, len: usize, lossy: bool) {
     let h = thread::spawn(move || {
         let conn = srv.accept_timeout(T).unwrap();
         let mut s = conn.accept_stream_timeout(T).unwrap();
@@ -53,7 +56,10 @@ fn exchange(srv: Endpoint, client: &Endpoint, dest: &Address, len: usize) {
         let reply: Vec<u8> = got.iter().map(|b| b ^ 0x5a).collect();
         s.write_all(&reply).unwrap();
         s.finish().unwrap();
-        conn.wait_closed(Some(T)).unwrap();
+        let closed = conn.wait_closed(Some(T));
+        if !lossy {
+            closed.unwrap();
+        }
     });
     let conn = client.connect(dest, T).unwrap();
     let mut s = conn.open_stream().unwrap();
@@ -85,7 +91,7 @@ fn over_a_unix_socket() {
     let (srv, dest) = serve_on(&path, 1);
     let client = bind(2, stream("c", StreamTarget::Connect(path.clone())));
     client.wait_announce(&dest, T).unwrap();
-    exchange(srv, &client, &dest, 1 << 20);
+    exchange(srv, &client, &dest, 1 << 20, false);
     let _ = std::fs::remove_file(path);
 }
 
@@ -106,7 +112,7 @@ fn over_a_command() {
         stream("x", StreamTarget::Exec(vec!["sh".into(), "-c".into(), cmd])),
     );
     client.wait_announce(&dest, T).unwrap();
-    exchange(srv, &client, &dest, 256 << 10);
+    exchange(srv, &client, &dest, 256 << 10, false);
     let _ = std::fs::remove_file(path);
 }
 
@@ -188,8 +194,8 @@ fn multidrop_four_nodes() {
     d.wait_announce(&da.address, T).unwrap();
     // Two transfers at once between different pairs on the one line: collisions are
     // recovered, and each node only takes the frames addressed to it.
-    let t = thread::spawn(move || exchange(b, &c, &db.address, 128 << 10));
-    exchange(a, &d, &da.address, 128 << 10);
+    let t = thread::spawn(move || exchange(b, &c, &db.address, 128 << 10, true));
+    exchange(a, &d, &da.address, 128 << 10, true);
     t.join().unwrap();
     let _ = std::fs::remove_file(&p);
 }
