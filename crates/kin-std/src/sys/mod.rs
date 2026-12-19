@@ -131,6 +131,88 @@ pub(crate) fn tcp_liveness(
     }
 }
 
+/// Whether this platform can steer a UDP port's packets over several sockets
+/// ([`udp_bind_reuseport`], [`attach_reuseport_steer`]): Linux only.
+pub(crate) const REUSEPORT_STEER: bool = cfg!(all(
+    target_os = "linux",
+    any(
+        target_pointer_width = "64",
+        all(
+            target_pointer_width = "32",
+            target_endian = "little",
+            target_env = "musl"
+        )
+    )
+));
+
+/// A UDP socket on `addr` with `SO_REUSEPORT` only (Linux), for a group of sockets that
+/// [`attach_reuseport_steer`] spreads the port's packets over. Unsupported elsewhere.
+pub(crate) fn udp_bind_reuseport(addr: SocketAddr) -> io::Result<UdpSocket> {
+    #[cfg(all(
+        target_os = "linux",
+        any(
+            target_pointer_width = "64",
+            all(
+                target_pointer_width = "32",
+                target_endian = "little",
+                target_env = "musl"
+            )
+        )
+    ))]
+    {
+        linux::udp_bind_reuseport(addr)
+    }
+    #[cfg(not(all(
+        target_os = "linux",
+        any(
+            target_pointer_width = "64",
+            all(
+                target_pointer_width = "32",
+                target_endian = "little",
+                target_env = "musl"
+            )
+        )
+    )))]
+    {
+        let _ = addr;
+        Err(io::ErrorKind::Unsupported.into())
+    }
+}
+
+/// Steers the reuseport group of `socket` (Linux): data packets to socket `1 + id[0] %
+/// shards`, the rest to socket 0. Unsupported elsewhere.
+pub(crate) fn attach_reuseport_steer(socket: &UdpSocket, shards: u32) -> io::Result<()> {
+    #[cfg(all(
+        target_os = "linux",
+        any(
+            target_pointer_width = "64",
+            all(
+                target_pointer_width = "32",
+                target_endian = "little",
+                target_env = "musl"
+            )
+        )
+    ))]
+    {
+        linux::attach_reuseport_steer(socket, shards)
+    }
+    #[cfg(not(all(
+        target_os = "linux",
+        any(
+            target_pointer_width = "64",
+            all(
+                target_pointer_width = "32",
+                target_endian = "little",
+                target_env = "musl"
+            )
+        )
+    )))]
+    {
+        let _ = (socket, shards);
+        Err(io::ErrorKind::Unsupported.into())
+    }
+}
+
 /// A UDP socket on `addr` that other sockets can bind too (`SO_REUSEADDR` + `SO_REUSEPORT` on
 /// Linux and macOS), for the LAN discovery port; a plain bind elsewhere.
 pub(crate) fn udp_bind_shared(addr: SocketAddr) -> io::Result<UdpSocket> {

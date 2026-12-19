@@ -460,6 +460,101 @@ pub(super) fn udp_bind_shared(addr: SocketAddr) -> io::Result<UdpSocket> {
     Ok(s)
 }
 
+/// A UDP socket bound to `addr` with `SO_REUSEPORT` only, for a driver's steered shard
+/// sockets ([`attach_reuseport_steer`]). Every socket of the group must set it before binding,
+/// and the kernel only lets sockets of the same user join.
+pub(super) fn udp_bind_reuseport(addr: SocketAddr) -> io::Result<UdpSocket> {
+    let domain = c_int::from(if addr.is_ipv4() { AF_INET } else { AF_INET6 });
+    // SAFETY: plain syscall; the result is checked.
+    let fd = unsafe { socket(domain, SOCK_DGRAM | SOCK_CLOEXEC, 0) };
+    if fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: `fd` is a fresh socket that nothing else owns; the UdpSocket closes it.
+    let s = unsafe { UdpSocket::from_raw_fd(fd) };
+    setsockopt_int(fd, SOL_SOCKET, SO_REUSEPORT, 1)?;
+    let (sa, len) = encode_addr(&addr);
+    // SAFETY: `sa` is a valid sockaddr of `len` bytes for the call's duration.
+    if unsafe { bind(fd, (&raw const sa).cast(), len) } < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(s)
+}
+
+const SO_ATTACH_REUSEPORT_CBPF: c_int = 51;
+
+/// One classic BPF instruction (`struct sock_filter`).
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct SockFilter {
+    code: u16,
+    jt: u8,
+    jf: u8,
+    k: u32,
+}
+
+/// `struct sock_fprog`.
+#[repr(C)]
+struct SockFprog {
+    len: u16,
+    filter: *const SockFilter,
+}
+
+/// The steering program for a reuseport group of `1 + shards` sockets (see
+/// [`attach_reuseport_steer`]). The kernel runs it with the packet at the UDP payload.
+fn steer_program(shards: u32) -> [SockFilter; 10] {
+    const LD_W_LEN: u16 = 0x80; // A = payload length
+    const LDB_ABS: u16 = 0x30; // A = payload[k]
+    const AND_K: u16 = 0x54;
+    const MOD_K: u16 = 0x94;
+    const ADD_K: u16 = 0x04;
+    const JGE_K: u16 = 0x35;
+    const JEQ_K: u16 = 0x15;
+    const RET_A: u16 = 0x16;
+    const RET_K: u16 = 0x06;
+    let op = |code, jt, jf, k| SockFilter { code, jt, jf, k };
+    // Jump offsets count from the next instruction; 9 is `return 0`.
+    [
+        op(LD_W_LEN, 0, 0, 0),
+        op(JGE_K, 0, 7, 2),   // shorter than 2 bytes: socket 0
+        op(LDB_ABS, 0, 0, 0), // packet type: header byte 0, bits 3..6
+        op(AND_K, 0, 0, 0x38),
+        op(JEQ_K, 0, 4, 0),   // not a data packet: socket 0
+        op(LDB_ABS, 0, 0, 1), // the first byte of the link ID
+        op(MOD_K, 0, 0, shards),
+        op(ADD_K, 0, 0, 1), // shard k's socket is number 1 + k
+        op(RET_A, 0, 0, 0),
+        op(RET_K, 0, 0, 0),
+    ]
+}
+
+/// Steers `socket`'s reuseport group: data packets (type 0) to socket `1 + id[0] % shards`
+/// (in the order the sockets joined the group), everything else to socket 0. The same rule as
+/// the driver's `route`, so a shard reads its sessions' packets from its own socket.
+pub(super) fn attach_reuseport_steer(socket: &UdpSocket, shards: u32) -> io::Result<()> {
+    let prog = steer_program(shards.max(1));
+    let fprog = SockFprog {
+        len: prog.len() as u16,
+        filter: prog.as_ptr(),
+    };
+    // SAFETY: `fprog` points at `prog`, both live locals for the call's duration; the kernel
+    // copies the program.
+    let r = unsafe {
+        setsockopt(
+            socket.as_raw_fd(),
+            SOL_SOCKET,
+            SO_ATTACH_REUSEPORT_CBPF,
+            (&raw const fprog).cast(),
+            size_of::<SockFprog>() as u32,
+        )
+    };
+    if r == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
 // Bluetooth L2CAP (linux/include/net/bluetooth/{bluetooth,l2cap}.h).
 const AF_BLUETOOTH: c_int = 31;
 const SOCK_SEQPACKET: c_int = 5;

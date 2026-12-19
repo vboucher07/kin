@@ -39,7 +39,7 @@ use kin_net::node::PeerId;
 use kin_net::wire::packet::peek_type;
 
 use super::netkey::{NetKey, needs_mac};
-use crate::driver::{Batch, route};
+use crate::driver::{Batch, ShardTx, route};
 
 /// How often blocked threads check whether the run is over.
 const POLL: Duration = Duration::from_millis(50);
@@ -203,7 +203,7 @@ impl TcpIface {
         &'env self,
         sc: &'scope Scope<'scope, 'env>,
         iface: u8,
-        to_shard: &[SyncSender<Batch>],
+        to_shard: &[ShardTx],
         stop: &'env AtomicBool,
         thread_name: &str,
     ) {
@@ -248,7 +248,7 @@ impl TcpIface {
         &'env self,
         sc: &'scope Scope<'scope, 'env>,
         iface: u8,
-        to_shard: &[SyncSender<Batch>],
+        to_shard: &[ShardTx],
         opened: &Receiver<Opened>,
         stop: &'env AtomicBool,
     ) {
