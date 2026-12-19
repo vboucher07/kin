@@ -2519,32 +2519,55 @@ impl<'a> Driver<'a> {
         let slot = self.node.config().max_packet_size + RELAY_GROWTH;
         let mut used = 0;
         let mut others: Vec<Option<Batch>> = Vec::new();
-        self.tx_meta.clear();
-        for i in 0..n {
-            let peer = o.ids[i];
-            let (src, data) = o.bufs.get_mut(i);
-            if data.is_empty() {
-                continue;
+        let observed = self.observed;
+        // Not one of our data packets: where the receive thread would have sent it.
+        let mut misrouted = |src: SocketAddr, peer: PeerId, data: &[u8]| {
+            if driver_control(main.socket(), None, src, data, observed) {
+                return;
             }
-            let ours = (data[0] >> 3) & 7 == 0
+            if others.is_empty() {
+                others = (0..shards).map(|_| None).collect();
+            }
+            route(data, peer, shards, |k| {
+                others[k]
+                    .get_or_insert_with(Batch::default)
+                    .push(iface, src, peer, data)
+            });
+        };
+        let ours = |data: &[u8]| {
+            (data[0] >> 3) & 7 == 0
                 && data
                     .get(1)
-                    .is_some_and(|&id| usize::from(id) % shards == me);
-            if !ours {
-                if driver_control(main.socket(), None, src, data, self.observed) {
+                    .is_some_and(|&id| usize::from(id) % shards == me)
+        };
+        self.tx_meta.clear();
+        if !relay {
+            // No relaying: the node takes them in one batch (`Node::recv_batch`).
+            let mut batch = self.node.recv_batch(now);
+            for i in 0..n {
+                let peer = o.ids[i];
+                let (src, data) = o.bufs.get_mut(i);
+                if data.is_empty() {
                     continue;
                 }
-                if others.is_empty() {
-                    others = (0..shards).map(|_| None).collect();
+                if ours(data) {
+                    batch.handle_packet(iface, peer, data);
+                } else {
+                    misrouted(src, peer, data);
                 }
-                route(data, peer, shards, |k| {
-                    others[k]
-                        .get_or_insert_with(Batch::default)
-                        .push(iface, src, peer, data)
-                });
-                continue;
             }
-            if relay {
+            batch.finish();
+        } else {
+            for i in 0..n {
+                let peer = o.ids[i];
+                let (src, data) = o.bufs.get_mut(i);
+                if data.is_empty() {
+                    continue;
+                }
+                if !ours(data) {
+                    misrouted(src, peer, data);
+                    continue;
+                }
                 if used + slot > self.tx_buf.len() {
                     self.send_collected(true);
                     self.tx_meta.clear();
@@ -2557,18 +2580,17 @@ impl<'a> Driver<'a> {
                     data,
                     &mut self.tx_buf[used..used + slot],
                 ) {
-                    Relayed::No => {}
-                    Relayed::Dropped | Relayed::Queued => continue,
+                    Relayed::No => self.node.handle_packet(now, iface, peer, data),
+                    Relayed::Dropped | Relayed::Queued => {}
                     Relayed::Send(t) => {
                         if self.queue_tx(&t, used) {
                             used += slot;
                         }
-                        continue;
                     }
                 }
             }
-            self.node.handle_packet(now, iface, peer, data);
         }
+        drop(misrouted);
         if !self.tx_meta.is_empty() {
             self.send_collected(false);
             self.tx_meta.clear();
