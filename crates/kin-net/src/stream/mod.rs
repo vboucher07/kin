@@ -2778,12 +2778,18 @@ impl<B: Storage, const N: usize, const P: usize, const R: usize> Transport<B, N,
         self.expire_messages(now);
         let mps = self.cfg.max_payload as u64;
         let rate = self.pacing_rate();
+        let calm = self.pc.reorder_us == 0
+            && self
+                .pc
+                .flight
+                .get()
+                .is_some_and(|(_, var_us)| var_us < cc::QUANTUM_HIGH_US);
         let suspect = self.pc.suspect;
         let can_elicit = self.pc.probes > 0
             || (!suspect
                 && self.pc.bytes_in_flight < self.pc.cc.cwnd()
                 && !self.sent.is_full()
-                && self.pc.pacer.can_send(now, rate, mps));
+                && self.pc.pacer.can_send(now, rate, mps, calm));
         let can_elicit = can_elicit && !self.sent.is_full();
         let has_work = suspect || self.has_eliciting_work();
         if can_elicit && !has_work && self.pc.probes == 0 {
