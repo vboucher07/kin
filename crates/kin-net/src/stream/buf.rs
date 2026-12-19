@@ -178,13 +178,18 @@ pub(crate) struct DgramEntry {
 /// The outgoing datagram queue: like [`MsgQueue`], but each entry also carries an urgency and
 /// an optional deadline, and entries can leave out of order. A sent or expired entry becomes
 /// a tombstone in place; tombstones are reclaimed once they reach the head, so the ring stays a
-/// plain FIFO of bytes. Finding the most urgent entry is a linear scan, which is fine for the
-/// handful of datagrams a sender keeps queued.
+/// plain FIFO of bytes. Finding the most urgent entry is O(1) when no live entry has a deadline
+/// and the oldest one is among the most urgent (bulk traffic: a tunnel can keep hundreds
+/// queued); otherwise a linear scan.
 #[derive(Debug)]
 pub(crate) struct DgramQueue<B> {
     buf: B,
     head: u64,
     tail: u64,
+    /// Live entries per urgency.
+    live: [u32; 8],
+    /// Live entries with a deadline.
+    deadlined: u32,
 }
 
 impl<B: Storage> DgramQueue<B> {
@@ -193,12 +198,16 @@ impl<B: Storage> DgramQueue<B> {
             buf,
             head: 0,
             tail: 0,
+            live: [0; 8],
+            deadlined: 0,
         }
     }
 
     /// Drops every queued datagram.
     pub(crate) fn clear(&mut self) {
         self.head = self.tail;
+        self.live = [0; 8];
+        self.deadlined = 0;
     }
 
     fn cap(&self) -> u64 {
@@ -237,12 +246,32 @@ impl<B: Storage> DgramQueue<B> {
         ring_write(self.buf.as_mut(), self.tail, &h);
         ring_write(self.buf.as_mut(), self.tail + DG_HDR, data);
         self.tail += need;
+        self.live[usize::from(urgency & 7)] += 1;
+        if deadline.is_some_and(|d| d != u64::MAX) {
+            self.deadlined += 1;
+        }
         true
     }
 
     /// The most urgent live entry (the oldest among equals). Entries whose deadline is at or
     /// before `now_us` are dropped on the way; the second value counts them.
     pub(crate) fn best(&mut self, now_us: u64) -> (Option<DgramEntry>, u64) {
+        // Fast path: nothing can expire, and the head (always live) is the oldest entry of the
+        // most urgent class present.
+        if self.deadlined == 0 && self.head < self.tail {
+            let (len, flags, _) = self.header(self.head);
+            let urgency = flags & 7;
+            if self.live[..usize::from(urgency)].iter().all(|&n| n == 0) {
+                return (
+                    Some(DgramEntry {
+                        at: self.head,
+                        len,
+                        urgency,
+                    }),
+                    0,
+                );
+            }
+        }
         let (mut best, mut expired): (Option<DgramEntry>, u64) = (None, 0);
         let mut at = self.head;
         while at < self.tail {
@@ -277,7 +306,14 @@ impl<B: Storage> DgramQueue<B> {
     }
 
     fn kill(&mut self, at: u64) {
-        let (_, flags, _) = self.header(at);
+        let (_, flags, deadline) = self.header(at);
+        if flags & DG_DEAD != 0 {
+            return;
+        }
+        self.live[usize::from(flags & 7)] -= 1;
+        if deadline != u64::MAX {
+            self.deadlined -= 1;
+        }
         ring_write(self.buf.as_mut(), at + 2, &[flags | DG_DEAD]);
     }
 
@@ -289,5 +325,67 @@ impl<B: Storage> DgramQueue<B> {
             }
             self.head += DG_HDR + len as u64;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::vec::Vec;
+
+    /// The most urgent live entry by a full scan, for comparison with `best`'s fast path.
+    fn scan(q: &DgramQueue<Vec<u8>>) -> Option<(u64, u8)> {
+        let mut at = q.head;
+        let mut best: Option<(u64, u8)> = None;
+        while at < q.tail {
+            let (len, flags, _) = q.header(at);
+            if flags & DG_DEAD == 0 && best.is_none_or(|(_, u)| flags & 7 < u) {
+                best = Some((at, flags & 7));
+            }
+            at += DG_HDR + len as u64;
+        }
+        best
+    }
+
+    #[test]
+    fn dgram_best_fast_path_matches_scan() {
+        let mut q = DgramQueue::new(alloc::vec![0u8; 4096]);
+        let mut x: u32 = 12345;
+        let mut rnd = |n: u32| {
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+            x % n
+        };
+        for _ in 0..20_000 {
+            match rnd(4) {
+                0 | 1 => {
+                    let urgency = if rnd(4) == 0 { rnd(8) as u8 } else { 3 };
+                    let deadline = (rnd(10) == 0).then(|| 1_000_000 + u64::from(rnd(100)));
+                    let len = rnd(200) as usize;
+                    let _ = q.push(&alloc::vec![7u8; len][..], urgency, deadline);
+                }
+                _ => {
+                    let want = scan(&q);
+                    let (got, expired) = q.best(0);
+                    assert_eq!(expired, 0);
+                    assert_eq!(got.map(|e| (e.at, e.urgency)), want);
+                    if let Some(e) = got {
+                        q.remove(e.at);
+                    }
+                }
+            }
+            let live: u32 = q.live.iter().sum();
+            let mut n = 0;
+            let mut at = q.head;
+            while at < q.tail {
+                let (len, flags, _) = q.header(at);
+                n += u32::from(flags & DG_DEAD == 0);
+                at += DG_HDR + len as u64;
+            }
+            assert_eq!(live, n);
+        }
+        q.clear();
+        assert_eq!((q.live, q.deadlined), ([0; 8], 0));
     }
 }
