@@ -14,19 +14,26 @@ Each value is the median of 3 runs of a 1 GB transfer (20 MB for Reticulum).
 |---|---:|---:|---:|---:|---:|---:|
 | No link limit | 2 222 MB/s (ChaCha20: 690) | 10 673 MB/s | 4 626 MB/s | 1 013 MB/s (CUBIC: 1 209) | 696 MB/s | 9.5 MB/s |
 | 1 Gbit/s, 0.25 ms RTT | 118.5 MB/s | 119.5 MB/s | 119.3 MB/s | 116.1 MB/s | 114.4 MB/s | 9.1 MB/s |
-| CPU time at 1 Gbit/s, both ends | 3.8 s/GB | < 1 s/GB | < 3 s/GB | < 3 s/GB | ~10 s/GB | 199 s/GB |
+| CPU time at 1 Gbit/s, both ends | 1.65 s/GB ¹ (file: 2.01) | 0.17 s/GB | 0.45 s/GB | 2.09 s/GB | ~10 s/GB | 199 s/GB |
 | 100 Mbit/s, 40 ms, 1 % loss | 10.60 MB/s | 0.55 MB/s | 0.59 MB/s | 10.65 MB/s | 0.37 MB/s | 0.09 MB/s |
 | 100 Mbit/s, 40 ms, 5 % loss | 8.33 MB/s | 0.18 MB/s | 0.18 MB/s | 8.46 MB/s | 0.13 MB/s | 0.01 MB/s |
 | 100 Mbit/s, 40 ms, 10 % loss | 6.33 MB/s | 0.08 MB/s | not run | 5.47 MB/s | not run | not run |
 | 1 Gbit/s, 0–20 ms jitter | 102 MB/s | 4 MB/s | not run | 2.2 MB/s | not run | not run |
 | 1 Mbit/s, 100 ms, 2 % loss | 110.6 kB/s | 114.9 kB/s | 95.6 kB/s | 114.5 kB/s | 79.4 kB/s | 19.0 kB/s |
-| Connect, 40 ms RTT | 41 ms | 40 ms | 81 ms | 42 ms | 40 ms ¹ | 80 ms |
-| Request and reply from cold, 40 ms RTT | 41 ms ² | ~80 ms | ~121 ms | ~82 ms | ~80 ms ¹ | ~160 ms |
+| Connect, 40 ms RTT | 41 ms | 40 ms | 81 ms | 42 ms | 40 ms ² | 80 ms |
+| Request and reply from cold, 40 ms RTT | 41 ms ³ | ~80 ms | ~121 ms | ~82 ms | ~80 ms ² | ~160 ms |
 | Bytes on the wire, cold 64-byte exchange | 1 389 B, 13 packets | 1 073 B, 14 | 2 662 B, 18 | 10 950 B, 20 | 2 301 B, 16 | 1 598 B, 10 |
 | Two 100 Mbit/s links, one transfer | 23.2 MB/s | 11.6 MB/s | 11.6 MB/s | 11.7 MB/s | 11.4 MB/s | not run |
 
-¹ WireGuard's tunnel was already up; a cold WireGuard handshake adds one round trip.
-² With early data (`connect_early`). Without it, about 81 ms. The other protocols' values in this row are their
+¹ Transport only (`kin-mem`: `kin bench send` to `kin bench listen` using the same `Endpoint`/`Stream` API
+and defaults as `kin send`): sends a constant in-memory buffer and discards it on arrival, matching the work
+`netcmp` does for TCP, TLS and QUIC and leaving out file I/O (0.82 s sender, 0.82 s receiver). Full file
+transfer (`kin send` to `kin listen`, which also reads the 1 GB file from tmpfs and writes it to tmpfs) is
+**2.01 s/GB** (0.99 s sender, 1.02 s receiver). Measured as user + system CPU of both endpoint processes,
+1 GB run minus 1-byte run, median of 5 runs (`tools/netcmp/bench.sh cpu 5`); WireGuard's `~10 s/GB` counts
+whole-host CPU including kernel `wg-crypt` threads.
+² WireGuard's tunnel was already up; a cold WireGuard handshake adds one round trip.
+³ With early data (`connect_early`). Without it, about 81 ms. The other protocols' values in this row are their
 measured connect time plus one round trip.
 
 TLS used a self-signed certificate; a real certificate chain adds 2 to 4 KB to the TLS exchange.
@@ -60,7 +67,11 @@ python3 -m venv /tmp/rnsvenv && /tmp/rnsvenv/bin/pip install rns
 
 sudo tools/netcmp/bench.sh setup target/release/kin tools/netcmp/target/release/netcmp
 sudo tools/netcmp/bench.sh profile wan5        # local, lan, wan, wan1, wan5, wan10, jitter, radio, mp, mp1
-sudo tools/netcmp/bench.sh run kin 100000000
+sudo tools/netcmp/bench.sh run kin 100000000   # file transfer; or kin-mem (transport only), tcp, quic-bbr, ...
+
+# CPU time per GB at 1 Gbit/s (reports both transport-only and file transfer)
+sudo tools/netcmp/bench.sh profile lan
+sudo tools/netcmp/bench.sh cpu 5
 
 # two Kin builds in alternating runs, optionally with other protocols
 sudo tools/netcmp/compare.sh wan5 10000000 6 /path/to/kin-a /path/to/kin-b quic-bbr tls-aes

@@ -50,10 +50,11 @@ picture{display:block}
 .perf{background:var(--bg2)}
 .perf .head{display:grid;gap:14px;max-width:70ch}
 .perf .head p{color:var(--soft)}
-.tests{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:28px;margin-top:36px}
+.tests{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,460px),1fr));gap:28px;margin-top:36px}
 .test{background:var(--bg);border:1px solid var(--line);border-radius:18px;padding:24px}
 .test h3{margin-bottom:4px}
 .test .note{color:var(--mute);font-size:14px;margin-bottom:16px}
+.test .foot{color:var(--mute);font-size:13px;margin-top:12px;line-height:1.45}
 .row{display:grid;grid-template-columns:136px minmax(0,1fr) auto;align-items:center;gap:12px;padding:6px 0;font-size:15px}
 .row .bar{height:14px;border-radius:7px;background:var(--dusk)}
 .row.kin .bar{background:var(--rose)}
@@ -121,7 +122,7 @@ footer a{color:var(--soft)}
 <section class="band perf"><div class="wrap">
   <div class="head">
     <h2>Measured against TCP, QUIC and WireGuard</h2>
-    <p>Two Linux network namespaces on one 6-core machine, with link conditions set by <code>tc netem</code>. Higher is better for throughput, lower for latency. <a href="book/comparison.html">Full results and how to reproduce them</a>.</p>
+    <p>Two Linux network namespaces on one 6-core machine, with link conditions set by <code>tc netem</code>. Higher is better for throughput, lower for latency and CPU time. <a href="book/comparison.html">Full results and how to reproduce them</a>.</p>
   </div>
   <div class="tests" id="tests"></div>
   <div class="big">
@@ -178,13 +179,15 @@ footer a{color:var(--soft)}
 {
   const tests = [
     {name: "1 Gbit/s link", note: "throughput, MB/s", unit: "MB/s", max: 125, rows: [["Kin", 118.5], ["TCP + TLS 1.3", 119.3], ["QUIC (quinn)", 116.1], ["WireGuard + TCP", 114.4]]},
+    {name: "CPU time at 1 Gbit/s, both ends", note: "CPU seconds per GB (lower is better; transport only, no file I/O)", unit: "s/GB", max: 10.5, rows: [["Kin", 1.65], ["TCP + TLS 1.3", 0.45], ["QUIC (quinn)", 2.09], ["WireGuard + TCP", 10, "~10"]], foot: "Kin bar is transport only (in-memory buffer discarded on arrival, matching TLS and QUIC, without file I/O). End-to-end file transfer (kin send to kin listen, reading and writing a 1 GB tmpfs file) is 2.01 s/GB. WireGuard includes kernel wg-crypt threads."},
     {name: "100 Mbit/s, 40 ms, 5 % loss", note: "throughput, MB/s", unit: "MB/s", max: 9, rows: [["Kin", 8.33], ["TCP + TLS 1.3", 0.18], ["QUIC (quinn)", 8.46], ["WireGuard + TCP", 0.13]]},
     {name: "Cold request and reply, 40 ms RTT", note: "time to the reply, ms (lower is better)", unit: "ms", max: 130, rows: [["Kin", 41], ["TCP + TLS 1.3", 121], ["QUIC (quinn)", 82], ["WireGuard + TCP", 80]]},
   ];
   const fmt = v => v >= 100 ? v.toFixed(1).replace(/\.0$/, "") : String(v);
   document.getElementById("tests").innerHTML = tests.map(t => `
     <div class="test"><h3>${t.name}</h3><p class="note">${t.note}</p>
-    ${t.rows.map(([n, v]) => `<div class="row${n === "Kin" ? " kin" : ""}"><span>${n}</span><div><div class="bar" style="width:${Math.max(1.5, v / t.max * 100)}%"></div></div><b>${fmt(v)} ${t.unit}</b></div>`).join("")}
+    ${t.rows.map(([n, v, l]) => `<div class="row${n === "Kin" ? " kin" : ""}"><span>${n}</span><div><div class="bar" style="width:${Math.max(1.5, v / t.max * 100)}%"></div></div><b>${l ?? fmt(v)} ${t.unit}</b></div>`).join("")}
+    ${t.foot ? `<p class="foot">${t.foot}</p>` : ""}
     </div>`).join("");
   const btn = document.getElementById("copy");
   btn.addEventListener("click", async () => {

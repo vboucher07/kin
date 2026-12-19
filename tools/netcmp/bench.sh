@@ -11,12 +11,16 @@
 #                                                   | jumbo (local with a 9 000-byte veth MTU; kin mtu=8900)
 #   bench.sh run <proto> <bytes>                    one client run; prints one result line
 #                                                   (VERBOSE=1: also kin's loss and retransmissions)
+#   bench.sh cpu [runs] [proto...]                  CPU s/GB at the current profile (1 GB less 1 B,
+#                                                   median of <runs>, default 3). With no protos,
+#                                                   runs both kin-mem (transport only) and kin
+#                                                   (file transfer).
 #   bench.sh wire <proto>                           bytes on the wire: connect + one exchange
 #   bench.sh rr [early]                              kin: one cold request-reply (ms), early data or not
 #   bench.sh threads <proto> <bytes>                one run; CPU and wake-ups of each server thread
 #   bench.sh teardown
 #
-# proto: kin tcp tls-aes tls-chacha quic-aes quic-chacha quic-bbr wg-tcp reticulum
+# proto: kin kin-mem tcp tls-aes tls-chacha quic-aes quic-chacha quic-bbr wg-tcp reticulum
 # (quic-bbr: quinn's BBR on the sender; the host kernel has no tcp_bbr module for TCP)
 set -euo pipefail
 W=/root/cmp
@@ -27,23 +31,29 @@ R="${KIN_BIN:-$W/kin}"
 
 # kin paces to its interface's configured rate (`rate=`, docs: set it to what the link
 # delivers): each profile sets it on both ends; KIN_RATE overrides it for the client.
-kin_cfg() { # <ns side ip> <peer ip> <rate>
-    printf 'iface bench udp bind=%s:4243 broadcast=off peer=%s:4243 rate=%s%s\n' "$1" "$2" "$3" \
-        "$([ -s $W/kin-mtu ] && echo " mtu=$(cat $W/kin-mtu)")" > $W/kin-$1.conf
+kin_cfg() { # <ns side ip> <peer ip> <rate> [port]
+    local port="${4:-4243}"
+    local out="$W/kin-$1${port:+-$port}.conf"
+    printf 'iface bench udp bind=%s:%s broadcast=off peer=%s:%s rate=%s%s\n' "$1" "$port" "$2" "$port" "$3" \
+        "$([ -s $W/kin-mtu ] && echo " mtu=$(cat $W/kin-mtu)")" > "$out"
     if [ "$(cat $W/paths 2>/dev/null)" = 2 ]; then
-        printf 'iface bench2 udp bind=%s:4243 broadcast=off peer=%s:4243 rate=%s\n' \
-            "${1/10.9.0./10.9.1.}" "${2/10.9.0./10.9.1.}" "$3" >> $W/kin-$1.conf
+        printf 'iface bench2 udp bind=%s:%s broadcast=off peer=%s:%s rate=%s\n' \
+            "${1/10.9.0./10.9.1.}" "$port" "${2/10.9.0./10.9.1.}" "$port" "$3" >> "$out"
     fi
-    echo $W/kin-$1.conf
+    echo "$out"
 }
 # PID of the process listening on <port> in nsB (UDP or TCP). Found by port, not by name: kin's
 # main thread renames itself (kin-ep), so its process name isn't always "kin".
 server_pid() { $B ss -Hlntup "sport = :$1" | grep -o 'pid=[0-9]*' | head -1 | cut -d= -f2; }
 kin_listen() {
-    for pid in $($B ss -Hlnup "sport = :4243" | grep -o 'pid=[0-9]*' | cut -d= -f2 | sort -u); do kill "$pid"; done
+    for port in 4243 4245; do
+        for pid in $($B ss -Hlnup "sport = :$port" | grep -o 'pid=[0-9]*' | cut -d= -f2 | sort -u); do kill "$pid" 2>/dev/null || true; done
+    done
     sleep 0.3
-    $B $R --identity $W/b.id --no-daemon --config "$(kin_cfg 10.9.0.2 10.9.0.1 "$(cat $W/rate)")" \
+    $B $R --identity $W/b.id --no-daemon --config "$(kin_cfg 10.9.0.2 10.9.0.1 "$(cat $W/rate)" 4243)" \
         listen --dir /dev/shm/cmp-in > $W/kin-listen.log 2>&1 &
+    $B $R --identity $W/b.id --no-daemon --config "$(kin_cfg 10.9.0.2 10.9.0.1 "$(cat $W/rate)" 4245)" \
+        --name kin.bench bench listen > $W/kin-mem-listen.log 2>&1 &
     sleep 1.5
 }
 
@@ -86,7 +96,8 @@ setup)
     fi
     sleep 2
     grep -o 'kin.files [0-9a-f]\{32\}' $W/kin-listen.log | awk '{print $2}' > $W/kin-addr
-    echo "setup ok; kin listener $(cat $W/kin-addr)"
+    grep -o 'kin.bench [0-9a-f]\{32\}' $W/kin-mem-listen.log | awk '{print $2}' > $W/kin-mem-addr
+    echo "setup ok; kin listener $(cat $W/kin-addr) (mem $(cat $W/kin-mem-addr))"
     ;;
 profile)
     # Netem on both veth ends (half the delay each way); loss on each direction.
@@ -149,10 +160,27 @@ run)
             fi
             c=$(echo "$out" | grep -o 'connected in [0-9.]*' | awk '{print $3}' || true)
             secs=$(echo "$out" | grep -o 'bytes in [0-9.]* s' | awk '{print $3}' || true)
-            mb=$([ -n "$secs" ] && python3 -c "print(round($bytes / 1e6 / $secs, 4))" || true)
+            mb=$([ -n "$secs" ] && python3 -c "print(round($bytes / 1e6 / max($secs, 1e-9), 4))" || true)
             avg=$(echo "$ping" | grep -o "= [0-9.]*/[0-9.]*" | cut -d/ -f2 || true)
             echo "connect_ms=$c ping_avg_ms=$avg bulk_mb_s=$mb"
             # VERBOSE=1: the sender's transport summary too (loss, retransmissions, cwnd).
+            if [ -n "${VERBOSE:-}" ]; then
+                echo "$out" | tr '\r' '\n' | grep -E 'packets [0-9]+ lost' | tail -1
+            fi
+            ;;
+        kin-mem)
+            addr=$(cat $W/kin-mem-addr)
+            cfg=$(kin_cfg 10.9.0.1 10.9.0.2 "${KIN_RATE:-$(cat $W/rate)}" 4245)
+            out=$($A $R --identity $W/a.id --no-daemon --config "$cfg" bench send "$addr" "$bytes" 2>&1)
+            ping=""
+            if [ "${PINGS:-50}" != 0 ]; then
+                ping=$($A $R --identity $W/a.id --no-daemon --config "$cfg" ping "$addr" --count "${PINGS:-50}" 2>&1 | tail -1)
+            fi
+            c=$(echo "$out" | grep -o 'connected in [0-9.]*' | awk '{print $3}' || true)
+            secs=$(echo "$out" | grep -o 'bytes in [0-9.]* s' | awk '{print $3}' || true)
+            mb=$([ -n "$secs" ] && python3 -c "print(round($bytes / 1e6 / max($secs, 1e-9), 4))" || true)
+            avg=$(echo "$ping" | grep -o "= [0-9.]*/[0-9.]*" | cut -d/ -f2 || true)
+            echo "connect_ms=$c ping_avg_ms=$avg bulk_mb_s=$mb"
             if [ -n "${VERBOSE:-}" ]; then
                 echo "$out" | tr '\r' '\n' | grep -E 'packets [0-9]+ lost' | tail -1
             fi
@@ -167,7 +195,7 @@ threads)
     # run: shows whether a stack handles packets one per wake or in batches.
     proto="$2"; bytes="$3"
     case "$proto" in
-        kin) port=4243 ;; tcp|wg-tcp) port=5001 ;; tls-aes) port=5002 ;; tls-chacha) port=5003 ;;
+        kin) port=4243 ;; kin-mem) port=4245 ;; tcp|wg-tcp) port=5001 ;; tls-aes) port=5002 ;; tls-chacha) port=5003 ;;
         quic-aes|quic-bbr) port=5004 ;; quic-chacha) port=5005 ;; *) echo "no server for $proto"; exit 1 ;;
     esac
     pid=$(server_pid $port)
@@ -177,6 +205,69 @@ threads)
     s0=$(snap)
     PINGS=0 "$0" run "$proto" "$bytes"
     join <(echo "$s0") <(snap) | awk '{c=$6-$3; v=$7-$4; if (c>0 || v>100) printf "thread %s cpu_s=%.2f wakes=%d\n", $2, c/100, v}'
+    ;;
+cpu)
+    # CPU seconds per GB (both ends, user + system): 1 GB run less 1-byte run, median of <runs>.
+    # With no protocol arguments, reports both transport-only (`kin-mem`, same work as netcmp's
+    # other stacks) and file transfer (`kin`: `kin send` to `kin listen`, includes file I/O).
+    runs="${2:-3}"
+    shift $(( $# >= 2 ? 2 : $# ))
+    if [ "$#" -eq 0 ]; then
+        set -- kin-mem kin
+    fi
+    hz=$(getconf CLK_TCK)
+    # Pre-create the file-transfer blobs so /dev/urandom generation is never timed.
+    [ -f /dev/shm/cmp-blob-1000000000 ] || head -c 1000000000 /dev/urandom > /dev/shm/cmp-blob-1000000000
+    [ -f /dev/shm/cmp-blob-1 ] || head -c 1 /dev/urandom > /dev/shm/cmp-blob-1
+    proto_port() {
+        case "$1" in
+            kin) echo 4243 ;; kin-mem) echo 4245 ;; tcp|wg-tcp) echo 5001 ;;
+            tls-aes) echo 5002 ;; tls-chacha) echo 5003 ;;
+            quic-aes|quic-bbr) echo 5004 ;; quic-chacha) echo 5005 ;;
+            *) echo "no server for $1" >&2; exit 1 ;;
+        esac
+    }
+    proto_label() {
+        case "$1" in
+            kin-mem) echo "transport only (kin-mem, same work as other stacks)" ;;
+            kin) echo "file transfer (kin send -> kin listen, includes file I/O)" ;;
+            *) echo "$1" ;;
+        esac
+    }
+    measure_mode() {
+        local proto="$1" port label pid s0 out big small cs=() rs=() ts=()
+        port=$(proto_port "$proto")
+        label=$(proto_label "$proto")
+        pid=$(server_pid "$port")
+        # Warm announce-chain cache before timed runs.
+        PINGS=0 "$0" run "$proto" 1 >/dev/null 2>&1
+        for _ in $(seq "$runs"); do
+            # Remove any prior received file BEFORE timing so unlinking 1 GB on tmpfs is not
+            # charged to the 1-byte baseline run.
+            rm -f /dev/shm/cmp-in/*
+            s0=$(awk '{print $14+$15}' "/proc/$pid/stat")
+            TIMEFORMAT='%U %S'
+            out=$( { time PINGS=0 "$0" run "$proto" 1000000000 >/dev/null 2>&1; } 2>&1 )
+            big=$(echo "$out $s0 $(awk '{print $14+$15}' "/proc/$pid/stat")" | awk -v hz="$hz" '{print $1+$2, ($4-$3)/hz}')
+            rm -f /dev/shm/cmp-in/*
+            s0=$(awk '{print $14+$15}' "/proc/$pid/stat")
+            out=$( { time PINGS=0 "$0" run "$proto" 1 >/dev/null 2>&1; } 2>&1 )
+            small=$(echo "$out $s0 $(awk '{print $14+$15}' "/proc/$pid/stat")" | awk -v hz="$hz" '{print $1+$2, ($4-$3)/hz}')
+            read -r c r t < <(echo "$big $small" | awk '{c=$1-$3; r=$2-$4; printf "%.3f %.3f %.3f\n", c, r, c+r}')
+            cs+=("$c"); rs+=("$r"); ts+=("$t")
+        done
+        rm -f /dev/shm/cmp-in/*
+        python3 - "$label" "$runs" "${cs[@]}" "${rs[@]}" "${ts[@]}" <<'PY'
+import statistics, sys
+label, n = sys.argv[1], int(sys.argv[2])
+vals = [float(x) for x in sys.argv[3:]]
+cs, rs, ts = vals[:n], vals[n:2*n], vals[2*n:3*n]
+print(f"{label}: sender {statistics.median(cs):.2f} s/GB  receiver {statistics.median(rs):.2f} s/GB  total {statistics.median(ts):.2f} s/GB  (totals: {', '.join(f'{x:.2f}' for x in ts)})")
+PY
+    }
+    for p in "$@"; do
+        measure_mode "$p"
+    done
     ;;
 rr)
     # One cold request-reply with kin (connect, a 9-byte datagram, its answer), in ms:
@@ -213,6 +304,9 @@ wire)
     echo "wire_bytes=$((b1 - b0)) wire_packets=$((p1 - p0))"
     ;;
 teardown)
+    for port in 4243 4245; do
+        for pid in $($B ss -Hlnup "sport = :$port" 2>/dev/null | grep -o 'pid=[0-9]*' | cut -d= -f2 | sort -u); do kill "$pid" 2>/dev/null || true; done
+    done
     pkill -x netcmp || true; pkill -x kin || true
     pkill -f rns_bench.py || true
     ip netns del nsA 2>/dev/null || true; ip netns del nsB 2>/dev/null || true
