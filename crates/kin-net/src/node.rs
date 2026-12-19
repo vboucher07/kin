@@ -651,6 +651,15 @@ pub trait SessionTransport {
         pn: u64,
         frames: FrameIter<'_>,
     ) -> Result<(), RecvError>;
+    fn handle_frames_batched(
+        &mut self,
+        now: Instant,
+        pn: u64,
+        frames: FrameIter<'_>,
+    ) -> Result<(), RecvError> {
+        self.handle_frames(now, pn, frames)
+    }
+    fn finish_recv_batch(&mut self, _now: Instant) {}
     fn poll_timeout(&self) -> Option<Instant>;
     fn handle_timeout(&mut self, now: Instant);
     fn poll_payload(&mut self, now: Instant, pn: u64, out: &mut [u8]) -> Option<Payload>;
@@ -798,6 +807,17 @@ macro_rules! forward_transport {
             frames: FrameIter<'_>,
         ) -> Result<(), RecvError> {
             <$t>::handle_frames(self, now, pn, frames)
+        }
+        fn handle_frames_batched(
+            &mut self,
+            now: Instant,
+            pn: u64,
+            frames: FrameIter<'_>,
+        ) -> Result<(), RecvError> {
+            <$t>::handle_frames_batched(self, now, pn, frames)
+        }
+        fn finish_recv_batch(&mut self, now: Instant) {
+            <$t>::finish_recv_batch(self, now)
         }
         fn poll_timeout(&self) -> Option<Instant> {
             <$t>::poll_timeout(self)
@@ -1815,6 +1835,68 @@ fn fwd_write<const C: usize>(
         .ok_or(false)
 }
 
+/// Lock-free `no_std` cache for [`Node::poll_timeout`]: all-zero when uncached so [`NodeSlot`]
+/// stays in `.bss`. Zero-sized on targets without 64-bit atomics (e.g. Cortex-M0+).
+struct TimeoutCache {
+    #[cfg(target_has_atomic = "64")]
+    val: core::sync::atomic::AtomicU64,
+}
+
+impl TimeoutCache {
+    #[cfg(target_has_atomic = "64")]
+    const UNCACHED: u64 = 0;
+    #[cfg(target_has_atomic = "64")]
+    const NONE: u64 = 1;
+
+    const fn empty() -> Self {
+        Self {
+            #[cfg(target_has_atomic = "64")]
+            val: core::sync::atomic::AtomicU64::new(Self::UNCACHED),
+        }
+    }
+
+    #[inline]
+    fn get(&self) -> Option<Option<Instant>> {
+        #[cfg(target_has_atomic = "64")]
+        {
+            match self.val.load(core::sync::atomic::Ordering::Relaxed) {
+                Self::UNCACHED => None,
+                Self::NONE => Some(None),
+                v => Some(Some(Instant(v - 2))),
+            }
+        }
+        #[cfg(not(target_has_atomic = "64"))]
+        {
+            None
+        }
+    }
+
+    #[inline]
+    fn set(&self, t: Option<Instant>) {
+        #[cfg(target_has_atomic = "64")]
+        {
+            let encoded = match t {
+                None => Self::NONE,
+                Some(Instant(us)) if us <= u64::MAX - 2 => us + 2,
+                Some(_) => Self::UNCACHED,
+            };
+            self.val
+                .store(encoded, core::sync::atomic::Ordering::Relaxed);
+        }
+        #[cfg(not(target_has_atomic = "64"))]
+        {
+            let _ = t;
+        }
+    }
+
+    #[inline]
+    fn clear(&self) {
+        #[cfg(target_has_atomic = "64")]
+        self.val
+            .store(Self::UNCACHED, core::sync::atomic::Ordering::Relaxed);
+    }
+}
+
 /// The node. See the module docs; [`StdNode`] (feature `alloc`) is the PC configuration.
 pub struct Node<
     F: TransportFactory,
@@ -1845,6 +1927,9 @@ pub struct Node<
     /// `kin.area` announces heard inside our area(s), relayed there.
     local_areas: AnnounceTable<LOCAL_AREA_SLOTS, MAX_AREA_APP>,
     slots: [ZeroOpt<Slot<F::Transport, W>>; S],
+    /// Indices of occupied entries in `slots`, dense in `0..n_active_slots`.
+    active_slots: [u16; S],
+    n_active_slots: usize,
     generations: [u16; S],
     limiter: [ZeroOpt<Bucket>; LIMITER_SLOTS],
     queue: [ZeroOpt<Event>; EVENT_QUEUE],
@@ -1891,6 +1976,8 @@ pub struct Node<
     /// other mutating call clears it. A driver filling a batch calls `poll_transmit` many times
     /// with one `now`, and then only the first call scans.
     ctl_idle: Option<Instant>,
+    /// Cached result of [`Self::poll_timeout`], cleared whenever node state changes.
+    timeout_cache: TimeoutCache,
     /// Bumped when a session is established or removed ([`Self::sessions_version`]).
     sessions_version: u64,
     /// [`Self::poll_transmit_unsealed`] in progress: session data is left unsealed and its
@@ -2059,6 +2146,8 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
             path_segs: alloc::vec::Vec::new(),
             local_areas: AnnounceTable::new(),
             slots: [const { ZeroOpt::NONE }; S],
+            active_slots: [0; S],
+            n_active_slots: 0,
             generations: [0; S],
             limiter: [ZeroOpt::NONE; LIMITER_SLOTS],
             queue: [ZeroOpt::NONE; EVENT_QUEUE],
@@ -2088,6 +2177,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
             own_budget: [Policer::ZERO; RELAY_IFACES],
             own_hold: [ZeroOpt::NONE; RELAY_IFACES],
             ctl_idle: None,
+            timeout_cache: TimeoutCache::empty(),
             sessions_version: 0,
             #[cfg(feature = "alloc")]
             defer_seal: false,
@@ -2204,7 +2294,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
     /// round trip. Returns `true` if a request was queued (or already cached).
     #[cfg(feature = "pq")]
     pub fn request_kem(&mut self, now: Instant, to: &Address) -> bool {
-        self.ctl_idle = None;
+        self.invalidate();
         if !self.pq_enabled() {
             return false;
         }
@@ -2272,7 +2362,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
     /// considers interfaces `0..` up to the highest one set. Errors: [`Error::NoSlot`] for
     /// `iface >= MAX_NODE_IFACES`.
     pub fn set_interface(&mut self, iface: IfaceId, mut params: IfaceParams) -> Result<(), Error> {
-        self.ctl_idle = None;
+        self.invalidate();
         let i = usize::from(iface);
         if params.arq && params.mtu != NO_MTU {
             params.mtu = params.mtu.saturating_sub(arq::HOP_HEADER as u16);
@@ -2333,7 +2423,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
     /// [`Event::AnnounceHeard`]. At most one request per destination per
     /// [`PATH_REQUEST_INTERVAL_MS`]; extra calls do nothing.
     pub fn request_path(&mut self, now: Instant, to: &Address) -> Result<(), Error> {
-        self.ctl_idle = None;
+        self.invalidate();
         if self.dests.iter().flatten().any(|d| d.address == *to) {
             return Ok(());
         }
@@ -2381,7 +2471,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
     /// Hosts `app_name` (e.g. `"kin.files"`) on this node's identity. Adding the same name
     /// twice returns the same ID.
     pub fn add_destination(&mut self, app_name: &str) -> Result<DestinationId, Error> {
-        self.ctl_idle = None;
+        self.invalidate();
         let name_hash = NameHash::of(app_name);
         let address = Address::derive_any(
             &self.identity().public_key(),
@@ -2422,7 +2512,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
     /// are dropped like any other unknown destination. Sessions already up with it stay up
     /// (close them first if they should go too). Its [`DestinationId`] may be reused.
     pub fn remove_destination(&mut self, dest: DestinationId) -> Result<(), Error> {
-        self.ctl_idle = None;
+        self.invalidate();
         let d = self
             .dests
             .get_mut(usize::from(dest.0))
@@ -2475,7 +2565,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
         dest: DestinationId,
         global: bool,
     ) -> Result<(), Error> {
-        self.ctl_idle = None;
+        self.invalidate();
         let chained = self.chain_on();
         let d = self
             .dests
@@ -2599,7 +2689,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
         flags: u8,
         hint: &[u8],
     ) -> Result<(), Error> {
-        self.ctl_idle = None;
+        self.invalidate();
         let unix = self.unix_s(now);
         if cert.boundary != self.identity().public_key() || !cert.valid_at(unix) {
             return Err(Error::InvalidCert);
@@ -2730,7 +2820,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
     /// e.g. after the driver opened a direct backbone link to another boundary from its
     /// contact hint ([`Self::area_hints`]).
     pub fn reannounce_area(&mut self) {
-        self.ctl_idle = None;
+        self.invalidate();
         for o in self.own_area.iter_mut().flatten() {
             o.pending = true;
         }
@@ -3059,7 +3149,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
         now: Instant,
         announce: &[u8],
     ) -> Result<Address, Error> {
-        self.ctl_idle = None;
+        self.invalidate();
         let v = verify_announce(announce).map_err(|_| Error::InvalidKey)?;
         let area = v.area.ok_or(Error::UnknownDestination)?;
         if v.sequence > MAX_ANNOUNCE_SEQUENCE || self.my_area.is_some_and(|m| m.id.0 == area) {
@@ -3156,7 +3246,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
         dest: DestinationId,
         app_data: &[u8],
     ) -> Result<(), Error> {
-        self.ctl_idle = None;
+        self.invalidate();
         let chained = self.chain_on();
         let d = self
             .dests
@@ -3182,7 +3272,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
     /// tells its peer, with our own link ID, in a few PATH_HINT frames; a peer behind
     /// another NAT can then punch a hole to us ([`Self::punch_packet`]).
     pub fn set_public_address(&mut self, now: Instant, addr: &[u8]) {
-        self.ctl_idle = None;
+        self.invalidate();
         let n = addr.len().min(PUBLIC_ADDR_MAX);
         if self.public_addr[..self.public_len] == addr[..n] {
             return;
@@ -3207,7 +3297,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
     /// straight to the peer's public address ([`Self::path_hint`]) a few times. `None`
     /// before the peer's PATH_HINT.
     pub fn punch_packet(&mut self, id: SessionId, buf: &mut [u8]) -> Option<usize> {
-        self.ctl_idle = None;
+        self.invalidate();
         let s = self.slot_mut(id).ok()?;
         let link = s.peer_link?;
         let n = write_punch(buf, link.as_bytes(), &punch_token(&s.reroute_key)).ok()?;
@@ -3257,7 +3347,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
     /// new neighbour appeared (LAN discovery) and should not wait
     /// for the periodic re-announce.
     pub fn reannounce(&mut self, now: Instant) {
-        self.ctl_idle = None;
+        self.invalidate();
         for o in self.own_area.iter_mut().flatten() {
             o.seq = o
                 .seq
@@ -3292,7 +3382,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
     /// peer moves on the re-route; a relay gives it fresh labels), a responder pings so its
     /// peer sees, and validates, the new address (Q3). With `repair_ms` 0 initiators only ping.
     pub fn local_address_changed(&mut self, now: Instant) {
-        self.ctl_idle = None;
+        self.invalidate();
         self.reannounce(now);
         let mut ask = [None; S];
         for (k, s) in self.slots.iter_mut().enumerate() {
@@ -3340,6 +3430,33 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
             }
         }
         None
+    }
+
+    #[inline]
+    fn invalidate(&mut self) {
+        self.ctl_idle = None;
+        self.timeout_cache.clear();
+    }
+
+    fn insert_slot(&mut self, i: usize, slot: Slot<F::Transport, W>) {
+        if self.slots[i].is_none() {
+            self.active_slots[self.n_active_slots] = i as u16;
+            self.n_active_slots += 1;
+        }
+        self.slots[i] = ZeroOpt::Some(slot);
+        self.timeout_cache.clear();
+    }
+
+    fn remove_slot(&mut self, i: usize) {
+        self.slots[i].clear();
+        if let Some(pos) = self.active_slots[..self.n_active_slots]
+            .iter()
+            .position(|&x| usize::from(x) == i)
+        {
+            self.n_active_slots -= 1;
+            self.active_slots[pos] = self.active_slots[self.n_active_slots];
+        }
+        self.timeout_cache.clear();
     }
 
     fn handle(&self, index: usize) -> SessionId {
@@ -3429,7 +3546,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
     /// Starts a handshake with a destination heard in an announce. The session reports
     /// [`Event::SessionUp`] or [`Event::SessionClosed`] (`HandshakeTimeout`).
     pub fn connect(&mut self, now: Instant, to: &Address) -> Result<SessionId, Error> {
-        self.ctl_idle = None;
+        self.invalidate();
         self.connect_min_rate(now, to, 0)
     }
 
@@ -3441,7 +3558,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
         to: &Address,
         min_rate: u64,
     ) -> Result<SessionId, Error> {
-        self.ctl_idle = None;
+        self.invalidate();
         self.connect_inner(now, to, min_rate, None)
     }
 
@@ -3460,7 +3577,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
         min_rate: u64,
         data: &[u8],
     ) -> Result<SessionId, Error> {
-        self.ctl_idle = None;
+        self.invalidate();
         self.connect_inner(now, to, min_rate, Some(data))
     }
 
@@ -3468,7 +3585,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
     /// accept early data; a node without a clock never accepts any (initiators still connect
     /// to it, and their data comes after the handshake).
     pub fn set_unix_time(&mut self, now: Instant, unix_ms: u64) {
-        self.ctl_idle = None;
+        self.invalidate();
         let first = self.unix_offset.is_none();
         self.unix_offset = ZeroOpt::Some(unix_ms as i64 - now.as_ms() as i64);
         if first {
@@ -3667,12 +3784,118 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
                 hs_buf[INIT_MTU_OFFSET..INIT_MTU_OFFSET + 2]
                     .copy_from_slice(&first_mtu.to_le_bytes());
                 self.announces.pin(to);
-                self.slots[i] = ZeroOpt::Some(Slot {
+                self.insert_slot(
+                    i,
+                    Slot {
+                        timers,
+                        phase: Phase::Initiating {
+                            hs,
+                            next_retx: now.add_ms(timers.retry_ms),
+                            tries: 1,
+                        },
+                        transport,
+                        local_link_id: link,
+                        initiator: true,
+                        address: *to,
+                        peer_static: None,
+                        #[cfg(feature = "pq")]
+                        peer_pq: None,
+                        iface: route.iface,
+                        peer: route.peer,
+                        peer_max_packet: self.cfg.max_packet_size.min(usize::from(first_mtu)),
+                        hop_lost: false,
+                        extra: None,
+                        next_path: 0,
+                        primary_recv: now,
+                        primary_suspect: None,
+                        last_recv: now,
+                        last_send: now,
+                        hs_buf,
+                        hs_len,
+                        hs_tx: true,
+                        frag_chunk,
+                        frag_next: 0,
+                        pq_required: entry.requires_pq(),
+                        init_rs: rs,
+                        init_name_hash: entry.name_hash,
+                        init_area: area,
+                        init_min_rate: min_rate,
+                        hs_extra: false,
+                        init_e: [0; 32],
+                        confirmed: true,
+                        alias: None,
+                        up_pending: false,
+                        ev: 0,
+                        closed: None,
+                        probed: None,
+                        fast_path: false,
+                        path_arq,
+                        reroute_key: [0; 32],
+                        reroute_ctr: 0,
+                        repair: None,
+                        repair_retry: now,
+                        reroute_due: false,
+                        reroute_wait: false,
+                        add_path_due: false,
+                        add_path_wait: false,
+                        add_path_tries: 0,
+                        add_path_at: now,
+                        cand: None,
+                        peer_link: None,
+                        peer_public: [0; PUBLIC_ADDR_MAX],
+                        peer_public_len: 0,
+                        hint_ev: false,
+                        punched: false,
+                        hint_sends: 0,
+                        hint_at: now,
+                        repair_ev: 0,
+                    },
+                );
+                return Ok(SessionId {
+                    index: i as u16,
+                    generation: self.generations[i],
+                });
+            }
+            // Cache miss: fetch the peer's signed ML-KEM-768 key record on demand.
+            let max_chunk = if first_mtu == NO_MTU {
+                crate::wire::packet::KEM_RECORD_LEN as u16
+            } else {
+                usize::from(first_mtu)
+                    .saturating_sub(KEM_REPLY_HEADER_LEN)
+                    .min(crate::wire::packet::KEM_RECORD_LEN) as u16
+            };
+            let mut req_id = [0u8; REQUEST_ID_LEN];
+            self.rng.fill_bytes(&mut req_id);
+            let kem_retry_ms = (timers.retry_ms / 2).max(250);
+            if !self.pq.start_fetch(
+                entry.public_key,
+                entry.pq_id(),
+                *to,
+                area,
+                route.iface,
+                route.peer,
+                req_id,
+                max_chunk,
+                now,
+                kem_retry_ms,
+                self.cfg.handshake_tries,
+            ) {
+                return Err(Error::NoSlot);
+            }
+            let mut hs_buf = [0u8; HS_BUF];
+            hs_buf[..plen].copy_from_slice(&params[..plen]);
+            self.announces.pin(to);
+            self.insert_slot(
+                i,
+                Slot {
                     timers,
-                    phase: Phase::Initiating {
-                        hs,
-                        next_retx: now.add_ms(timers.retry_ms),
-                        tries: 1,
+                    phase: Phase::FetchingKem {
+                        peer_pk: entry.public_key,
+                        rs,
+                        name_hash: entry.name_hash,
+                        area,
+                        min_rate,
+                        suite,
                     },
                     transport,
                     local_link_id: link,
@@ -3692,8 +3915,8 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
                     last_recv: now,
                     last_send: now,
                     hs_buf,
-                    hs_len,
-                    hs_tx: true,
+                    hs_len: plen,
+                    hs_tx: false,
                     frag_chunk,
                     frag_next: 0,
                     pq_required: entry.requires_pq(),
@@ -3730,108 +3953,8 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
                     hint_sends: 0,
                     hint_at: now,
                     repair_ev: 0,
-                });
-                return Ok(SessionId {
-                    index: i as u16,
-                    generation: self.generations[i],
-                });
-            }
-            // Cache miss: fetch the peer's signed ML-KEM-768 key record on demand.
-            let max_chunk = if first_mtu == NO_MTU {
-                crate::wire::packet::KEM_RECORD_LEN as u16
-            } else {
-                usize::from(first_mtu)
-                    .saturating_sub(KEM_REPLY_HEADER_LEN)
-                    .min(crate::wire::packet::KEM_RECORD_LEN) as u16
-            };
-            let mut req_id = [0u8; REQUEST_ID_LEN];
-            self.rng.fill_bytes(&mut req_id);
-            let kem_retry_ms = (timers.retry_ms / 2).max(250);
-            if !self.pq.start_fetch(
-                entry.public_key,
-                entry.pq_id(),
-                *to,
-                area,
-                route.iface,
-                route.peer,
-                req_id,
-                max_chunk,
-                now,
-                kem_retry_ms,
-                self.cfg.handshake_tries,
-            ) {
-                return Err(Error::NoSlot);
-            }
-            let mut hs_buf = [0u8; HS_BUF];
-            hs_buf[..plen].copy_from_slice(&params[..plen]);
-            self.announces.pin(to);
-            self.slots[i] = ZeroOpt::Some(Slot {
-                timers,
-                phase: Phase::FetchingKem {
-                    peer_pk: entry.public_key,
-                    rs,
-                    name_hash: entry.name_hash,
-                    area,
-                    min_rate,
-                    suite,
                 },
-                transport,
-                local_link_id: link,
-                initiator: true,
-                address: *to,
-                peer_static: None,
-                #[cfg(feature = "pq")]
-                peer_pq: None,
-                iface: route.iface,
-                peer: route.peer,
-                peer_max_packet: self.cfg.max_packet_size.min(usize::from(first_mtu)),
-                hop_lost: false,
-                extra: None,
-                next_path: 0,
-                primary_recv: now,
-                primary_suspect: None,
-                last_recv: now,
-                last_send: now,
-                hs_buf,
-                hs_len: plen,
-                hs_tx: false,
-                frag_chunk,
-                frag_next: 0,
-                pq_required: entry.requires_pq(),
-                init_rs: rs,
-                init_name_hash: entry.name_hash,
-                init_area: area,
-                init_min_rate: min_rate,
-                hs_extra: false,
-                init_e: [0; 32],
-                confirmed: true,
-                alias: None,
-                up_pending: false,
-                ev: 0,
-                closed: None,
-                probed: None,
-                fast_path: false,
-                path_arq,
-                reroute_key: [0; 32],
-                reroute_ctr: 0,
-                repair: None,
-                repair_retry: now,
-                reroute_due: false,
-                reroute_wait: false,
-                add_path_due: false,
-                add_path_wait: false,
-                add_path_tries: 0,
-                add_path_at: now,
-                cand: None,
-                peer_link: None,
-                peer_public: [0; PUBLIC_ADDR_MAX],
-                peer_public_len: 0,
-                hint_ev: false,
-                punched: false,
-                hint_sends: 0,
-                hint_at: now,
-                repair_ev: 0,
-            });
+            );
             return Ok(SessionId {
                 index: i as u16,
                 generation: self.generations[i],
@@ -3911,70 +4034,73 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
             }
         }
         self.announces.pin(to);
-        self.slots[i] = ZeroOpt::Some(Slot {
-            timers,
-            phase: Phase::Initiating {
-                hs,
-                next_retx: now.add_ms(timers.retry_ms),
-                tries: 1,
+        self.insert_slot(
+            i,
+            Slot {
+                timers,
+                phase: Phase::Initiating {
+                    hs,
+                    next_retx: now.add_ms(timers.retry_ms),
+                    tries: 1,
+                },
+                transport,
+                local_link_id: link,
+                initiator: true,
+                address: *to,
+                peer_static: None,
+                #[cfg(feature = "pq")]
+                peer_pq: None,
+                iface: route.iface,
+                peer: route.peer,
+                peer_max_packet: self.cfg.max_packet_size.min(usize::from(first_mtu)),
+                hop_lost: false,
+                extra: None,
+                next_path: 0,
+                primary_recv: now,
+                primary_suspect: None,
+                last_recv: now,
+                last_send: now,
+                hs_buf,
+                hs_len,
+                hs_tx: true,
+                frag_chunk,
+                frag_next: 0,
+                pq_required: entry.requires_pq(),
+                init_rs: rs,
+                init_name_hash: entry.name_hash,
+                init_area: area,
+                init_min_rate: min_rate,
+                hs_extra: false,
+                init_e: [0; 32],
+                confirmed: true,
+                alias: None,
+                up_pending: false,
+                ev: 0,
+                closed: None,
+                probed: None,
+                fast_path: false,
+                path_arq,
+                reroute_key: [0; 32],
+                reroute_ctr: 0,
+                repair: None,
+                repair_retry: now,
+                reroute_due: false,
+                reroute_wait: false,
+                add_path_due: false,
+                add_path_wait: false,
+                add_path_tries: 0,
+                add_path_at: now,
+                cand: None,
+                peer_link: None,
+                peer_public: [0; PUBLIC_ADDR_MAX],
+                peer_public_len: 0,
+                hint_ev: false,
+                punched: false,
+                hint_sends: 0,
+                hint_at: now,
+                repair_ev: 0,
             },
-            transport,
-            local_link_id: link,
-            initiator: true,
-            address: *to,
-            peer_static: None,
-            #[cfg(feature = "pq")]
-            peer_pq: None,
-            iface: route.iface,
-            peer: route.peer,
-            peer_max_packet: self.cfg.max_packet_size.min(usize::from(first_mtu)),
-            hop_lost: false,
-            extra: None,
-            next_path: 0,
-            primary_recv: now,
-            primary_suspect: None,
-            last_recv: now,
-            last_send: now,
-            hs_buf,
-            hs_len,
-            hs_tx: true,
-            frag_chunk,
-            frag_next: 0,
-            pq_required: entry.requires_pq(),
-            init_rs: rs,
-            init_name_hash: entry.name_hash,
-            init_area: area,
-            init_min_rate: min_rate,
-            hs_extra: false,
-            init_e: [0; 32],
-            confirmed: true,
-            alias: None,
-            up_pending: false,
-            ev: 0,
-            closed: None,
-            probed: None,
-            fast_path: false,
-            path_arq,
-            reroute_key: [0; 32],
-            reroute_ctr: 0,
-            repair: None,
-            repair_retry: now,
-            reroute_due: false,
-            reroute_wait: false,
-            add_path_due: false,
-            add_path_wait: false,
-            add_path_tries: 0,
-            add_path_at: now,
-            cand: None,
-            peer_link: None,
-            peer_public: [0; PUBLIC_ADDR_MAX],
-            peer_public_len: 0,
-            hint_ev: false,
-            punched: false,
-            hint_sends: 0,
-            hint_at: now,
-            repair_ev: 0,
-        });
+        );
         Ok(self.handle(i))
     }
 
@@ -4004,7 +4130,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
 
     /// Closes a session gracefully (CLOSE with code 0). [`Event::SessionClosed`] follows.
     pub fn close(&mut self, id: SessionId) -> Result<(), Error> {
-        self.ctl_idle = None;
+        self.invalidate();
         let idx = self.slot_index(id).ok_or(Error::UnknownSession)?;
         let s = self.slots[idx].as_mut().ok_or(Error::UnknownSession)?;
         match s.phase {
@@ -4053,7 +4179,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
 
     /// Opens a stream on an established session.
     pub fn open_stream(&mut self, id: SessionId) -> Result<u64, Error> {
-        self.ctl_idle = None;
+        self.invalidate();
         self.established_mut(id)?
             .open_stream()
             .map_err(Error::Stream)
@@ -4066,7 +4192,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
         stream: u64,
         data: &[u8],
     ) -> Result<usize, Error> {
-        self.ctl_idle = None;
+        self.invalidate();
         self.established_mut(id)?
             .stream_write(stream, data)
             .map_err(Error::Stream)
@@ -4074,13 +4200,13 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
 
     /// Room in a stream's send buffer.
     pub fn stream_writable(&mut self, id: SessionId, stream: u64) -> Option<usize> {
-        self.ctl_idle = None;
+        self.invalidate();
         self.established_mut(id).ok()?.stream_writable(stream)
     }
 
     /// Ends our direction of a stream.
     pub fn stream_finish(&mut self, id: SessionId, stream: u64) -> Result<(), Error> {
-        self.ctl_idle = None;
+        self.invalidate();
         self.established_mut(id)?
             .stream_finish(stream)
             .map_err(Error::Stream)
@@ -4093,7 +4219,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
         stream: u64,
         buf: &mut [u8],
     ) -> Result<StreamRead, Error> {
-        self.ctl_idle = None;
+        self.invalidate();
         self.established_mut(id)?
             .stream_read(stream, buf)
             .map_err(Error::Stream)
@@ -4109,7 +4235,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
         urgency: u8,
         incremental: bool,
     ) -> Result<(), Error> {
-        self.ctl_idle = None;
+        self.invalidate();
         self.established_mut(id)?
             .set_stream_priority(stream, urgency, incremental)
             .map_err(Error::Stream)
@@ -4122,7 +4248,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
         stream: u64,
         error_code: u64,
     ) -> Result<(), Error> {
-        self.ctl_idle = None;
+        self.invalidate();
         self.established_mut(id)?
             .stream_reset(stream, error_code)
             .map_err(Error::Stream)
@@ -4136,7 +4262,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
         stream: u64,
         error_code: u64,
     ) -> Result<(), Error> {
-        self.ctl_idle = None;
+        self.invalidate();
         self.established_mut(id)?
             .stream_stop(stream, error_code)
             .map_err(Error::Stream)
@@ -4154,7 +4280,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
         data: &[u8],
         opts: MessageOpts,
     ) -> Result<u64, Error> {
-        self.ctl_idle = None;
+        self.invalidate();
         self.established_mut(id)?
             .send_message(data, opts)
             .map_err(Error::Stream)
@@ -4169,7 +4295,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
         stream: u64,
         buf: &mut [u8],
     ) -> Result<usize, Error> {
-        self.ctl_idle = None;
+        self.invalidate();
         self.established_mut(id)?
             .read_message(stream, buf)
             .map_err(Error::Stream)
@@ -4178,7 +4304,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
     /// Refuses a message (complete or still arriving): it is discarded and the sender is
     /// asked to stop sending it.
     pub fn refuse_message(&mut self, id: SessionId, stream: u64) -> Result<(), Error> {
-        self.ctl_idle = None;
+        self.invalidate();
         self.established_mut(id)?
             .refuse_message(stream)
             .map_err(Error::Stream)
@@ -4204,7 +4330,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
 
     /// Queues an unreliable datagram (urgency 3, no deadline).
     pub fn send_datagram(&mut self, id: SessionId, data: &[u8]) -> Result<(), Error> {
-        self.ctl_idle = None;
+        self.invalidate();
         self.check_datagram_len(id, data.len())?;
         self.established_mut(id)?
             .send_datagram(data)
@@ -4219,7 +4345,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
         data: &[u8],
         opts: MessageOpts,
     ) -> Result<(), Error> {
-        self.ctl_idle = None;
+        self.invalidate();
         self.check_datagram_len(id, data.len())?;
         self.established_mut(id)?
             .send_datagram_with(data, opts)
@@ -4228,7 +4354,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
 
     /// Pops a received datagram (also works while the session is closing).
     pub fn recv_datagram(&mut self, id: SessionId, buf: &mut [u8]) -> Option<usize> {
-        self.ctl_idle = None;
+        self.invalidate();
         self.slot_mut(id).ok()?.transport.recv_datagram(buf)
     }
 
@@ -4239,12 +4365,31 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
     /// Processes one received packet. `data` is decrypted in place (no second buffer), so its
     /// contents are unspecified afterwards.
     pub fn handle_packet(&mut self, now: Instant, iface: IfaceId, peer: PeerId, data: &mut [u8]) {
-        self.ctl_idle = None;
+        self.invalidate();
         self.live.heard(now, iface, peer);
         if !self.relays_sessions() {
             self.count_heard(now, iface, data.len());
         }
         self.dispatch(now, iface, peer, data, false);
+    }
+
+    /// Starts a receive batch at `now`. Amortises neighbour liveness, byte accounting,
+    /// session lookup, ACK scheduling, and timeout-cache invalidation across packets handed to
+    /// the returned [`RecvBatch`]. Dropping the batch (or calling [`RecvBatch::finish`])
+    /// finalises deferred session bookkeeping.
+    pub fn recv_batch(&mut self, now: Instant) -> RecvBatch<'_, F, G, W, S, D, A> {
+        self.invalidate();
+        RecvBatch {
+            node: self,
+            now,
+            last_live: None,
+            heard: None,
+            last_slot: None,
+            touched: [0; 8],
+            n_touched: 0,
+            overflow: false,
+            finished: false,
+        }
     }
 
     /// For a platform running several nodes (shards) behind one socket: if `data` is a handshake
@@ -4291,7 +4436,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
         pn: u64,
         id: u64,
     ) {
-        self.ctl_idle = None;
+        self.invalidate();
         self.live.heard(now, iface, peer);
         if !self.relays_sessions() {
             self.count_heard(now, iface, data.len());
@@ -4484,7 +4629,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
     /// [`LOST_ANNOUNCE_MS`]: routes to us through that neighbour broke elsewhere too, and a
     /// fresh announce mends them all at once instead of path request by path request.
     pub fn neighbour_lost(&mut self, now: Instant, iface: IfaceId, peer: PeerId) {
-        self.ctl_idle = None;
+        self.invalidate();
         self.arq.forget(iface, peer);
         self.live.forget(iface, peer);
         for s in self.slots.iter_mut().flatten() {
@@ -4565,7 +4710,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
         data: &[u8],
         out: &mut [u8],
     ) -> Relayed {
-        self.ctl_idle = None;
+        self.invalidate();
         if !self.relays_sessions() {
             return Relayed::No;
         }
@@ -7017,66 +7162,69 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
             hs_len as u64,
         );
         self.sessions_version += 1;
-        self.slots[i] = ZeroOpt::Some(Slot {
-            timers,
-            phase: Phase::Established(session),
-            transport,
-            local_link_id: link,
-            initiator: false,
-            address,
-            peer_static: Some(rs),
-            #[cfg(feature = "pq")]
-            peer_pq,
-            iface,
-            peer,
-            hop_lost: false,
-            extra: None,
-            next_path: 0,
-            primary_recv: now,
-            primary_suspect: None,
-            peer_max_packet,
-            last_recv: now,
-            last_send: now,
-            hs_buf,
-            hs_len,
-            hs_tx: true,
-            frag_chunk: 0,
-            frag_next: 0,
-            pq_required: false,
-            init_rs: [0; 32],
-            init_name_hash: NameHash([0; 8]),
-            init_area: None,
-            init_min_rate: 0,
-            hs_extra: false,
-            init_e: *init.ephemeral,
-            confirmed: false,
-            alias: None,
-            up_pending: true,
-            ev: if early { EV_DGRAM } else { 0 },
-            closed: None,
-            probed: None,
-            fast_path,
-            path_arq,
-            reroute_key: rk,
-            reroute_ctr: 0,
-            repair: None,
-            repair_retry: now,
-            reroute_due: false,
-            reroute_wait: false,
-            add_path_due: false,
-            add_path_wait: false,
-            add_path_tries: 0,
-            add_path_at: now,
-            cand: None,
-            peer_link: None,
-            peer_public: [0; PUBLIC_ADDR_MAX],
-            peer_public_len: 0,
-            hint_ev: false,
-            punched: false,
-            hint_sends: 0,
-            hint_at: now,
-            repair_ev: 0,
-        });
+        self.insert_slot(
+            i,
+            Slot {
+                timers,
+                phase: Phase::Established(session),
+                transport,
+                local_link_id: link,
+                initiator: false,
+                address,
+                peer_static: Some(rs),
+                #[cfg(feature = "pq")]
+                peer_pq,
+                iface,
+                peer,
+                hop_lost: false,
+                extra: None,
+                next_path: 0,
+                primary_recv: now,
+                primary_suspect: None,
+                peer_max_packet,
+                last_recv: now,
+                last_send: now,
+                hs_buf,
+                hs_len,
+                hs_tx: true,
+                frag_chunk: 0,
+                frag_next: 0,
+                pq_required: false,
+                init_rs: [0; 32],
+                init_name_hash: NameHash([0; 8]),
+                init_area: None,
+                init_min_rate: 0,
+                hs_extra: false,
+                init_e: *init.ephemeral,
+                confirmed: false,
+                alias: None,
+                up_pending: true,
+                ev: if early { EV_DGRAM } else { 0 },
+                closed: None,
+                probed: None,
+                fast_path,
+                path_arq,
+                reroute_key: rk,
+                reroute_ctr: 0,
+                repair: None,
+                repair_retry: now,
+                reroute_due: false,
+                reroute_wait: false,
+                add_path_due: false,
+                add_path_wait: false,
+                add_path_tries: 0,
+                add_path_at: now,
+                cand: None,
+                peer_link: None,
+                peer_public: [0; PUBLIC_ADDR_MAX],
+                peer_public_len: 0,
+                hint_ev: false,
+                punched: false,
+                hint_sends: 0,
+                hint_at: now,
+                repair_ev: 0,
+            },
+        );
         self.announces.pin_key(&rs);
         true
     }
@@ -7337,16 +7485,20 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
 
     fn find_link(&self, data: &[u8], initiating: bool) -> Option<usize> {
         let id = data.get(1..1 + self.cfg.link_id_len)?;
-        self.slots.iter().position(|s| {
-            s.as_ref().is_some_and(|s| {
+        for &idx in &self.active_slots[..self.n_active_slots] {
+            let i = usize::from(idx);
+            if let Some(s) = self.slots[i].as_ref() {
                 let phase_ok = if initiating {
                     matches!(s.phase, Phase::Initiating { .. })
                 } else {
                     matches!(s.phase, Phase::Established(_))
                 };
-                s.closed.is_none() && s.local_link_id.as_bytes() == id && phase_ok
-            })
-        })
+                if s.closed.is_none() && s.local_link_id.as_bytes() == id && phase_ok {
+                    return Some(i);
+                }
+            }
+        }
+        None
     }
 
     fn on_resp(
@@ -7757,7 +7909,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
     /// the path has fewer relays): returns its probe ID for [`Self::trace_reply`]
     /// (`kin trace`).
     pub fn trace(&mut self, id: SessionId, ttl: u8) -> Result<u32, Error> {
-        self.ctl_idle = None;
+        self.invalidate();
         let mut probe = [0u8; TRACE_PROBE_LEN];
         self.rng.fill_bytes(&mut probe);
         let s = self.slot(id).ok_or(Error::UnknownSession)?;
@@ -7797,7 +7949,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
 
     /// The answer to trace probe `probe` ([`Self::trace`]), once it has come (taken once).
     pub fn trace_reply(&mut self, probe: u32) -> Option<TraceHop> {
-        self.ctl_idle = None;
+        self.invalidate();
         let t = self
             .traces
             .iter_mut()
@@ -7888,13 +8040,33 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
         data: &mut [u8],
         opened: Option<(u64, u64)>,
     ) -> bool {
+        self.on_data_inner(now, iface, peer, data, opened, None, false)
+            .is_some()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn on_data_inner(
+        &mut self,
+        now: Instant,
+        iface: IfaceId,
+        peer: PeerId,
+        data: &mut [u8],
+        opened: Option<(u64, u64)>,
+        slot_hint: Option<usize>,
+        defer_finish: bool,
+    ) -> Option<(usize, LinkId)> {
         let n = self.cfg.link_id_len;
-        let Some(label) = data.get(1..1 + n).and_then(|l| LinkId::new(l).ok()) else {
-            return false;
-        };
-        let (i, trial) = match self.find_link(data, false) {
+        let label = data.get(1..1 + n).and_then(|l| LinkId::new(l).ok())?;
+        let hint_ok = slot_hint.filter(|&i| {
+            self.slots[i].as_ref().is_some_and(|s| {
+                s.closed.is_none()
+                    && s.local_link_id == label
+                    && matches!(s.phase, Phase::Established(_))
+            })
+        });
+        let (i, trial) = match hint_ok.or_else(|| self.find_link(data, false)) {
             Some(i) => (i, false),
-            None if opened.is_some() => return false,
+            None if opened.is_some() => return None,
             None => {
                 // A label we don't know, from a hop with a responder session still waiting for
                 // its first data: maybe a relay took our link ID from a corrupted response
@@ -7908,23 +8080,19 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
                         .filter(live)
                         .is_some_and(|s| s.alias == Some(label))
                 });
-                let Some(i) = known.or_else(|| {
+                let i = known.or_else(|| {
                     self.slots.iter().rposition(|s| {
                         s.as_ref()
                             .filter(live)
                             .is_some_and(|s| !s.confirmed && (s.iface, s.peer) == (iface, peer))
                     })
-                }) else {
-                    return false;
-                };
+                })?;
                 (i, true)
             }
         };
-        let Some(s) = self.slots[i].as_mut() else {
-            return false;
-        };
+        let s = self.slots[i].as_mut()?;
         let Phase::Established(session) = &mut s.phase else {
-            return false;
+            return None;
         };
         if trial {
             data[1..1 + n].copy_from_slice(s.local_link_id.as_bytes());
@@ -7936,7 +8104,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
             _ => session.open_in_place(data),
         };
         let Ok((pn, range)) = res else {
-            return false;
+            return None;
         };
         if trial {
             s.alias = Some(label);
@@ -7994,10 +8162,14 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
                 s.hint_at = now;
             }
         }
-        let _ = s
-            .transport
-            .handle_frames(now, pn, FrameIter::new(&data[range]));
-        if let Some(a) = s.transport.largest_acked() {
+        let _ = if defer_finish {
+            s.transport
+                .handle_frames_batched(now, pn, FrameIter::new(&data[range]))
+        } else {
+            s.transport
+                .handle_frames(now, pn, FrameIter::new(&data[range]))
+        };
+        if !defer_finish && let Some(a) = s.transport.largest_acked() {
             session.on_acked(a);
         }
         // The peer acknowledged the probe sent only to the candidate: it is there. Move.
@@ -8037,7 +8209,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
                 self.stats.paths_added += 1;
                 s.ev = EV_OPENED | EV_READABLE | EV_DGRAM | EV_STREAM;
                 Self::check_closed(s);
-                return true;
+                return Some((i, s.local_link_id));
             }
             if let Some(l) = c.label {
                 let _ = session.set_send_label(l.as_bytes());
@@ -8051,9 +8223,25 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
             }
             s.repair_ev |= REPAIR_EV_DONE;
         }
-        s.ev = EV_OPENED | EV_READABLE | EV_DGRAM | EV_STREAM;
-        Self::check_closed(s);
-        true
+        let local_id = s.local_link_id;
+        if !defer_finish {
+            s.ev = EV_OPENED | EV_READABLE | EV_DGRAM | EV_STREAM;
+            Self::check_closed(s);
+        }
+        Some((i, local_id))
+    }
+
+    fn finish_data_slot(&mut self, now: Instant, i: usize) {
+        if let Some(s) = self.slots[i].as_mut() {
+            s.transport.finish_recv_batch(now);
+            if let Phase::Established(session) = &mut s.phase
+                && let Some(a) = s.transport.largest_acked()
+            {
+                session.on_acked(a);
+            }
+            s.ev = EV_OPENED | EV_READABLE | EV_DGRAM | EV_STREAM;
+            Self::check_closed(s);
+        }
     }
 
     /// A session's second path: the initiator takes one when it has
@@ -8224,7 +8412,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
     /// Runs expired timers: handshake retransmission, keepalive, idle timeout, and the
     /// transports' loss-recovery timers.
     pub fn handle_timeout(&mut self, now: Instant) {
-        self.ctl_idle = None;
+        self.invalidate();
         let cfg = self.cfg;
         if now >= self.live_refresh {
             self.live_refresh = now.add_ms(LIVE_REFRESH_MS);
@@ -8299,7 +8487,11 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
             });
         }
         let mut ask: Option<Address> = None;
-        for s in self.slots.iter_mut().flatten() {
+        for ai in 0..self.n_active_slots {
+            let i = usize::from(self.active_slots[ai]);
+            let Some(s) = self.slots[i].as_mut() else {
+                continue;
+            };
             if s.closed.is_some() {
                 continue;
             }
@@ -8398,6 +8590,21 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
 
     /// When [`Self::handle_timeout`] should run next (may be in the past).
     pub fn poll_timeout(&self) -> Option<Instant> {
+        let cached = self.timeout_cache.get();
+        if let Some(t) = cached
+            && !cfg!(debug_assertions)
+        {
+            return t;
+        }
+        let next = self.compute_timeout();
+        if let Some(t) = cached {
+            debug_assert_eq!(t, next, "poll_timeout cache stale");
+        }
+        self.timeout_cache.set(next);
+        next
+    }
+
+    fn compute_timeout(&self) -> Option<Instant> {
         let mut next: Option<Instant> = None;
         let mut take = |t: Instant| next = Some(next.map_or(t, |n| n.min(t)));
         if let Some(t) = self.arq.next_timeout() {
@@ -8418,7 +8625,10 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
             take(*h);
         }
 
-        for s in self.slots.iter().flatten() {
+        for &idx in &self.active_slots[..self.n_active_slots] {
+            let Some(s) = self.slots[usize::from(idx)].as_ref() else {
+                continue;
+            };
             if s.closed.is_some() {
                 continue;
             }
@@ -8511,14 +8721,130 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
                     !skip,
                     "control work appeared without clearing ctl_idle: {t:?}"
                 );
-                self.ctl_idle = None;
+                self.invalidate();
                 return Some(t);
             }
             self.ctl_idle = Some(now);
         }
         let mut t = self.next_data(now, buf)?;
         self.finish_transmit(now, &mut t, buf);
+        self.timeout_cache.clear();
         Some(t)
+    }
+
+    /// Writes up to `out.len()` ready packets into consecutive `stride`-byte slots of `buf`
+    /// (each slot needs at least [`NodeConfig::max_packet_size`] bytes). Control queues are
+    /// scanned once per call, then session data packets are filled in batches per active
+    /// session. Returns the number of packets written into `out`; packet `k`'s bytes occupy
+    /// `buf[k * stride .. k * stride + out[k].len]`.
+    pub fn poll_transmit_batch(
+        &mut self,
+        now: Instant,
+        buf: &mut [u8],
+        stride: usize,
+        out: &mut [Transmit],
+    ) -> usize {
+        if out.is_empty() || stride == 0 {
+            return 0;
+        }
+        let max = out.len().min(buf.len() / stride);
+        if max == 0 {
+            return 0;
+        }
+        let mut written = 0;
+        let skip = self.ctl_idle == Some(now);
+        if !skip || cfg!(debug_assertions) {
+            while written < max {
+                let slot_buf = &mut buf[written * stride..written * stride + stride];
+                if let Some(t) = self.poll_control(now, slot_buf) {
+                    debug_assert!(
+                        !skip,
+                        "control work appeared without clearing ctl_idle: {t:?}"
+                    );
+                    self.invalidate();
+                    out[written] = t;
+                    written += 1;
+                } else {
+                    self.ctl_idle = Some(now);
+                    break;
+                }
+            }
+            if written == max {
+                return written;
+            }
+        }
+        written += self.next_data_batch(
+            now,
+            &mut buf[written * stride..max * stride],
+            stride,
+            &mut out[written..max],
+            #[cfg(feature = "alloc")]
+            None,
+        );
+        if written > 0 {
+            self.timeout_cache.clear();
+        }
+        written
+    }
+
+    /// Like [`Self::poll_transmit_batch`], leaving eligible session data packets unsealed and
+    /// storing their [`SealJob`](crate::session::SealJob)s in `seals` (`seals.len()` must be
+    /// at least `out.len()`).
+    #[cfg(feature = "alloc")]
+    pub fn poll_transmit_unsealed_batch(
+        &mut self,
+        now: Instant,
+        buf: &mut [u8],
+        stride: usize,
+        out: &mut [Transmit],
+        seals: &mut [Option<crate::session::SealJob>],
+    ) -> usize {
+        let cap = out.len().min(seals.len());
+        if cap == 0 || stride == 0 {
+            return 0;
+        }
+        let max = cap.min(buf.len() / stride);
+        if max == 0 {
+            return 0;
+        }
+        let mut written = 0;
+        let skip = self.ctl_idle == Some(now);
+        if !skip || cfg!(debug_assertions) {
+            while written < max {
+                let slot_buf = &mut buf[written * stride..written * stride + stride];
+                if let Some(t) = self.poll_control(now, slot_buf) {
+                    debug_assert!(
+                        !skip,
+                        "control work appeared without clearing ctl_idle: {t:?}"
+                    );
+                    self.invalidate();
+                    out[written] = t;
+                    seals[written] = None;
+                    written += 1;
+                } else {
+                    self.ctl_idle = Some(now);
+                    break;
+                }
+            }
+            if written == max {
+                return written;
+            }
+        }
+        self.defer_seal = true;
+        let data_n = self.next_data_batch(
+            now,
+            &mut buf[written * stride..max * stride],
+            stride,
+            &mut out[written..max],
+            Some(&mut seals[written..max]),
+        );
+        self.defer_seal = false;
+        self.unsealed = None;
+        written += data_n;
+        if written > 0 {
+            self.timeout_cache.clear();
+        }
+        written
     }
 
     /// Like [`Self::poll_transmit`], but a session data packet may come back unsealed, with
@@ -8586,7 +8912,11 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
         if QUEUE_PACKETS == 0 {
             return None;
         }
+        let had_wake = self.queue_wake.iter().any(ZeroOpt::is_some);
         self.queue_wake = [ZeroOpt::NONE; RELAY_IFACES];
+        if had_wake {
+            self.timeout_cache.clear();
+        }
         for k in 0..self.iface_count.min(MAX_NODE_IFACES) {
             let iface = k as IfaceId;
             if !self.rqueue.busy(iface) {
@@ -8621,6 +8951,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
                 Err(_) => {
                     if let Some(w) = self.queue_wake.get_mut(k) {
                         *w = ZeroOpt::Some(now.add_us(wait.min(60_000_000)));
+                        self.timeout_cache.clear();
                     }
                 }
             }
@@ -8629,7 +8960,8 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
     }
 
     fn next_reroute(&mut self, now: Instant, buf: &mut [u8]) -> Option<Transmit> {
-        for i in 0..S {
+        for ai in 0..self.n_active_slots {
+            let i = usize::from(self.active_slots[ai]);
             let Some(s) = self.slots[i].as_ref() else {
                 continue;
             };
@@ -8905,7 +9237,10 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
             });
         }
         // Handshake packets.
-        for s in self.slots.iter_mut().flatten() {
+        for ai in 0..self.n_active_slots {
+            let Some(s) = self.slots[usize::from(self.active_slots[ai])].as_mut() else {
+                continue;
+            };
             if s.hs_tx && s.closed.is_none() {
                 let (iface, peer) = if s.hs_extra {
                     s.hs_extra = false;
@@ -8975,168 +9310,344 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
         None
     }
 
-    /// Session data, round robin over the slots and each slot's paths.
+    /// Session data, round robin over the active slots and each slot's paths.
     fn next_data(&mut self, now: Instant, buf: &mut [u8]) -> Option<Transmit> {
-        self.own_hold = [ZeroOpt::NONE; RELAY_IFACES];
+        let had_hold = self.own_hold.iter().any(ZeroOpt::is_some);
+        if had_hold {
+            self.own_hold = [ZeroOpt::NONE; RELAY_IFACES];
+            self.timeout_cache.clear();
+        }
+        let n_active = self.n_active_slots;
+        if n_active == 0 {
+            return None;
+        }
+        let start = self.rr % n_active;
+        for k in 0..n_active {
+            let pos = (start + k) % n_active;
+            let i = usize::from(self.active_slots[pos]);
+            if let Some(t) = self.next_data_slot(now, i, buf) {
+                self.rr = (pos + 1) % n_active;
+                return Some(t);
+            }
+        }
+        None
+    }
+
+    /// Emits one data packet from slot `i` (all paths, candidate probes, and shared-link own
+    /// budgets).
+    fn next_data_slot(&mut self, now: Instant, i: usize, buf: &mut [u8]) -> Option<Transmit> {
         let limit_all = buf.len().min(self.cfg.max_packet_size);
-        for k in 0..S {
-            let i = (self.rr + k) % S;
+        let s = self.slots[i].as_mut()?;
+        if s.closed.is_some() {
+            return None;
+        }
+        let Phase::Established(session) = &mut s.phase else {
+            return None;
+        };
+        // Each of its paths in turn, from the one due next.
+        // If the second path has gone quiet while the first keeps delivering, don't send
+        // pure ACKs/control into the quiet path (a receive-only endpoint has nothing in
+        // flight on it to trip transport-level `suspect`).
+        let extra_quiet = s.extra.is_some_and(|x| {
+            self.cfg.path_lost_ms > 0
+                && s.primary_recv.since_ms(x.last_recv) >= (self.cfg.path_lost_ms / 8).max(100)
+        });
+        let n_paths = 1 + u8::from(s.extra.is_some() && !extra_quiet);
+        for attempt in 0..n_paths {
+            let path = (s.next_path + attempt) % n_paths;
+            let (p_iface, p_peer, tp, extra_label) = match (path, s.extra) {
+                (1, Some(x)) => (x.iface, x.peer, x.tp, x.label),
+                _ => (s.iface, s.peer, 0, None),
+            };
+            let restore = match extra_label {
+                Some(l) => {
+                    let old = *session.send_label();
+                    match session.set_send_label(l.as_bytes()) {
+                        Ok(()) => Some(old),
+                        Err(_) => continue,
+                    }
+                }
+                None => None,
+            };
+            let Ok(hl) = session.next_header_len() else {
+                if let Some(old) = restore {
+                    let _ = session.set_send_label(old.as_bytes());
+                }
+                s.closed = Some(CloseReason::Error);
+                self.timeout_cache.clear();
+                break;
+            };
+            let limit = limit_all.min(s.peer_max_packet);
+            if limit < hl + TAG_LEN + 32 {
+                if let Some(old) = restore {
+                    let _ = session.set_send_label(old.as_bytes());
+                }
+                continue;
+            }
+            // A link split with relayed sessions: our part, or idle capacity, or wait.
+            let k = usize::from(p_iface);
+            let mut own_part = false;
+            if let (Some(own), Some(link)) =
+                (self.own_budget.get_mut(k), self.link_budget.get_mut(k))
+                && own.is_on()
+            {
+                match (own.room(now), link.room(now)) {
+                    (Ok(()), _) => own_part = true,
+                    (_, Ok(())) => {}
+                    (Err(a), Err(b)) => {
+                        if let Some(old) = restore {
+                            let _ = session.set_send_label(old.as_bytes());
+                        }
+                        if let Some(h) = self.own_hold.get_mut(k) {
+                            *h = ZeroOpt::Some(now.add_us(a.min(b)));
+                            self.timeout_cache.clear();
+                        }
+                        continue;
+                    }
+                }
+            }
+            // A probe to a candidate address (Q3), within the anti-amplification limit.
+            let mut limit = limit;
+            let mut probe = false;
+            if path == 0
+                && let Some(c) = s.cand.as_ref()
+                && (c.probe_pn.is_none() || now >= c.probe_at)
+                && c.tries < CANDIDATE_TRIES
+            {
+                let room = (AMPLIFICATION * c.recv).saturating_sub(c.sent);
+                if room >= hl + TAG_LEN + 32 {
+                    probe = true;
+                    limit = limit.min(room);
+                    s.transport.ping();
+                } else if let Some(c) = s.cand.as_mut() {
+                    // Amplification budget spent: don't spin waiting for probe_at; let
+                    // handle_timeout drop the candidate once the last probe times out.
+                    c.tries = CANDIDATE_TRIES;
+                }
+            }
+            let pn = session.next_packet_number();
+            let Some(p) = s
+                .transport
+                .poll_payload_on(now, tp, pn, &mut buf[hl..limit - TAG_LEN])
+            else {
+                if let Some(old) = restore {
+                    let _ = session.set_send_label(old.as_bytes());
+                }
+                continue;
+            };
+            // A probe to a punched direct path carries the peer's own link ID.
+            let restore = match s.cand.and_then(|c| c.label).filter(|_| probe) {
+                Some(l) => {
+                    let old = restore.unwrap_or(*session.send_label());
+                    session.set_send_label(l.as_bytes()).ok().map(|()| old)
+                }
+                None => restore,
+            };
+            #[cfg(feature = "alloc")]
+            let hop_arq = self.ifaces.get(usize::from(p_iface)).is_some_and(|f| f.arq);
+            #[cfg(feature = "alloc")]
+            let sealed = if self.defer_seal && !probe && !hop_arq {
+                session.seal_later(buf, p.len).map(|(len, job)| {
+                    self.unsealed = Some(job);
+                    len
+                })
+            } else {
+                session.seal_in_place(buf, p.len)
+            };
+            #[cfg(not(feature = "alloc"))]
+            let sealed = session.seal_in_place(buf, p.len);
+            if let Some(old) = restore {
+                let _ = session.set_send_label(old.as_bytes());
+            }
+            match sealed {
+                Ok(len) => {
+                    if own_part && let Some(o) = self.own_budget.get_mut(k) {
+                        o.force(now, len);
+                    }
+                    if let Some(t) = self.own_last.get_mut(k) {
+                        *t = ZeroOpt::Some(now);
+                    }
+                    s.last_send = now;
+                    Self::check_closed(s);
+                    s.next_path = (path + 1) % n_paths;
+                    let (mut iface, mut peer) = (p_iface, p_peer);
+                    if probe && let Some(c) = s.cand.as_mut() {
+                        (iface, peer) = (c.iface, c.peer);
+                        c.sent += len;
+                        c.probe_pn = Some(pn);
+                        s.transport.watch_ack(Some(pn));
+                        c.probe_at = now.add_ms(self.cfg.handshake_retry_ms);
+                        c.tries += 1;
+                    }
+                    return Some(Transmit {
+                        iface,
+                        dest: Dest::Unicast(peer),
+                        len,
+                    });
+                }
+                Err(_) => {
+                    s.closed = Some(CloseReason::Error);
+                    self.timeout_cache.clear();
+                }
+            }
+        }
+        // Nothing to send on any path.
+        Self::check_closed(s);
+        if s.closed.is_some() {
+            self.timeout_cache.clear();
+        }
+        None
+    }
+
+    /// Fills up to `out.len()` session data packets into consecutive `stride`-byte slots of `buf`,
+    /// staying inside one session's inner loop when on a single non-ARQ path without probes or
+    /// own-budget pacing.
+    fn next_data_batch(
+        &mut self,
+        now: Instant,
+        buf: &mut [u8],
+        stride: usize,
+        out: &mut [Transmit],
+        #[cfg(feature = "alloc")] mut seals: Option<&mut [Option<crate::session::SealJob>]>,
+    ) -> usize {
+        let had_hold = self.own_hold.iter().any(ZeroOpt::is_some);
+        if had_hold {
+            self.own_hold = [ZeroOpt::NONE; RELAY_IFACES];
+            self.timeout_cache.clear();
+        }
+        let n_active = self.n_active_slots;
+        if n_active == 0 || out.is_empty() {
+            return 0;
+        }
+        let max = out.len().min(buf.len() / stride);
+        let limit_all = stride.min(self.cfg.max_packet_size);
+        let mut written = 0;
+        let mut idle_slots = 0usize;
+        let mut cursor = self.rr % n_active;
+
+        while written < max && idle_slots < n_active {
+            let i = usize::from(self.active_slots[cursor]);
+            cursor = (cursor + 1) % n_active;
             let Some(s) = self.slots[i].as_mut() else {
+                idle_slots += 1;
                 continue;
             };
             if s.closed.is_some() {
+                idle_slots += 1;
                 continue;
             }
             let Phase::Established(session) = &mut s.phase else {
+                idle_slots += 1;
                 continue;
             };
-            // Each of its paths in turn, from the one due next.
-            // If the second path has gone quiet while the first keeps delivering, don't send
-            // pure ACKs/control into the quiet path (a receive-only endpoint has nothing in
-            // flight on it to trip transport-level `suspect`).
             let extra_quiet = s.extra.is_some_and(|x| {
                 self.cfg.path_lost_ms > 0
                     && s.primary_recv.since_ms(x.last_recv) >= (self.cfg.path_lost_ms / 8).max(100)
             });
             let n_paths = 1 + u8::from(s.extra.is_some() && !extra_quiet);
-            for attempt in 0..n_paths {
-                let path = (s.next_path + attempt) % n_paths;
-                let (p_iface, p_peer, tp, extra_label) = match (path, s.extra) {
-                    (1, Some(x)) => (x.iface, x.peer, x.tp, x.label),
-                    _ => (s.iface, s.peer, 0, None),
-                };
-                let restore = match extra_label {
-                    Some(l) => {
-                        let old = *session.send_label();
-                        match session.set_send_label(l.as_bytes()) {
-                            Ok(()) => Some(old),
-                            Err(_) => continue,
-                        }
-                    }
-                    None => None,
-                };
-                let Ok(hl) = session.next_header_len() else {
-                    if let Some(old) = restore {
-                        let _ = session.set_send_label(old.as_bytes());
-                    }
-                    s.closed = Some(CloseReason::Error);
-                    break;
-                };
+            let k_iface = usize::from(s.iface);
+            let hop_arq = self.ifaces.get(k_iface).is_some_and(|f| f.arq);
+            let own_budget_on = self.own_budget.get(k_iface).is_some_and(Policer::is_on);
+            let cand_probe_due = s.cand.as_ref().is_some_and(|c| {
+                (c.probe_pn.is_none() || now >= c.probe_at) && c.tries < CANDIDATE_TRIES
+            });
+
+            if n_paths == 1 && !hop_arq && !own_budget_on && !cand_probe_due {
+                let p_iface = s.iface;
+                let p_peer = s.peer;
                 let limit = limit_all.min(s.peer_max_packet);
-                if limit < hl + TAG_LEN + 32 {
-                    if let Some(old) = restore {
-                        let _ = session.set_send_label(old.as_bytes());
-                    }
-                    continue;
-                }
-                // A link split with relayed sessions: our part, or idle capacity, or wait.
-                let k = usize::from(p_iface);
-                let mut own_part = false;
-                if let (Some(own), Some(link)) =
-                    (self.own_budget.get_mut(k), self.link_budget.get_mut(k))
-                    && own.is_on()
-                {
-                    match (own.room(now), link.room(now)) {
-                        (Ok(()), _) => own_part = true,
-                        (_, Ok(())) => {}
-                        (Err(a), Err(b)) => {
-                            if let Some(old) = restore {
-                                let _ = session.set_send_label(old.as_bytes());
-                            }
-                            if let Some(h) = self.own_hold.get_mut(k) {
-                                *h = ZeroOpt::Some(now.add_us(a.min(b)));
-                            }
-                            continue;
-                        }
-                    }
-                }
-                // A probe to a candidate address (Q3), within the anti-amplification limit.
-                let mut limit = limit;
-                let mut probe = false;
-                if path == 0
-                    && let Some(c) = s.cand.as_ref()
-                    && (c.probe_pn.is_none() || now >= c.probe_at)
-                    && c.tries < CANDIDATE_TRIES
-                {
-                    let room = (AMPLIFICATION * c.recv).saturating_sub(c.sent);
-                    if room >= hl + TAG_LEN + 32 {
-                        probe = true;
-                        limit = limit.min(room);
-                        s.transport.ping();
-                    } else if let Some(c) = s.cand.as_mut() {
-                        // Amplification budget spent: don't spin waiting for probe_at; let
-                        // handle_timeout drop the candidate once the last probe times out.
-                        c.tries = CANDIDATE_TRIES;
-                    }
-                }
-                let pn = session.next_packet_number();
-                let Some(p) =
-                    s.transport
-                        .poll_payload_on(now, tp, pn, &mut buf[hl..limit - TAG_LEN])
-                else {
-                    if let Some(old) = restore {
-                        let _ = session.set_send_label(old.as_bytes());
-                    }
-                    continue;
-                };
-                // A probe to a punched direct path carries the peer's own link ID.
-                let restore = match s.cand.and_then(|c| c.label).filter(|_| probe) {
-                    Some(l) => {
-                        let old = restore.unwrap_or(*session.send_label());
-                        session.set_send_label(l.as_bytes()).ok().map(|()| old)
-                    }
-                    None => restore,
-                };
-                #[cfg(feature = "alloc")]
-                let hop_arq = self.ifaces.get(usize::from(p_iface)).is_some_and(|f| f.arq);
-                #[cfg(feature = "alloc")]
-                let sealed = if self.defer_seal && !probe && !hop_arq {
-                    session.seal_later(buf, p.len).map(|(len, job)| {
-                        self.unsealed = Some(job);
-                        len
-                    })
+                let link_budget_on = self.link_budget.get(k_iface).is_some_and(Policer::is_on);
+                let burst_cap = if n_active == 1 {
+                    max - written
                 } else {
-                    session.seal_in_place(buf, p.len)
+                    (max - written).min(16)
                 };
-                #[cfg(not(feature = "alloc"))]
-                let sealed = session.seal_in_place(buf, p.len);
-                if let Some(old) = restore {
-                    let _ = session.set_send_label(old.as_bytes());
-                }
-                match sealed {
-                    Ok(len) => {
-                        if own_part && let Some(o) = self.own_budget.get_mut(k) {
-                            o.force(now, len);
-                        }
-                        if let Some(t) = self.own_last.get_mut(k) {
-                            *t = ZeroOpt::Some(now);
-                        }
-                        s.last_send = now;
-                        Self::check_closed(s);
-                        self.rr = (i + 1) % S;
-                        s.next_path = (path + 1) % n_paths;
-                        let (mut iface, mut peer) = (p_iface, p_peer);
-                        if probe && let Some(c) = s.cand.as_mut() {
-                            (iface, peer) = (c.iface, c.peer);
-                            c.sent += len;
-                            c.probe_pn = Some(pn);
-                            s.transport.watch_ack(Some(pn));
-                            c.probe_at = now.add_ms(self.cfg.handshake_retry_ms);
-                            c.tries += 1;
-                        }
-                        return Some(Transmit {
-                            iface,
-                            dest: Dest::Unicast(peer),
-                            len,
-                        });
+                let mut sent_here = 0usize;
+                for _ in 0..burst_cap {
+                    let Ok(hl) = session.next_header_len() else {
+                        s.closed = Some(CloseReason::Error);
+                        self.timeout_cache.clear();
+                        break;
+                    };
+                    if limit < hl + TAG_LEN + 32 {
+                        break;
                     }
-                    Err(_) => s.closed = Some(CloseReason::Error),
+                    let pn = session.next_packet_number();
+                    let pkt_buf = &mut buf[written * stride..written * stride + stride];
+                    let Some(p) =
+                        s.transport
+                            .poll_payload(now, pn, &mut pkt_buf[hl..limit - TAG_LEN])
+                    else {
+                        break;
+                    };
+                    #[cfg(feature = "alloc")]
+                    let (sealed, job) = if self.defer_seal {
+                        match session.seal_later(pkt_buf, p.len) {
+                            Ok((len, job)) => (Ok(len), Some(job)),
+                            Err(e) => (Err(e), None),
+                        }
+                    } else {
+                        (session.seal_in_place(pkt_buf, p.len), None)
+                    };
+                    #[cfg(not(feature = "alloc"))]
+                    let sealed = session.seal_in_place(pkt_buf, p.len);
+                    match sealed {
+                        Ok(len) => {
+                            if link_budget_on && let Some(l) = self.link_budget.get_mut(k_iface) {
+                                l.force(now, len);
+                            }
+                            out[written] = Transmit {
+                                iface: p_iface,
+                                dest: Dest::Unicast(p_peer),
+                                len,
+                            };
+                            #[cfg(feature = "alloc")]
+                            if let Some(seals) = seals.as_deref_mut() {
+                                seals[written] = job;
+                            }
+                            written += 1;
+                            sent_here += 1;
+                        }
+                        Err(_) => {
+                            s.closed = Some(CloseReason::Error);
+                            self.timeout_cache.clear();
+                            break;
+                        }
+                    }
+                }
+                if sent_here > 0 {
+                    if let Some(t) = self.own_last.get_mut(k_iface) {
+                        *t = ZeroOpt::Some(now);
+                    }
+                    s.last_send = now;
+                    Self::check_closed(s);
+                    self.rr = cursor;
+                    idle_slots = 0;
+                } else {
+                    Self::check_closed(s);
+                    if s.closed.is_some() {
+                        self.timeout_cache.clear();
+                    }
+                    idle_slots += 1;
+                }
+            } else {
+                let pkt_buf = &mut buf[written * stride..written * stride + stride];
+                if let Some(mut t) = self.next_data_slot(now, i, pkt_buf) {
+                    self.finish_transmit(now, &mut t, pkt_buf);
+                    out[written] = t;
+                    #[cfg(feature = "alloc")]
+                    if let Some(seals) = seals.as_deref_mut() {
+                        seals[written] = self.unsealed.take();
+                    }
+                    written += 1;
+                    self.rr = cursor;
+                    idle_slots = 0;
+                } else {
+                    idle_slots += 1;
                 }
             }
-            // Nothing to send on any path.
-            Self::check_closed(s);
         }
-        None
+        written
     }
 
     /// The next event, if any. See the module docs for how stream/datagram events work.
@@ -9148,7 +9659,8 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
             self.queue_len -= 1;
             return e;
         }
-        for i in 0..S {
+        for ai in 0..self.n_active_slots {
+            let i = usize::from(self.active_slots[ai]);
             let id = self.handle(i);
             let Some(s) = self.slots[i].as_mut() else {
                 continue;
@@ -9234,7 +9746,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
                     Phase::FetchingKem { peer_pk, .. } => Some(peer_pk),
                     _ => None,
                 };
-                self.slots[i].clear();
+                self.remove_slot(i);
                 #[cfg(feature = "pq")]
                 if let Some(pk) = cancel_pk
                     && !self.slots.iter().flatten().any(|other| {
@@ -9250,6 +9762,174 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
             }
         }
         None
+    }
+}
+
+/// Batched receive handle created by [`Node::recv_batch`].
+///
+/// Amortises neighbour liveness, byte accounting, session lookup, ACK-deadline calculation, and
+/// timeout-cache invalidation across packets received in one burst. Calling [`Self::finish`] (or
+/// dropping the handle) finalises any deferred session bookkeeping.
+pub struct RecvBatch<
+    'a,
+    F: TransportFactory,
+    G: Rng,
+    const W: usize,
+    const S: usize,
+    const D: usize,
+    const A: usize,
+> {
+    node: &'a mut Node<F, G, W, S, D, A>,
+    now: Instant,
+    last_live: Option<(IfaceId, PeerId)>,
+    heard: Option<(IfaceId, usize)>,
+    last_slot: Option<(usize, LinkId)>,
+    touched: [u16; 8],
+    n_touched: usize,
+    overflow: bool,
+    finished: bool,
+}
+
+impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize, const A: usize>
+    RecvBatch<'_, F, G, W, S, D, A>
+{
+    fn note_heard(&mut self, iface: IfaceId, peer: PeerId, len: usize) {
+        if self.last_live != Some((iface, peer)) {
+            self.node.live.heard(self.now, iface, peer);
+            self.last_live = Some((iface, peer));
+        }
+        if !self.node.relays_sessions() {
+            match self.heard {
+                Some((i, bytes)) if i == iface => self.heard = Some((i, bytes + len)),
+                Some((i, bytes)) => {
+                    self.node.count_heard(self.now, i, bytes);
+                    self.heard = Some((iface, len));
+                }
+                None => self.heard = Some((iface, len)),
+            }
+        }
+    }
+
+    fn record_touched(&mut self, slot: usize) {
+        if self.overflow {
+            return;
+        }
+        let s = slot as u16;
+        if self.touched[..self.n_touched].contains(&s) {
+            return;
+        }
+        if self.n_touched < self.touched.len() {
+            self.touched[self.n_touched] = s;
+            self.n_touched += 1;
+        } else {
+            self.overflow = true;
+        }
+    }
+
+    fn flush_touched(&mut self) {
+        if self.overflow {
+            for ai in 0..self.node.n_active_slots {
+                let i = usize::from(self.node.active_slots[ai]);
+                self.node.finish_data_slot(self.now, i);
+            }
+            self.overflow = false;
+            self.n_touched = 0;
+        } else {
+            for k in 0..self.n_touched {
+                let i = usize::from(self.touched[k]);
+                self.node.finish_data_slot(self.now, i);
+            }
+            self.n_touched = 0;
+        }
+    }
+
+    /// Processes one received packet inside this batch (equivalent to [`Node::handle_packet`]).
+    pub fn handle_packet(&mut self, iface: IfaceId, peer: PeerId, data: &mut [u8]) {
+        self.note_heard(iface, peer, data.len());
+        if let Ok(t) = peek_type(data)
+            && t.packet_type == PacketType::Data
+        {
+            let hint = self.last_slot.and_then(|(idx, link)| {
+                (data.get(1..1 + self.node.cfg.link_id_len) == Some(link.as_bytes())).then_some(idx)
+            });
+            match self
+                .node
+                .on_data_inner(self.now, iface, peer, data, None, hint, true)
+            {
+                Some((idx, link)) => {
+                    self.last_slot = Some((idx, link));
+                    self.record_touched(idx);
+                }
+                None => self.node.stats.packets_dropped += 1,
+            }
+            return;
+        }
+        self.flush_touched();
+        self.last_slot = None;
+        self.node.dispatch(self.now, iface, peer, data, false);
+    }
+
+    /// Processes one already-opened data packet inside this batch (equivalent to
+    /// [`Node::handle_opened`]).
+    #[cfg(all(feature = "alloc", target_has_atomic = "64"))]
+    pub fn handle_opened(
+        &mut self,
+        iface: IfaceId,
+        peer: PeerId,
+        data: &mut [u8],
+        pn: u64,
+        id: u64,
+    ) {
+        self.note_heard(iface, peer, data.len());
+        let hint = self.last_slot.and_then(|(idx, link)| {
+            (data.get(1..1 + self.node.cfg.link_id_len) == Some(link.as_bytes())).then_some(idx)
+        });
+        match self
+            .node
+            .on_data_inner(self.now, iface, peer, data, Some((pn, id)), hint, true)
+        {
+            Some((idx, link)) => {
+                self.last_slot = Some((idx, link));
+                self.record_touched(idx);
+            }
+            None => self.node.stats.packets_dropped += 1,
+        }
+    }
+
+    /// Finalises deferred byte accounting and ACK/session bookkeeping for this batch.
+    pub fn finish(mut self) {
+        self.finish_inner();
+    }
+
+    fn finish_inner(&mut self) {
+        if self.finished {
+            return;
+        }
+        self.finished = true;
+        if let Some((i, bytes)) = self.heard.take() {
+            self.node.count_heard(self.now, i, bytes);
+        }
+        self.flush_touched();
+        self.node.timeout_cache.clear();
+    }
+}
+
+impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize, const A: usize>
+    core::fmt::Debug for RecvBatch<'_, F, G, W, S, D, A>
+{
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("RecvBatch")
+            .field("now", &self.now)
+            .field("n_touched", &self.n_touched)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize, const A: usize>
+    Drop for RecvBatch<'_, F, G, W, S, D, A>
+{
+    fn drop(&mut self) {
+        self.finish_inner();
     }
 }
 

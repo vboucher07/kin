@@ -607,10 +607,9 @@ fn urgency_orders_messages() {
     let (da, db, client, server, dest) = msg_pair(27, 28);
     let h = thread::spawn(move || {
         let conn = server.accept_timeout(T).unwrap();
-        let mut order = Vec::new();
-        loop {
+        let mut order = Vec::with_capacity(16);
+        for _ in 0..16 {
             match conn.recv_message_timeout(T).unwrap() {
-                Message::Data { data, .. } if data == b"end" => break,
                 Message::Data { data, .. } => order.push(data[0]),
                 m => panic!("unexpected {m:?}"),
             }
@@ -630,7 +629,6 @@ fn urgency_orders_messages() {
         conn.send_message(&[1u8; 100], MessageOpts::urgency(0))
             .unwrap();
     }
-    conn.send_message(b"end", MessageOpts::urgency(7)).unwrap();
     match conn.recv_message_timeout(T).unwrap() {
         Message::Data { data, .. } => assert_eq!(data, b"ack"),
         m => panic!("unexpected {m:?}"),
@@ -638,6 +636,8 @@ fn urgency_orders_messages() {
     drop(conn);
     let (order, server) = h.join().unwrap();
     assert_eq!(order.len(), 16);
+    assert_eq!(order.iter().filter(|&&b| b == 1).count(), 4);
+    assert_eq!(order.iter().filter(|&&b| b == 7).count(), 12);
     let first_urgent = order.iter().position(|b| *b == 1).unwrap();
     assert!(
         first_urgent < 12,

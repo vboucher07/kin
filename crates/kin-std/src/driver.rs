@@ -1467,32 +1467,31 @@ impl<'a> Driver<'a> {
             self.node.handle_timeout(now);
         }
         let slot = self.node.config().max_packet_size;
+        let max = (self.tx_buf.len() / slot).min(TX_BATCH);
+        let mut batch_txs = [NodeTransmit {
+            iface: 0,
+            dest: Dest::Broadcast,
+            len: 0,
+        }; TX_BATCH];
         loop {
             self.tx_meta.clear();
             self.seals.clear();
-            let mut used = 0;
-            let mut done = false;
-            while used + slot <= self.tx_buf.len() {
-                let Some((t, seal)) = self
-                    .node
-                    .poll_transmit_unsealed(now, &mut self.tx_buf[used..used + slot])
-                else {
-                    done = true;
-                    break;
-                };
-                if self.queue_tx(&t, used) {
-                    if let Some(s) = seal {
-                        let k = used / slot;
-                        if self.seals.len() <= k {
-                            self.seals.resize_with(k + 1, || None);
-                        }
-                        self.seals[k] = Some(s);
-                    }
-                    used += slot;
+            self.seals.resize_with(max, || None);
+            let n = self.node.poll_transmit_unsealed_batch(
+                now,
+                &mut self.tx_buf,
+                slot,
+                &mut batch_txs[..max],
+                &mut self.seals[..max],
+            );
+            for (k, t) in batch_txs[..n].iter().enumerate() {
+                if !self.queue_tx(t, k * slot) {
+                    self.seals[k] = None;
                 }
             }
-            self.send_collected(!done);
-            if done {
+            let more = n == max;
+            self.send_collected(more);
+            if !more {
                 return Ok(());
             }
         }
@@ -1744,6 +1743,25 @@ impl<'a> Driver<'a> {
         let slot = self.node.config().max_packet_size + RELAY_GROWTH;
         let mut used = 0;
         self.relay_out.clear();
+        if !relay {
+            let mut batch = self.node.recv_batch(now);
+            for i in 0..n {
+                let (from, data) = bufs.get_mut(i);
+                if data.is_empty() {
+                    continue; // A wake-up datagram (see `Waker`), or junk.
+                }
+                if let Iface::Udp { socket, .. } = &self.ifaces[0]
+                    && driver_control(socket.socket(), None, from, data, self.observed)
+                {
+                    continue;
+                }
+                let peer = peers.id_for(from);
+                batch.handle_packet(0, peer, data);
+            }
+            batch.finish();
+            self.stats.packets_received += n as u64;
+            return n;
+        }
         for i in 0..n {
             let (from, data) = bufs.get_mut(i);
             if data.is_empty() {
@@ -1755,7 +1773,7 @@ impl<'a> Driver<'a> {
                 continue;
             }
             let peer = peers.id_for(from);
-            if relay && used + slot <= self.tx_buf.len() {
+            if used + slot <= self.tx_buf.len() {
                 // Relayed sessions: rewrite the label into `tx_buf`, send it on below.
                 match self.node.relay_packet(
                     now,
@@ -1814,40 +1832,58 @@ impl<'a> Driver<'a> {
         let slot = self.node.config().max_packet_size + RELAY_GROWTH;
         let mut used = 0;
         self.tx_meta.clear();
-        for &(iface, src, peer, start, len, opened) in &b.pkts {
-            let data = &mut b.data[start..start + len];
-            if let Some((pn, id)) = opened {
-                self.node.handle_opened(now, iface, peer, data, pn, id);
-                continue;
-            }
-            if self.shards > 1 && !b.handed && self.hand_off(iface, src, peer, data) {
-                continue;
-            }
-            if relay {
-                if used + slot > self.tx_buf.len() {
-                    self.send_collected(true);
-                    self.tx_meta.clear();
-                    used = 0;
+        let batchable = !relay
+            && !b.pkts.is_empty()
+            && b.pkts.iter().all(|&(_, _, _, start, len, opened)| {
+                opened.is_some() || (len > 0 && ((b.data[start] >> 3) & 7) == 0)
+            });
+        if batchable {
+            let mut batch = self.node.recv_batch(now);
+            for &(iface, _, peer, start, len, opened) in &b.pkts {
+                let data = &mut b.data[start..start + len];
+                if let Some((pn, id)) = opened {
+                    batch.handle_opened(iface, peer, data, pn, id);
+                } else {
+                    batch.handle_packet(iface, peer, data);
                 }
-                // Relayed sessions: rewrite the label into `tx_buf`, send it on below.
-                match self.node.relay_packet(
-                    now,
-                    iface,
-                    peer,
-                    data,
-                    &mut self.tx_buf[used..used + slot],
-                ) {
-                    Relayed::No => {}
-                    Relayed::Dropped | Relayed::Queued => continue,
-                    Relayed::Send(t) => {
-                        if self.queue_tx(&t, used) {
-                            used += slot;
+            }
+            batch.finish();
+        } else {
+            for &(iface, src, peer, start, len, opened) in &b.pkts {
+                let data = &mut b.data[start..start + len];
+                if let Some((pn, id)) = opened {
+                    self.node.handle_opened(now, iface, peer, data, pn, id);
+                    continue;
+                }
+                if self.shards > 1 && !b.handed && self.hand_off(iface, src, peer, data) {
+                    continue;
+                }
+                if relay {
+                    if used + slot > self.tx_buf.len() {
+                        self.send_collected(true);
+                        self.tx_meta.clear();
+                        used = 0;
+                    }
+                    // Relayed sessions: rewrite the label into `tx_buf`, send it on below.
+                    match self.node.relay_packet(
+                        now,
+                        iface,
+                        peer,
+                        data,
+                        &mut self.tx_buf[used..used + slot],
+                    ) {
+                        Relayed::No => {}
+                        Relayed::Dropped | Relayed::Queued => continue,
+                        Relayed::Send(t) => {
+                            if self.queue_tx(&t, used) {
+                                used += slot;
+                            }
+                            continue;
                         }
-                        continue;
                     }
                 }
+                self.node.handle_packet(now, iface, peer, data);
             }
-            self.node.handle_packet(now, iface, peer, data);
         }
         if !self.tx_meta.is_empty() {
             self.send_collected(false);
