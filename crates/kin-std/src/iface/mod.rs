@@ -16,6 +16,7 @@
 //! iface home tcp connect=example.org:4244 rate=20M cost=8
 //! iface pico serial device=/dev/ttyACM0
 //! iface far  stream rate=10M -- ssh far.example.org kin link /run/kin/link.sock
+//! iface bus  can dev=can0 node=5 fd=on rate=1M
 //! iface cafe udp bind=10.0.0.5:4243 relay=off
 //! ```
 //! - `identity PATH`: the identity seed file (a command line `--identity` wins).
@@ -38,6 +39,10 @@
 //!     (the rest of the line: a command's stdin and stdout, restarted when it exits),
 //!     `connect=PATH` (a Unix socket, reconnected) or `listen=PATH` (a Unix socket; each
 //!     connection, such as `kin link PATH`, is a peer). Rate defaults to 10M. No `key-file` yet.
+//!   - can ([`can`], Linux SocketCAN): `dev=` (required), `node=1..254` (required: this node's
+//!     bus address), `fd=on|off` (default off: send CAN FD frames; both kinds are received),
+//!     `frame=` (data bytes per CAN FD frame, default 64), `prefix=` (13-bit identifier
+//!     prefix, default 0x0b1). Rate defaults to 250k. No `key-file` yet.
 //!   - both: `rate=` link rate in bit/s with an optional `k`/`M`/`G` suffix (powers of 1000;
 //!     default: the speed of the NIC behind the default route, 10G on loopback),
 //!     `cost=` routing cost (default from the rate, [`default_cost`]), `relay=on|off`,
@@ -103,6 +108,7 @@
 //! Names are 1–15 of `a-z 0-9 - _` and must be unique.
 
 pub mod ble;
+pub mod can;
 pub mod discover;
 pub mod netkey;
 pub(crate) mod serial;
@@ -166,6 +172,8 @@ pub enum IfaceKind {
         /// Baud rate (ignored by USB CDC ports, which run at USB speed).
         baud: u32,
     },
+    /// A CAN bus through SocketCAN ([`can`]); every node on it is a peer.
+    Can(can::CanConfig),
     /// Serial framing over a command's stdio or a Unix socket ([`stream`]).
     Stream {
         /// What it connects to.
@@ -536,6 +544,8 @@ fn parse_iface(name: &str, kind: &str, kv: &[&str]) -> Result<IfaceConfig, Strin
         ));
     }
     let (mut stream_connect, mut stream_listen) = (None, None);
+    let (mut can_dev, mut can_node, mut can_fd, mut can_frame) = (None, None, false, None);
+    let mut can_prefix = kin_net::wire::can::DEFAULT_PREFIX;
     if !valid_name(name) {
         return Err(format!(
             "interface name {name:?}: 1-15 of a-z 0-9 - _ expected"
@@ -664,6 +674,38 @@ fn parse_iface(name: &str, kind: &str, kv: &[&str]) -> Result<IfaceConfig, Strin
                 connect.push(v.to_string())
             }
             ("serial", "device") => device = Some(PathBuf::from(v)),
+            ("can", "dev") => can_dev = Some(v.to_string()),
+            ("can", "node") => {
+                can_node = Some(
+                    v.parse::<u8>()
+                        .ok()
+                        .filter(|n| (1..=254).contains(n))
+                        .ok_or_else(|| format!("node: expected 1-254, got {v:?}"))?,
+                )
+            }
+            ("can", "fd") => {
+                can_fd = on_off(v).ok_or_else(|| format!("fd: expected on or off, got {v:?}"))?
+            }
+            ("can", "frame") => {
+                can_frame = Some(
+                    v.parse::<usize>()
+                        .ok()
+                        .filter(|&n| (8..=64).contains(&n) && kin_net::wire::can::fd_len(n) == n)
+                        .ok_or_else(|| {
+                            format!("frame: expected 8, 12, 16, 20, 24, 32, 48 or 64, got {v:?}")
+                        })?,
+                )
+            }
+            ("can", "prefix") => {
+                can_prefix = v
+                    .strip_prefix("0x")
+                    .map_or_else(
+                        || v.parse::<u16>().ok(),
+                        |h| u16::from_str_radix(h, 16).ok(),
+                    )
+                    .filter(|&p| p <= 0x1FFF)
+                    .ok_or_else(|| format!("prefix: expected 0-0x1fff, got {v:?}"))?
+            }
             ("stream", "connect") => stream_connect = Some(PathBuf::from(v)),
             ("stream", "listen") => stream_listen = Some(PathBuf::from(v)),
             ("ble", "addr") => {
@@ -695,12 +737,12 @@ fn parse_iface(name: &str, kind: &str, kv: &[&str]) -> Result<IfaceConfig, Strin
                     .filter(|&b| b >= 300)
                     .ok_or_else(|| format!("baud: expected a rate >= 300, got {v:?}"))?
             }
-            ("udp" | "tcp" | "serial" | "stream", _) => {
+            ("udp" | "tcp" | "serial" | "stream" | "can", _) => {
                 return Err(format!("unknown {kind} key {k:?}"));
             }
             _ => {
                 return Err(format!(
-                    "unknown interface kind {kind:?} (udp, tcp, serial, stream)"
+                    "unknown interface kind {kind:?} (udp, tcp, serial, stream, can)"
                 ));
             }
         }
@@ -725,6 +767,19 @@ fn parse_iface(name: &str, kind: &str, kv: &[&str]) -> Result<IfaceConfig, Strin
             device: device.ok_or("serial: device=PATH is required")?,
             baud,
         },
+        "can" if key_file.is_some() => {
+            return Err("can: key-file isn't supported on CAN interfaces yet".into());
+        }
+        "can" if !can_fd && can_frame.is_some_and(|f| f != 8) => {
+            return Err("can: frame= above 8 needs fd=on".into());
+        }
+        "can" => IfaceKind::Can(can::CanConfig {
+            dev: can_dev.ok_or("can: dev=NAME is required")?,
+            node: can_node.ok_or("can: node=1..254 is required (this node's bus address)")?,
+            fd: can_fd,
+            frame_len: if can_fd { can_frame.unwrap_or(64) } else { 8 },
+            prefix: can_prefix,
+        }),
         "stream" if key_file.is_some() => {
             return Err("stream: key-file isn't supported on stream interfaces yet".into());
         }
@@ -756,7 +811,7 @@ fn parse_iface(name: &str, kind: &str, kv: &[&str]) -> Result<IfaceConfig, Strin
         },
         _ => {
             return Err(format!(
-                "unknown interface kind {kind:?} (udp, tcp, serial, stream, ble)"
+                "unknown interface kind {kind:?} (udp, tcp, serial, stream, can, ble)"
             ));
         }
     };
@@ -864,6 +919,38 @@ mod tests {
             "iface bt ble addr=02:11:22:33:44:55 addr-type=x\n",
             "iface bt ble addr=02:11:22:33:44:55 key-file=k\n",
             "iface bt ble addr=02:11:22:33:44:55 device=/dev/x\n",
+        ] {
+            assert!(NetConfig::parse(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn parse_can() {
+        let c = NetConfig::parse("iface bus can dev=can0 node=5 fd=on frame=32 prefix=0x123\n")
+            .unwrap();
+        assert_eq!(
+            c.ifaces[0].kind,
+            IfaceKind::Can(can::CanConfig {
+                dev: "can0".into(),
+                node: 5,
+                fd: true,
+                frame_len: 32,
+                prefix: 0x123,
+            })
+        );
+        let c = NetConfig::parse("iface bus can dev=vcan0 node=254\n").unwrap();
+        assert!(matches!(
+            &c.ifaces[0].kind,
+            IfaceKind::Can(k) if k.frame_len == 8 && !k.fd && k.prefix == 0x0B1
+        ));
+        for bad in [
+            "iface b can node=1\n",
+            "iface b can dev=can0\n",
+            "iface b can dev=can0 node=0\n",
+            "iface b can dev=can0 node=255\n",
+            "iface b can dev=can0 node=1 frame=64\n",
+            "iface b can dev=can0 node=1 fd=on frame=40\n",
+            "iface b can dev=can0 node=1 prefix=0x2000\n",
         ] {
             assert!(NetConfig::parse(bad).is_err(), "{bad}");
         }

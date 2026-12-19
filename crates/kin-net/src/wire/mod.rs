@@ -12,6 +12,7 @@
 //! - **Byte order.** Fixed-width integers in clear-text headers are little-endian.
 //!   Varints are big-endian, as in QUIC, because the length prefix lives in the first byte.
 
+pub mod can;
 mod error;
 pub mod frame;
 pub mod packet;
