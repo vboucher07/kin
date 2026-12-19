@@ -2064,3 +2064,44 @@ fn chained_announces_refuse_forged_sequences() {
     assert_ne!(e2.chain(), Some(token));
     assert_eq!(sim.nodes[0].stats().chain_refused, 3);
 }
+
+#[test]
+fn handle_timeout_skips_rng_when_no_own_area_due() {
+    use core::sync::atomic::{AtomicUsize, Ordering};
+    use kin_net::identity::Identity;
+    use kin_net::node::{NodeConfig, StdNode};
+    use kin_net::rng::Rng;
+
+    struct CountingRng<'a> {
+        calls: &'a AtomicUsize,
+        state: u64,
+    }
+    impl Rng for CountingRng<'_> {
+        fn fill_bytes(&mut self, buf: &mut [u8]) {
+            self.calls.fetch_add(1, Ordering::Relaxed);
+            for b in buf {
+                self.state = self.state.wrapping_mul(6364136223846793005).wrapping_add(1);
+                *b = (self.state >> 33) as u8;
+            }
+        }
+    }
+
+    let calls = AtomicUsize::new(0);
+    let mut node = StdNode::new_std(
+        Identity::from_seed(&[9; 32]),
+        CountingRng {
+            calls: &calls,
+            state: 1,
+        },
+        NodeConfig::default(),
+    );
+    let before = calls.load(Ordering::Relaxed);
+    for t in 1..=100 {
+        node.handle_timeout(Instant(t * 10));
+    }
+    assert_eq!(
+        calls.load(Ordering::Relaxed),
+        before,
+        "handle_timeout must not draw randomness when no own-area announce is due"
+    );
+}
