@@ -20,7 +20,7 @@ const HELPER_ENV: &str = "KIN_TEST_LINK_SOCKET";
 fn stream(name: &str, target: StreamTarget) -> IfaceConfig {
     IfaceConfig {
         name: name.into(),
-        kind: IfaceKind::Stream { target },
+        kind: IfaceKind::Stream { target, node: None },
         rate: None,
         cost: None,
         relay: true,
@@ -116,4 +116,69 @@ fn link_helper() {
     if let Some(p) = std::env::var_os(HELPER_ENV) {
         let _ = kin_std::iface::stream::link_stdio(Path::new(&p));
     }
+}
+
+/// A shared line: every chunk any node writes reaches every node, the writer too (a two-wire
+/// RS-485 adapter hears itself).
+fn line_hub(path: PathBuf, nodes: usize) {
+    let l = std::os::unix::net::UnixListener::bind(&path).unwrap();
+    let conns: Vec<_> = (0..nodes).map(|_| l.accept().unwrap().0).collect();
+    let all: std::sync::Arc<Vec<_>> = std::sync::Arc::new(
+        conns
+            .iter()
+            .map(|c| std::sync::Mutex::new(c.try_clone().unwrap()))
+            .collect(),
+    );
+    for mut c in conns {
+        let all = all.clone();
+        thread::spawn(move || {
+            let mut b = [0u8; 4096];
+            while let Ok(k) = c.read(&mut b) {
+                if k == 0 {
+                    break;
+                }
+                for o in all.iter() {
+                    let _ = o.lock().unwrap().write_all(&b[..k]);
+                }
+            }
+        });
+    }
+}
+
+#[test]
+fn multidrop_four_nodes() {
+    let p = sock("bus");
+    let _ = std::fs::remove_file(&p);
+    let hub = {
+        let p = p.clone();
+        thread::spawn(move || line_hub(p, 4))
+    };
+    while !p.exists() {
+        thread::sleep(Duration::from_millis(10));
+    }
+    let node = |seed: u8, n: u8| {
+        let mut i = stream("bus", StreamTarget::Connect(p.clone()));
+        i.kind = IfaceKind::Stream {
+            target: StreamTarget::Connect(p.clone()),
+            node: Some(n),
+        };
+        i.rate = Some(50_000_000);
+        bind(seed, i)
+    };
+    let (a, b, c, d) = (node(31, 1), node(32, 2), node(33, 3), node(34, 4));
+    hub.join().unwrap();
+    let da = a.add_destination(APP).unwrap();
+    a.announce_every(&da, b"", Duration::from_millis(200))
+        .unwrap();
+    let db = b.add_destination(APP).unwrap();
+    b.announce_every(&db, b"", Duration::from_millis(200))
+        .unwrap();
+    c.wait_announce(&db.address, T).unwrap();
+    d.wait_announce(&da.address, T).unwrap();
+    // Two transfers at once between different pairs on the one line: collisions are
+    // recovered, and each node only takes the frames addressed to it.
+    let t = thread::spawn(move || exchange(b, &c, &db.address, 128 << 10));
+    exchange(a, &d, &da.address, 128 << 10);
+    t.join().unwrap();
+    let _ = std::fs::remove_file(&p);
 }

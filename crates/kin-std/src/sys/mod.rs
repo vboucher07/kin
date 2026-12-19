@@ -263,6 +263,52 @@ pub(crate) fn udp_bind_shared(addr: SocketAddr) -> io::Result<UdpSocket> {
     }
 }
 
+/// Puts a serial port in RS-485 mode, the kernel raising RTS while it sends (Linux only).
+#[cfg(unix)]
+pub(crate) fn serial_rs485_rts(port: &std::fs::File) -> io::Result<()> {
+    #[cfg(all(
+        target_os = "linux",
+        any(
+            target_pointer_width = "64",
+            all(
+                target_pointer_width = "32",
+                target_endian = "little",
+                target_env = "musl"
+            )
+        )
+    ))]
+    {
+        linux::serial_rs485_rts(port)
+    }
+    #[cfg(not(all(
+        target_os = "linux",
+        any(
+            target_pointer_width = "64",
+            all(
+                target_pointer_width = "32",
+                target_endian = "little",
+                target_env = "musl"
+            )
+        )
+    )))]
+    {
+        let _ = port;
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "rs485=rts needs Linux",
+        ))
+    }
+}
+
+/// Puts a serial port in RS-485 mode (Linux only).
+#[cfg(windows)]
+pub(crate) fn serial_rs485_rts<T>(_: &T) -> io::Result<()> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "rs485=rts needs Linux",
+    ))
+}
+
 /// Extended-identifier flag of a SocketCAN frame's `can_id`.
 pub(crate) const CAN_EFF_FLAG: u32 = 0x8000_0000;
 

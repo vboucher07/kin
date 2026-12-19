@@ -27,6 +27,9 @@ iface lora1 serial device=/dev/serial/by-id/usb-Kin_... baud=921600 mtu=512 arq=
 # Kin over SSH: the far host runs a stream interface with listen=/run/kin/link.sock
 iface far stream rate=20M -- ssh -T far.example.org kin link /run/kin/link.sock
 
+# RS-485 line through a USB adapter; node 3 of several
+iface rs serial device=/dev/serial/by-id/usb-FTDI_USB_RS485-if00 baud=115200 node=3
+
 # CAN FD bus (Linux SocketCAN); every node on it needs its own node= address
 iface bus can dev=can0 node=5 fd=on rate=2M
 
@@ -112,6 +115,16 @@ iface <NAME> stream [key=value ...] -- COMMAND [ARGS ...]
 - `device=PATH` *(required)* — serial port path (prefer `/dev/serial/by-id/...` or `/dev/serial/by-path/...`).
 - `baud=N` *(default `115200`)* — baud rate (ignored on USB CDC ports, where it only sets default pacing unless
   `rate=` is set; use `baud=4000000` on USB CDC boards to avoid capping throughput).
+- `node=1..254` — this node's address on a multi-drop line such as RS-485, where every node on the line is a
+  peer. Without it the link is point to point. Every node on the line needs `node=` and its own address.
+- `rs485=auto|rts` *(default `auto`, with `node=`)* — who switches the RS-485 transmitter on: `auto` for
+  adapters that do it themselves (most USB RS-485 adapters); `rts` to have the kernel raise RTS while sending
+  (Linux, UARTs with a separate driver-enable line).
+
+On a multi-drop line every frame carries the destination and source addresses in two bytes before the packet.
+The line has no arbitration, so a node waits until it has been quiet for three character times (at least
+2 ms) plus a random share of that before sending; frames that still collide fail their CRC and are recovered
+by the sessions. Set `rate=` to the share of the line this node may use.
 
 **`stream`:** Kin's serial framing (COBS with a CRC) over another byte stream. Exactly one of:
 - `-- COMMAND [ARGS ...]` — the rest of the line is a command; Kin talks to it over its stdin and stdout (its
@@ -121,6 +134,9 @@ iface <NAME> stream [key=value ...] -- COMMAND [ARGS ...]
 - `listen=PATH` — a Unix socket to listen on (a stale socket file is replaced). Every connection is a peer, up
   to 256. `kin link PATH` joins its stdin and stdout to it, so `-- ssh HOST kin link PATH` on another node
   reaches this one through SSH.
+
+With a command or `connect=`, `node=1..254` uses the same multi-drop addressing as `serial`, for a shared line
+behind the stream (an RS-485 bus reached through a network serial server, for example).
 
 `key-file` isn't supported yet. Unix sockets aren't available on Windows; commands are.
 

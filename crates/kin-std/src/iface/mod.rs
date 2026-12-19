@@ -34,11 +34,16 @@
 //!     LAN become peers of the interface while their beacons keep coming).
 //!   - tcp: `listen=ADDR:PORT` and/or `connect=HOST:PORT` (repeatable; reconnects forever).
 //!   - serial: `device=PATH` (required), `baud=` (default 115200). One peer; rate defaults to
-//!     the baud rate x 0.8 (start and stop bits). No `key-file` yet.
+//!     the baud rate x 0.8 (start and stop bits). No `key-file` yet. On a multi-drop line
+//!     (RS-485): `node=1..254`, this node's address, every node on the line a peer
+//!     ([`serial::Bus`]); `rs485=auto|rts` (default auto: the adapter switches direction
+//!     itself; rts: the kernel raises RTS while sending, Linux).
 //!   - stream ([`stream`]): serial framing over another byte stream, one of `-- COMMAND ARGS...`
 //!     (the rest of the line: a command's stdin and stdout, restarted when it exits),
 //!     `connect=PATH` (a Unix socket, reconnected) or `listen=PATH` (a Unix socket; each
 //!     connection, such as `kin link PATH`, is a peer). Rate defaults to 10M. No `key-file` yet.
+//!     `node=1..254` (not with `listen=`): multi-drop addressing as on serial, for a shared
+//!     medium behind the stream.
 //!   - can ([`can`], Linux SocketCAN): `dev=` (required), `node=1..254` (required: this node's
 //!     bus address), `fd=on|off` (default off: send CAN FD frames; both kinds are received),
 //!     `frame=` (data bytes per CAN FD frame, default 64), `prefix=` (13-bit identifier
@@ -171,6 +176,10 @@ pub enum IfaceKind {
         device: PathBuf,
         /// Baud rate (ignored by USB CDC ports, which run at USB speed).
         baud: u32,
+        /// This node's address on a multi-drop line (RS-485); `None`: point to point.
+        node: Option<u8>,
+        /// The kernel drives the RS-485 transmitter with RTS (`rs485=rts`, Linux).
+        rs485_rts: bool,
     },
     /// A CAN bus through SocketCAN ([`can`]); every node on it is a peer.
     Can(can::CanConfig),
@@ -178,6 +187,8 @@ pub enum IfaceKind {
     Stream {
         /// What it connects to.
         target: stream::StreamTarget,
+        /// This node's address on a shared medium behind the stream; `None`: point to point.
+        node: Option<u8>,
     },
     /// A Bluetooth LE L2CAP connection-oriented channel to one board, one peer
     /// ([`ble`]); Linux only.
@@ -544,6 +555,7 @@ fn parse_iface(name: &str, kind: &str, kv: &[&str]) -> Result<IfaceConfig, Strin
         ));
     }
     let (mut stream_connect, mut stream_listen) = (None, None);
+    let (mut bus_node, mut rs485_rts) = (None, false);
     let (mut can_dev, mut can_node, mut can_fd, mut can_frame) = (None, None, false, None);
     let mut can_prefix = kin_net::wire::can::DEFAULT_PREFIX;
     if !valid_name(name) {
@@ -706,6 +718,21 @@ fn parse_iface(name: &str, kind: &str, kv: &[&str]) -> Result<IfaceConfig, Strin
                     .filter(|&p| p <= 0x1FFF)
                     .ok_or_else(|| format!("prefix: expected 0-0x1fff, got {v:?}"))?
             }
+            ("serial" | "stream", "node") => {
+                bus_node = Some(
+                    v.parse::<u8>()
+                        .ok()
+                        .filter(|n| (1..=254).contains(n))
+                        .ok_or_else(|| format!("node: expected 1-254, got {v:?}"))?,
+                )
+            }
+            ("serial", "rs485") => {
+                rs485_rts = match v {
+                    "auto" => false,
+                    "rts" => true,
+                    _ => return Err(format!("rs485: expected auto or rts, got {v:?}")),
+                }
+            }
             ("stream", "connect") => stream_connect = Some(PathBuf::from(v)),
             ("stream", "listen") => stream_listen = Some(PathBuf::from(v)),
             ("ble", "addr") => {
@@ -763,10 +790,18 @@ fn parse_iface(name: &str, kind: &str, kv: &[&str]) -> Result<IfaceConfig, Strin
         "serial" if key_file.is_some() => {
             return Err("serial: key-file isn't supported on serial interfaces yet".into());
         }
+        "serial" if rs485_rts && bus_node.is_none() => {
+            return Err("serial: rs485=rts is for a multi-drop line, with node=".into());
+        }
         "serial" => IfaceKind::Serial {
             device: device.ok_or("serial: device=PATH is required")?,
             baud,
+            node: bus_node,
+            rs485_rts,
         },
+        "stream" if bus_node.is_some() && stream_listen.is_some() => {
+            return Err("stream: node= is for a shared medium, not listen=".into());
+        }
         "can" if key_file.is_some() => {
             return Err("can: key-file isn't supported on CAN interfaces yet".into());
         }
@@ -800,6 +835,7 @@ fn parse_iface(name: &str, kind: &str, kv: &[&str]) -> Result<IfaceConfig, Strin
                     return Err("stream: only one of `-- COMMAND...`, connect= and listen=".into());
                 }
             },
+            node: bus_node,
         },
         "ble" if key_file.is_some() => {
             return Err("ble: key-file isn't supported on Bluetooth interfaces yet".into());
@@ -965,6 +1001,7 @@ mod tests {
         assert_eq!(
             c.ifaces[0].kind,
             IfaceKind::Stream {
+                node: None,
                 target: stream::StreamTarget::Exec(
                     [
                         "ssh",
@@ -984,7 +1021,8 @@ mod tests {
         assert_eq!(
             c.ifaces[0].kind,
             IfaceKind::Stream {
-                target: stream::StreamTarget::Listen(PathBuf::from("/run/kin/l.sock"))
+                target: stream::StreamTarget::Listen(PathBuf::from("/run/kin/l.sock")),
+                node: None,
             }
         );
         for bad in [
@@ -1000,6 +1038,36 @@ mod tests {
     }
 
     #[test]
+    fn parse_multidrop() {
+        let c =
+            NetConfig::parse("iface rs serial device=/dev/ttyUSB0 baud=115200 node=3 rs485=rts\n")
+                .unwrap();
+        assert!(matches!(
+            c.ifaces[0].kind,
+            IfaceKind::Serial {
+                node: Some(3),
+                rs485_rts: true,
+                ..
+            }
+        ));
+        let c = NetConfig::parse("iface s stream node=9 connect=/run/hub.sock\n").unwrap();
+        assert!(matches!(
+            c.ifaces[0].kind,
+            IfaceKind::Stream { node: Some(9), .. }
+        ));
+        for bad in [
+            "iface rs serial device=/dev/x node=0\n",
+            "iface rs serial device=/dev/x node=255\n",
+            "iface rs serial device=/dev/x rs485=rts\n",
+            "iface rs serial device=/dev/x node=2 rs485=yes\n",
+            "iface s stream node=2 listen=/a\n",
+            "iface u udp bind=0.0.0.0:1 node=2\n",
+        ] {
+            assert!(NetConfig::parse(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
     fn parse_serial() {
         let c = NetConfig::parse("iface radio serial device=/dev/ttyUSB0 baud=921600 mtu=255\n")
             .unwrap();
@@ -1007,7 +1075,9 @@ mod tests {
             c.ifaces[0].kind,
             IfaceKind::Serial {
                 device: PathBuf::from("/dev/ttyUSB0"),
-                baud: 921_600
+                baud: 921_600,
+                node: None,
+                rs485_rts: false,
             }
         );
         assert_eq!(c.ifaces[0].mtu, Some(255));

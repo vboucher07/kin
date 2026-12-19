@@ -14,6 +14,9 @@ to the wire format) is a new minor version; see [CONTRIBUTING.md](CONTRIBUTING.m
   connect to (`connect=PATH`) or one to listen on (`listen=PATH`, each connection a peer).
   Commands are restarted and sockets reconnected when they end.
 - `kin link SOCKET`: joins stdin and stdout to a `stream` interface's `listen=` socket.
+- Multi-drop serial lines (RS-485): `node=` on `serial` (and `stream`) interfaces gives each node
+  an address, every node on the line is a peer, and a node sends only once the line is quiet.
+  `rs485=rts` has the kernel drive the transmitter (Linux).
 - `can` interfaces (Linux SocketCAN): Kin over a CAN bus, classic CAN or CAN FD, every node on
   the bus a peer (`iface bus can dev=can0 node=5 fd=on`). The framing (`kin_net::wire::can`)
   is `no_std`, for boards with a CAN controller.
