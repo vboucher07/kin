@@ -7,6 +7,7 @@
 - [Two PCs on a LAN](getting-started/two-pcs.md)
 - [A home network](getting-started/home-network.md)
 - [Microcontrollers and LoRa](getting-started/microcontrollers.md)
+- [Through web proxies and firewalls](getting-started/websocket.md)
 
 # Concepts
 
