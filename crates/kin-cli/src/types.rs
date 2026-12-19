@@ -3,6 +3,8 @@
 //! ```text
 //! kin types check <SCHEMA>...                   every type: its hash and largest encoding
 //! kin types canonical <SCHEMA>... <TYPE>        the canonical form the hash is taken over
+//! kin types bundle <SCHEMA>...                  the hash of all the types, for a site record's
+//!                                               `types` line (docs/spec/graph.md §5)
 //! kin types gen <SCHEMA>... [--out FILE]        Rust code for every type (kin_net::graph::codec)
 //! kin types decode <SCHEMA>... <TYPE> <HEX>     a value, as text
 //! kin types ros <PATH>... [--max-string N] [--max-sequence N]
@@ -19,7 +21,7 @@ use kin_apps::types::{Schema, hex, rust};
 
 use crate::Result;
 
-const USAGE: &str = "usage: kin types check <SCHEMA>... | canonical <SCHEMA>... <TYPE> | gen <SCHEMA>... [--out FILE] | decode <SCHEMA>... <TYPE> <HEX> | ros <PATH>... [--max-string N] [--max-sequence N]";
+const USAGE: &str = "usage: kin types check <SCHEMA>... | canonical <SCHEMA>... <TYPE> | bundle <SCHEMA>... | gen <SCHEMA>... [--out FILE] | decode <SCHEMA>... <TYPE> <HEX> | ros <PATH>... [--max-string N] [--max-sequence N]";
 
 fn load(paths: &[&str]) -> Result<Schema> {
     if paths.is_empty() {
@@ -71,6 +73,10 @@ pub fn run(rest: &[&str]) -> Result<()> {
             let s = load(&args)?;
             let c = s.canonical(name).ok_or_else(|| format!("no type {name}"))?;
             print!("{c}");
+            Ok(())
+        }
+        "bundle" => {
+            println!("{}", hex(&load(&args)?.bundle_hash()));
             Ok(())
         }
         "gen" => {

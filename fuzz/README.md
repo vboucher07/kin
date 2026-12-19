@@ -16,7 +16,7 @@ learns which inputs reach new code, and they reach the frame and transport layer
 | `pair` | The pairing state machines (new device and home node) with packets from anyone, plus a home node with the wrong code relayed to the device: it must never pair | Anyone on the LAN |
 | `config` | The daemon's interface config file | The local admin |
 | `dht` | The type-5 envelope and every DHT RPC (re-encoded to the same bytes), the locator parser and checks, and a live DHT node with a lookup in flight | Anyone on the backbone |
-| `graph` | Graph type schemas (catalogs carry them) and values, decoded by schema and by the codec generated code uses; a decoded value re-encodes stably | Any graph node (catalogs), any publisher (values) |
+| `graph` | Graph type schemas, values (decoded by schema and by the codec generated code uses; a decoded value re-encodes stably), catalogs (a rewrite of a parsed catalog parses to the same entries), control-stream messages, announce app data and topic patterns | Any graph node (catalogs, control messages), any publisher (values), any subscriber (patterns) |
 | `names` | Global names: grants, proven grants, recovery requests and cancels, tree heads, root lists (each also framed to reach the body parser), labels and punycode (normal forms must be stable), typed input, dialled numbers, and the DNS questions `kin tun` answers | Any zone, anyone on the network (grants), any app (DNS on the TUN) |
 
 Checks beyond "never panics": decoded varints re-encode to the same bytes; every frame consumes at least one

@@ -17,6 +17,14 @@
 //! [at=udp:HOST:PORT] [at=tcp:HOST:PORT] [at=mesh] label @ <NODE KEY>... `@` is the site itself label
 //! mail <NODE KEY>... delegate blog <SITE ID> [<NODE KEY>@HOST:PORT]...
 //! ```
+//!
+//! For a robot or another group of graph nodes (`docs/spec/graph.md` §5), also:
+//!
+//! ```text
+//! graph <ADDRESS> [role=arm]   a kin.graph destination of the site, and the part it plays
+//! time <ADDRESS>               the site's kin.time service
+//! types <HASH>                 the site's type bundle (kin types bundle)
+//! ```
 //! Node keys are the Ed25519 public keys of `kin id show` (64 hex digits) or 52 base32
 //! characters.
 //!
@@ -37,7 +45,9 @@
 
 use std::path::Path;
 
-use kin_apps::web::names::{Hint, Label, Location, Serving, SiteRecord, Target, site_id};
+use kin_apps::web::names::{
+    GraphMember, Hint, Label, Location, Serving, SiteRecord, Target, site_id,
+};
 use kin_apps::web::{base32_decode, base32_encode};
 use kin_crypto::ed25519::SigningKey;
 use kin_std::identity_file;
@@ -93,6 +103,9 @@ pub fn parse_spec(text: &str, site: [u8; 32], now: u64) -> Result<SiteRecord> {
         rotated_from: None,
         display: None,
         moved_to: None,
+        graph: Vec::new(),
+        time_source: None,
+        types: None,
     };
     for (i, line) in text.lines().enumerate() {
         let n = i + 1;
@@ -168,6 +181,28 @@ pub fn parse_spec(text: &str, site: [u8; 32], now: u64) -> Result<SiteRecord> {
                         .collect::<Result<_>>()?,
                 ),
             }),
+            ["graph", a, rest @ ..] => {
+                let address = crate::parse_addr(a).map_err(|e| bad(&e))?.0;
+                let role = match rest {
+                    [] => None,
+                    [r] => {
+                        let r = r
+                            .strip_prefix("role=")
+                            .filter(|r| kin_apps::web::names::valid_role(r))
+                            .ok_or_else(|| bad("role=NAME: lower case, digits, _ and -"))?;
+                        Some(r.to_string())
+                    }
+                    _ => return Err(bad("graph <ADDRESS> [role=NAME]")),
+                };
+                r.graph.push(GraphMember { address, role });
+            }
+            ["time", a] => r.time_source = Some(crate::parse_addr(a).map_err(|e| bad(&e))?.0),
+            ["types", h] => {
+                r.types = Some(
+                    kin_apps::parse_hex::<16>(h)
+                        .ok_or_else(|| bad("types <HASH>: 32 hex digits (kin types bundle)"))?,
+                )
+            }
             _ => return Err(bad(&format!("unknown line {line:?}"))),
         }
     }
@@ -206,6 +241,18 @@ fn print_record(r: &SiteRecord) {
     }
     if let Some(m) = &r.moved_to {
         println!("moved to  {m}");
+    }
+    for g in &r.graph {
+        match &g.role {
+            Some(role) => println!("graph     {} role {role}", kin_apps::to_hex(&g.address)),
+            None => println!("graph     {}", kin_apps::to_hex(&g.address)),
+        }
+    }
+    if let Some(t) = &r.time_source {
+        println!("time      {}", kin_apps::to_hex(t));
+    }
+    if let Some(t) = &r.types {
+        println!("types     {}", kin_apps::to_hex(t));
     }
     for s in &r.serving {
         let locs: Vec<String> = s.locations.iter().map(ToString::to_string).collect();

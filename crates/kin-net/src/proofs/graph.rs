@@ -51,3 +51,42 @@ fn bool_any() {
     let r = bool::get(&mut Reader::new(&[b]));
     assert!(r.is_ok() == (b <= 1));
 }
+
+/// Any 0–8 input bytes as a control message: parsing never panics, never reports more bytes
+/// used than given, and a complete message uses its header plus its body.
+#[kani::proof]
+#[kani::unwind(11)]
+fn control_any() {
+    let buf: [u8; 8] = kani::any();
+    let n: usize = kani::any();
+    kani::assume(n <= buf.len());
+    if let Ok(Some((_, used))) = crate::graph::control::parse(&buf[..n]) {
+        assert!(used <= n);
+        assert!(used >= 2);
+    }
+}
+
+/// Any 0–7 input bytes as a catalog: parsing never panics, and a parsed catalog's entries
+/// iterate without panicking.
+#[kani::proof]
+#[kani::unwind(10)]
+fn catalog_any() {
+    let buf: [u8; 7] = kani::any();
+    let n: usize = kani::any();
+    kani::assume(n <= buf.len());
+    if let Ok(c) = crate::graph::catalog::Catalog::parse(&buf[..n]) {
+        for _ in c.entries() {}
+    }
+}
+
+/// Announce app data: a hash comes back only from `1 ‖ hash ‖ anything`, and is those 16 bytes.
+#[kani::proof]
+fn app_data_any() {
+    let buf: [u8; 18] = kani::any();
+    let n: usize = kani::any();
+    kani::assume(n <= buf.len());
+    if let Some(h) = crate::graph::catalog::hash_from_app_data(&buf[..n]) {
+        assert!(n >= 17 && buf[0] == 1);
+        assert!(h[..] == buf[1..17]);
+    }
+}

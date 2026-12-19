@@ -15,6 +15,7 @@
 - [Transport, relays and routing](concepts/transport-and-routing.md)
 - [Areas, the DHT and larger networks](concepts/areas-and-scale.md)
 - [Names and applications](concepts/names-and-apps.md)
+- [The graph: typed topics](concepts/graph.md)
 
 # Reference
 

@@ -11,8 +11,9 @@ use kin_net::stream::{DatagramError, MessageOpts as CoreOpts, StreamError, reset
 use kin_net::time::Instant;
 
 use super::{
-    Announce, Cmd, ConnShared, ConnectionInfo, DGRAM_IN_CAP, EpShared, HEARD_CAP, MSG_IN_CAP,
-    Message, MessageOpts, RECV_BULK_GAP, RECV_CAP, RECV_FLUSH, SEND_CAP, ShardLink, StreamState,
+    Announce, AppData, Cmd, ConnShared, ConnectionInfo, DGRAM_IN_CAP, EpShared, HEARD_CAP,
+    MSG_IN_CAP, Message, MessageOpts, RECV_BULK_GAP, RECV_CAP, RECV_FLUSH, SEND_CAP, ShardLink,
+    StreamState,
 };
 use crate::driver::Driver;
 
@@ -101,6 +102,7 @@ impl Ctx<'_, '_> {
                 from: self.d.peer_addr(e.iface, e.peer),
                 age: Duration::from_micros(now.since_us(e.last_heard)),
                 pq_id: e.pq_id(),
+                app_data: AppData::new(e.app_data().unwrap_or_default()),
             })
             .collect()
     }
@@ -228,12 +230,11 @@ fn handle_event(
             let mut st = super::lock(&ep.state);
             st.heard_gen += 1;
             if shard == 0 {
-                let found = d
-                    .node
-                    .announces()
-                    .find(|a| a.address == address)
-                    .map(|a| (a.public_key, a.pq_id()));
-                if let Some((public_key, pq_id)) = found {
+                let found = d.node.announces().find(|a| a.address == address).map(|a| {
+                    let app = AppData::new(a.app_data().unwrap_or_default());
+                    (a.public_key, a.pq_id(), app)
+                });
+                if let Some((public_key, pq_id, app_data)) = found {
                     if st.heard.len() >= HEARD_CAP {
                         st.heard.pop_front();
                     }
@@ -244,6 +245,7 @@ fn handle_event(
                         from: d.peer_addr(iface, peer),
                         age: Duration::ZERO,
                         pq_id,
+                        app_data,
                     });
                 }
             }

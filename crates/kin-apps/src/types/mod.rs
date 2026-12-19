@@ -511,6 +511,26 @@ impl Schema {
         out
     }
 
+    /// One type's own lines of the canonical form (§3.2): `type NAME`, then its members.
+    fn section(t: &TypeDef, out: &mut String) {
+        out.push_str("type ");
+        out.push_str(&t.name);
+        out.push('\n');
+        for m in &t.members {
+            match m {
+                Member::Field { name, ty } => out.push_str(&format!("  {name}: {ty}\n")),
+                Member::Const { name, ty, value } => {
+                    let v = if *ty == Scalar::Bool {
+                        (if *value == 1 { "true" } else { "false" }).to_string()
+                    } else {
+                        value.to_string()
+                    };
+                    out.push_str(&format!("  const {name}: {} = {v}\n", ty.name()));
+                }
+            }
+        }
+    }
+
     /// The canonical form of `name` (§3.2), or `None` for an unknown type.
     pub fn canonical(&self, name: &str) -> Option<String> {
         if !self.types.contains_key(name) {
@@ -518,24 +538,28 @@ impl Schema {
         }
         let mut s = String::new();
         for t in self.closure(name) {
-            s.push_str("type ");
-            s.push_str(&t.name);
-            s.push('\n');
-            for m in &t.members {
-                match m {
-                    Member::Field { name, ty } => s.push_str(&format!("  {name}: {ty}\n")),
-                    Member::Const { name, ty, value } => {
-                        let v = if *ty == Scalar::Bool {
-                            (if *value == 1 { "true" } else { "false" }).to_string()
-                        } else {
-                            value.to_string()
-                        };
-                        s.push_str(&format!("  const {name}: {} = {v}\n", ty.name()));
-                    }
-                }
-            }
+            Self::section(t, &mut s);
         }
         Some(s)
+    }
+
+    /// The schema's bundle (`graph.md` §5): every type's own section, in name order.
+    pub fn bundle(&self) -> String {
+        let mut s = String::new();
+        for t in self.types.values() {
+            Self::section(t, &mut s);
+        }
+        s
+    }
+
+    /// `BLAKE2s("kin/types/1" ‖ bundle)[..16]`: what a site record's `types` field holds.
+    pub fn bundle_hash(&self) -> [u8; 16] {
+        let mut input = b"kin/types/1".to_vec();
+        input.extend_from_slice(self.bundle().as_bytes());
+        let h = kin_crypto::blake2s::blake2s(&input);
+        let mut out = [0u8; 16];
+        out.copy_from_slice(&h[..16]);
+        out
     }
 
     /// `BLAKE2s("kin/type/1" ‖ canonical)[..16]`.
@@ -640,6 +664,16 @@ type geo.Pose
             s.type_hash("arm.JointState"),
             s3.type_hash("arm.JointState")
         );
+        // The bundle: each type once, in name order; the order of the files doesn't matter.
+        assert!(s.bundle().starts_with("type arm.JointState\n"));
+        assert!(
+            s.bundle()
+                .ends_with("type geo.Pose\n  xyz: f64[3]\n  frame: string<16>\n")
+        );
+        let split = ARM.find("type geo.Pose").unwrap();
+        let swapped = Schema::parse_all([&ARM[split..], &ARM[..split]]).unwrap();
+        assert_eq!(swapped.bundle_hash(), s.bundle_hash());
+        assert_ne!(s3.bundle_hash(), s.bundle_hash());
         // 8 + (1+32) + 4 + (1+64) + (24 + 1+16) + 3
         assert_eq!(s.max_len("arm.JointState"), Some(8 + 33 + 4 + 65 + 41 + 3));
     }

@@ -1,12 +1,16 @@
-//! Graph types: schema text (catalogs carry schemas, graph.md §4) and values decoded by schema
-//! and by the codec generated code uses. Parsers must return an error, never panic; a value
-//! decoded once encodes to bytes that decode and encode to themselves.
+//! Graph types, catalogs and control messages: schema text (catalogs carry schemas, graph.md
+//! §4), values decoded by schema and by the codec generated code uses, catalogs and the control
+//! stream's messages (§6). Parsers must return an error, never panic; a value decoded once
+//! encodes to bytes that decode and encode to themselves, and a catalog read back from a
+//! rewrite of its entries has the same entries.
 #![no_main]
 
 use std::sync::OnceLock;
 
 use kin_apps::types::Schema;
+use kin_net::graph::catalog::{self, Catalog, CatalogWriter, Entry};
 use kin_net::graph::codec::{Bytes, Field, Reader, Seq, Str};
+use kin_net::graph::control;
 use libfuzzer_sys::fuzz_target;
 
 const SCHEMA: &str = "\
@@ -46,6 +50,42 @@ fuzz_target!(|data: &[u8]| {
         let once = s.encode("f.Value", &v).expect("a decoded value encodes");
         let back = s.decode("f.Value", &once).expect("its encoding decodes");
         assert_eq!(s.encode("f.Value", &back).expect("encodes"), once);
+    }
+
+    // A catalog: each entry, and a rewrite of the entries parses to the same entries.
+    if let Ok(c) = Catalog::parse(data) {
+        let entries: Vec<Entry<'_>> = c.entries().collect();
+        let mut buf = vec![0u8; data.len() * 2 + 64];
+        let mut w = CatalogWriter::new(&mut buf);
+        for e in &entries {
+            match e {
+                Entry::Topic(t) => _ = w.topic(t).expect("fits"),
+                Entry::Service(sv) => _ = w.service(sv).expect("fits"),
+                Entry::Action(a) => _ = w.action(a).expect("fits"),
+                Entry::Schema(text) => _ = w.schema(text).expect("fits"),
+                Entry::RepeatedBy { topic_id, repeater } => {
+                    w.repeated_by(*topic_id, repeater).expect("fits");
+                }
+            }
+        }
+        let again = w.finish().expect("fits").to_vec();
+        let back = Catalog::parse(&again).expect("a rewritten catalog parses");
+        assert!(back.entries().eq(entries.iter().copied()));
+        let _ = c.topic("a/b");
+    }
+    let _ = catalog::hash_from_app_data(data);
+    if let Ok(text) = std::str::from_utf8(data)
+        && let Some((p, n)) = text.split_once('\n')
+    {
+        let _ = catalog::matches(p, n);
+        let _ = catalog::valid_name(p);
+    }
+
+    // Control messages, one after another as a stream would carry them.
+    let mut rest = data;
+    while let Ok(Some((_, used))) = control::parse(rest) {
+        assert!(used > 0 && used <= rest.len());
+        rest = &rest[used..];
     }
 
     // The generated-code codec on the same bytes.

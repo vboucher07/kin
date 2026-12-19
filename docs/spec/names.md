@@ -245,3 +245,17 @@ A client shows the display name next to the name and its grantor, never alone (`
 olimpico.ca · granted by .ca`). Resolving a name whose holder's record has `moved to` (with no labels of the
 holder's own left) resolves the new name instead, with a notice; at most 4 moves, and never a loop.
 
+
+
+## 16. Graph fields
+
+Three optional fields of a site record describe a robot, a lab or another group of graph nodes
+(graph.md §5):
+
+| Id | Field | |
+|---|---|---|
+| 11 | graph node | fields `1 address` (16 bytes, a `kin.graph` destination) and `2 role` (text, optional, one name segment, graph.md §2); repeated |
+| 12 | time source | 16 bytes: the address of the site's `kin.time` service |
+| 13 | types | 16 bytes: the hash of the site's type bundle |
+
+A record with a malformed graph field is refused like any malformed record.

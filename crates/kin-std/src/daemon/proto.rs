@@ -1,4 +1,4 @@
-//! The daemon's wire protocol (version 3): framed binary messages over a `SOCK_STREAM` Unix
+//! The daemon's wire protocol (version 4): framed binary messages over a `SOCK_STREAM` Unix
 //! socket, one app connection per socket client.
 //!
 //! # Framing
@@ -49,7 +49,7 @@
 //!
 //! `announce = address [16] | name_hash [8] | public_key [32] | from addr | age_us u64`, then
 //! from version 3 `has_pq_id u8 | [32 if so]` (the announcer's post-quantum ID: its addresses
-//! are version 2);
+//! are version 2), then from version 4 `app_len u8 | app_data [app_len]`;
 //! `stats` and `endpoint stats` are `count u8 | u64 × count` (connection stats then
 //! `bbr_state u8`), in the field order of `Enc::conn_stats` / `Enc::ep_stats`; a reader
 //! ignores values beyond the ones it knows and takes missing ones as 0.
@@ -133,8 +133,8 @@ use kin_net::wire::packet::RefuseReason;
 
 use crate::driver::DriverStats;
 use crate::endpoint::{
-    Announce, AreaRouteInfo, AreaStatus, ConnectionInfo, ConnectionStats, DhtStatus, EndpointStats,
-    NodeStatus, RelayedInfo, RouteInfo,
+    Announce, AppData, AreaRouteInfo, AreaStatus, ConnectionInfo, ConnectionStats, DhtStatus,
+    EndpointStats, NodeStatus, RelayedInfo, RouteInfo,
 };
 use crate::iface::IfaceInfo;
 use kin_net::node::RelayPolicy;
@@ -142,7 +142,7 @@ use kin_net::node::RelayPolicy;
 /// "KIND": the first bytes of `HELLO`.
 pub const MAGIC: [u8; 4] = *b"KIND";
 /// The protocol version this crate speaks.
-pub const VERSION: u16 = 3;
+pub const VERSION: u16 = 4;
 /// The oldest protocol version still spoken.
 pub const MIN_VERSION: u16 = 1;
 /// Largest frame (`len`).
@@ -288,6 +288,9 @@ impl Enc {
             .u64(a.age.as_micros() as u64);
         if version >= 3 {
             self.opt32(a.pq_id.as_ref().map(|p| &p.0));
+        }
+        if version >= 4 {
+            self.u8(a.app_data.len() as u8).bytes(&a.app_data);
         }
         self
     }
@@ -561,6 +564,12 @@ impl<'a> Dec<'a> {
                 self.opt32()?.map(PqId)
             } else {
                 None
+            },
+            app_data: if version >= 4 {
+                let n = self.u8()?;
+                AppData::new(self.take(n.into())?)
+            } else {
+                AppData::default()
             },
         })
     }
@@ -933,6 +942,7 @@ mod tests {
             from: Some("[::1]:4242".parse().unwrap()),
             age: Duration::from_micros(1234),
             pq_id: Some(PqId([2; 32])),
+            app_data: AppData::new(&[1, 2, 3]),
         };
         let i = ConnectionInfo {
             initiator: false,
@@ -943,6 +953,7 @@ mod tests {
         };
         let mut e = Enc::default();
         e.announce(&a, VERSION)
+            .announce(&a, 3)
             .announce(&a, 2)
             .info(&i, VERSION)
             .info(&i, 2)
@@ -951,7 +962,13 @@ mod tests {
             .str("héllo");
         let mut d = Dec::new(&e.buf);
         assert_eq!(d.announce(VERSION).unwrap(), a);
-        assert_eq!(d.announce(2).unwrap(), Announce { pq_id: None, ..a });
+        // Version 3 has no app data, version 2 no post-quantum ID either.
+        let v3 = Announce {
+            app_data: AppData::default(),
+            ..a
+        };
+        assert_eq!(d.announce(3).unwrap(), v3);
+        assert_eq!(d.announce(2).unwrap(), Announce { pq_id: None, ..v3 });
         assert_eq!(d.info(VERSION).unwrap(), i);
         // Version 2 has no `peer_pq`.
         let v2 = ConnectionInfo { peer_pq: None, ..i };
