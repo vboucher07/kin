@@ -15,6 +15,7 @@
 pub mod can;
 mod error;
 pub mod frame;
+pub mod kiss;
 pub mod packet;
 pub mod rate;
 pub mod serial;
