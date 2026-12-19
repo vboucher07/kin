@@ -7,6 +7,8 @@ to the wire format) is a new minor version; see [CONTRIBUTING.md](CONTRIBUTING.m
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-19
+
 First public release.
 
 ### Protocol
@@ -60,4 +62,5 @@ First public release.
 - Lean 4 proofs of the replay window, packet number decoding and the hop retransmission window.
 - Differential tests of `kin-crypto` against `libcrux` and other implementations.
 
-[Unreleased]: https://github.com/vboucher07/kin/commits/main
+[Unreleased]: https://github.com/vboucher07/kin/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/vboucher07/kin/releases/tag/v0.2.0
