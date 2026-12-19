@@ -442,6 +442,9 @@ struct Hello {
 /// daemon chose, and its answer.
 fn handshake(path: &Path, version: u16) -> io::Result<(LocalStream, u16, Hello)> {
     let mut sock = LocalStream::connect(path)?;
+    // Before writing: an old daemon hangs up on a version it doesn't know, and macOS refuses
+    // socket options (EINVAL) once the other end has closed.
+    sock.set_read_timeout(Some(Duration::from_secs(10)))?;
     let mut e = Enc::default();
     e.begin(t::HELLO)
         .bytes(&MAGIC)
@@ -452,7 +455,6 @@ fn handshake(path: &Path, version: u16) -> io::Result<(LocalStream, u16, Hello)>
     }
     e.end();
     sock.write_all(&e.buf)?;
-    sock.set_read_timeout(Some(Duration::from_secs(10)))?;
     let mut buf = Vec::new();
     let ty = read_frame(&mut sock, &mut buf).map_err(|err| {
         if matches!(
