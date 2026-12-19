@@ -15,13 +15,14 @@
 //! iface wan  tcp listen=0.0.0.0:4244 rate=50M
 //! iface home tcp connect=example.org:4244 rate=20M cost=8
 //! iface pico serial device=/dev/ttyACM0
+//! iface far  stream rate=10M -- ssh far.example.org kin link /run/kin/link.sock
 //! iface cafe udp bind=10.0.0.5:4243 relay=off
 //! ```
 //! - `identity PATH`: the identity seed file (a command line `--identity` wins).
 //! - `relay on|off`: whether this node forwards for others (default on).
 //! - `trace on|off`: whether this node answers `kin trace` probes, as a relay and as a session's
 //!   far end (default on).
-//! - `iface NAME udp|tcp|serial key=value...`, keys:
+//! - `iface NAME udp|tcp|serial|stream key=value...`, keys:
 //!   - udp: `bind=ADDR:PORT` (required), `broadcast=on|off|IPv4` (default on: the limited
 //!     broadcast address on the bound port; an IPv4 address picks a subnet broadcast address),
 //!     `peer=ADDR:PORT` or `peer=HOST:PORT` (repeatable: broadcasts are also unicast to it; a
@@ -33,6 +34,10 @@
 //!   - tcp: `listen=ADDR:PORT` and/or `connect=HOST:PORT` (repeatable; reconnects forever).
 //!   - serial: `device=PATH` (required), `baud=` (default 115200). One peer; rate defaults to
 //!     the baud rate x 0.8 (start and stop bits). No `key-file` yet.
+//!   - stream ([`stream`]): serial framing over another byte stream, one of `-- COMMAND ARGS...`
+//!     (the rest of the line: a command's stdin and stdout, restarted when it exits),
+//!     `connect=PATH` (a Unix socket, reconnected) or `listen=PATH` (a Unix socket; each
+//!     connection, such as `kin link PATH`, is a peer). Rate defaults to 10M. No `key-file` yet.
 //!   - both: `rate=` link rate in bit/s with an optional `k`/`M`/`G` suffix (powers of 1000;
 //!     default: the speed of the NIC behind the default route, 10G on loopback),
 //!     `cost=` routing cost (default from the rate, [`default_cost`]), `relay=on|off`,
@@ -101,6 +106,7 @@ pub mod ble;
 pub mod discover;
 pub mod netkey;
 pub(crate) mod serial;
+pub mod stream;
 pub(crate) mod tcp;
 
 use kin_net::node::RelayPolicy;
@@ -159,6 +165,11 @@ pub enum IfaceKind {
         device: PathBuf,
         /// Baud rate (ignored by USB CDC ports, which run at USB speed).
         baud: u32,
+    },
+    /// Serial framing over a command's stdio or a Unix socket ([`stream`]).
+    Stream {
+        /// What it connects to.
+        target: stream::StreamTarget,
     },
     /// A Bluetooth LE L2CAP connection-oriented channel to one board, one peer
     /// ([`ble`]); Linux only.
@@ -514,6 +525,17 @@ fn valid_name(n: &str) -> bool {
 }
 
 fn parse_iface(name: &str, kind: &str, kv: &[&str]) -> Result<IfaceConfig, String> {
+    // `stream ... -- COMMAND ARGS...`: everything after `--` is the command.
+    let (kv, command) = match kv.iter().position(|w| *w == "--") {
+        Some(i) => (&kv[..i], Some(&kv[i + 1..])),
+        None => (kv, None),
+    };
+    if command.is_some() && kind != "stream" {
+        return Err(format!(
+            "{kind}: `--` (a command) is only for stream interfaces"
+        ));
+    }
+    let (mut stream_connect, mut stream_listen) = (None, None);
     if !valid_name(name) {
         return Err(format!(
             "interface name {name:?}: 1-15 of a-z 0-9 - _ expected"
@@ -642,6 +664,8 @@ fn parse_iface(name: &str, kind: &str, kv: &[&str]) -> Result<IfaceConfig, Strin
                 connect.push(v.to_string())
             }
             ("serial", "device") => device = Some(PathBuf::from(v)),
+            ("stream", "connect") => stream_connect = Some(PathBuf::from(v)),
+            ("stream", "listen") => stream_listen = Some(PathBuf::from(v)),
             ("ble", "addr") => {
                 ble_addr = Some(ble::parse_addr(v).ok_or_else(|| {
                     format!("addr: expected a Bluetooth address aa:bb:cc:dd:ee:ff, got {v:?}")
@@ -671,10 +695,12 @@ fn parse_iface(name: &str, kind: &str, kv: &[&str]) -> Result<IfaceConfig, Strin
                     .filter(|&b| b >= 300)
                     .ok_or_else(|| format!("baud: expected a rate >= 300, got {v:?}"))?
             }
-            ("udp" | "tcp" | "serial", _) => return Err(format!("unknown {kind} key {k:?}")),
+            ("udp" | "tcp" | "serial" | "stream", _) => {
+                return Err(format!("unknown {kind} key {k:?}"));
+            }
             _ => {
                 return Err(format!(
-                    "unknown interface kind {kind:?} (udp, tcp, serial)"
+                    "unknown interface kind {kind:?} (udp, tcp, serial, stream)"
                 ));
             }
         }
@@ -699,6 +725,27 @@ fn parse_iface(name: &str, kind: &str, kv: &[&str]) -> Result<IfaceConfig, Strin
             device: device.ok_or("serial: device=PATH is required")?,
             baud,
         },
+        "stream" if key_file.is_some() => {
+            return Err("stream: key-file isn't supported on stream interfaces yet".into());
+        }
+        "stream" => IfaceKind::Stream {
+            target: match (command, stream_connect, stream_listen) {
+                (Some([]), ..) => return Err("stream: `--` needs a command after it".into()),
+                (Some(c), None, None) => {
+                    stream::StreamTarget::Exec(c.iter().map(|w| w.to_string()).collect())
+                }
+                (None, Some(p), None) => stream::StreamTarget::Connect(p),
+                (None, None, Some(p)) => stream::StreamTarget::Listen(p),
+                (None, None, None) => {
+                    return Err(
+                        "stream: needs one of `-- COMMAND...`, connect=PATH or listen=PATH".into(),
+                    );
+                }
+                _ => {
+                    return Err("stream: only one of `-- COMMAND...`, connect= and listen=".into());
+                }
+            },
+        },
         "ble" if key_file.is_some() => {
             return Err("ble: key-file isn't supported on Bluetooth interfaces yet".into());
         }
@@ -709,7 +756,7 @@ fn parse_iface(name: &str, kind: &str, kv: &[&str]) -> Result<IfaceConfig, Strin
         },
         _ => {
             return Err(format!(
-                "unknown interface kind {kind:?} (udp, tcp, serial, ble)"
+                "unknown interface kind {kind:?} (udp, tcp, serial, stream, ble)"
             ));
         }
     };
@@ -817,6 +864,49 @@ mod tests {
             "iface bt ble addr=02:11:22:33:44:55 addr-type=x\n",
             "iface bt ble addr=02:11:22:33:44:55 key-file=k\n",
             "iface bt ble addr=02:11:22:33:44:55 device=/dev/x\n",
+        ] {
+            assert!(NetConfig::parse(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn parse_stream() {
+        let c = NetConfig::parse(
+            "iface far stream rate=10M -- ssh -T far.example.org kin link /run/kin/l.sock\n",
+        )
+        .unwrap();
+        assert_eq!(
+            c.ifaces[0].kind,
+            IfaceKind::Stream {
+                target: stream::StreamTarget::Exec(
+                    [
+                        "ssh",
+                        "-T",
+                        "far.example.org",
+                        "kin",
+                        "link",
+                        "/run/kin/l.sock"
+                    ]
+                    .map(String::from)
+                    .to_vec()
+                )
+            }
+        );
+        assert_eq!(c.ifaces[0].rate, Some(10_000_000));
+        let c = NetConfig::parse("iface l stream listen=/run/kin/l.sock\n").unwrap();
+        assert_eq!(
+            c.ifaces[0].kind,
+            IfaceKind::Stream {
+                target: stream::StreamTarget::Listen(PathBuf::from("/run/kin/l.sock"))
+            }
+        );
+        for bad in [
+            "iface s stream\n",
+            "iface s stream --\n",
+            "iface s stream connect=/a listen=/b\n",
+            "iface s stream connect=/a -- cat\n",
+            "iface s stream listen=/a key-file=k\n",
+            "iface s udp bind=0.0.0.0:1 -- cat\n",
         ] {
             assert!(NetConfig::parse(bad).is_err(), "{bad}");
         }

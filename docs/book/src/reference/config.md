@@ -24,6 +24,9 @@ iface home    tcp connect=relay.example.org:4244 key-file=/etc/kin/wan.key rate=
 # USB serial link to a microcontroller board
 iface lora1 serial device=/dev/serial/by-id/usb-Kin_... baud=921600 mtu=512 arq=on
 
+# Kin over SSH: the far host runs a stream interface with listen=/run/kin/link.sock
+iface far stream rate=20M -- ssh -T far.example.org kin link /run/kin/link.sock
+
 # Bluetooth LE L2CAP link (Linux)
 iface bt1 ble addr=02:00:00:00:00:01
 
@@ -67,14 +70,15 @@ global kin.files
 Syntax:
 
 ```text
-iface <NAME> <udp|tcp|serial|ble> [key=value ...]
+iface <NAME> <udp|tcp|serial|stream|ble> [key=value ...]
+iface <NAME> stream [key=value ...] -- COMMAND [ARGS ...]
 ```
 
 ### Common interface keys
 
 | Key | Default | Description |
 |---|---|---|
-| `rate=RATE` | Auto-detected NIC speed (`10G` on loopback; `baud × 0.8` on serial) | Usable link rate in bit/s. Accepts `k`, `M`, `G` suffixes (powers of 1000). On half-duplex radios, set this to real usable throughput. |
+| `rate=RATE` | Auto-detected NIC speed (`10G` on loopback; `baud × 0.8` on serial; `10M` on stream) | Usable link rate in bit/s. Accepts `k`, `M`, `G` suffixes (powers of 1000). On half-duplex radios, set this to real usable throughput. |
 | `cost=N` | Derived from `rate` | Routing cost added by relays forwarding over this interface. Lower cost wins. |
 | `relay=on\|off` | `on` | Allow relaying over this specific interface. |
 | `relay-share=0..100` | `100` at ≥ 10 Mbit/s, `10` below (`0` for `own-first`) | Percentage of `rate` allocated to relayed traffic. |
@@ -105,6 +109,17 @@ iface <NAME> <udp|tcp|serial|ble> [key=value ...]
 - `device=PATH` *(required)* — serial port path (prefer `/dev/serial/by-id/...` or `/dev/serial/by-path/...`).
 - `baud=N` *(default `115200`)* — baud rate (ignored on USB CDC ports, where it only sets default pacing unless
   `rate=` is set; use `baud=4000000` on USB CDC boards to avoid capping throughput).
+
+**`stream`:** Kin's serial framing (COBS with a CRC) over another byte stream. Exactly one of:
+- `-- COMMAND [ARGS ...]` — the rest of the line is a command; Kin talks to it over its stdin and stdout (its
+  stderr goes to Kin's). One peer. When the command exits it is started again, after 1 s, doubling up to 30 s
+  while it keeps failing.
+- `connect=PATH` — a Unix socket to connect to. One peer; reconnects the same way.
+- `listen=PATH` — a Unix socket to listen on (a stale socket file is replaced). Every connection is a peer, up
+  to 256. `kin link PATH` joins its stdin and stdout to it, so `-- ssh HOST kin link PATH` on another node
+  reaches this one through SSH.
+
+`key-file` isn't supported yet. Unix sockets aren't available on Windows; commands are.
 
 **`ble` (Linux):**
 - `addr=XX:XX:XX:XX:XX:XX` *(required)* — Bluetooth LE MAC address of the target board.

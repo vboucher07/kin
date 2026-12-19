@@ -82,5 +82,6 @@ kin [GLOBAL OPTIONS] <COMMAND> [ARGS...]
 | `kin area new <KEYFILE>` / `area cert <KEYFILE> <NODEKEY> [--days N] [--out FILE]` / `area pq ...` / `area show [CERTFILE]` | Create area keys, classical and hybrid post-quantum boundary certificates, and inspect area configuration. |
 | `kin dht status` / `dht lookup <ADDR> [--wait SECS]` / `dht get-site <SITE-ID>` | Inspect a boundary's Kademlia DHT state and resolve global destinations or sites. |
 | `kin fw config\|sign\|push\|info\|screen\|reboot\|recovery ...` | Configure microcontroller boards, sign hybrid Ed25519 + LMS `.knfw` images, push OTA updates, view telemetry/OLED screen, and trigger reboots. |
+| `kin link <SOCKET>` | Join stdin and stdout to a `stream` interface's `listen=` socket: the far end of `iface NAME stream -- ssh HOST kin link SOCKET`. Exits when either side closes. |
 | `kin dump <FILE.pcap> [--udp-port P] [--label-len N] [--hex] [--max N]` | Decode clear-text Kin headers, announces, handshakes, and labels from a pcap capture. |
 | `kin bench [--conns N] [--size MiB] [--threads N] [--client-threads N] [--relay]` | In-process loopback throughput benchmark. |

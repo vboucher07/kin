@@ -183,116 +183,162 @@ impl SerialIface {
     }
 
     fn read_loop(&self, iface: u8, to_shard: &[ShardTx], stop: &AtomicBool) {
-        let n = to_shard.len();
-        let mut d = Box::new(Deframer::<MAX_FRAME>::new());
-        let mut chunk = [0u8; 4096];
-        let mut pending: Vec<Option<Batch>> = (0..n).map(|_| None).collect();
-        let (mut reported, mut last_report) = (0, Instant::now());
-        // The raw bytes of the frame being cut: a "frame" that is printable text is a log line
-        // from the board (MCU firmware writes `\0text\0` between frames), shown, not counted.
-        let mut raw: Vec<u8> = Vec::new();
-        while !stop.load(Ordering::Relaxed) {
-            let bad = self.bad_frames.load(Ordering::Relaxed);
-            if bad > reported && last_report.elapsed() >= REPORT_EVERY {
-                eprintln!(
-                    "serial {}: {} bad frames dropped (CRC/COBS/length), {bad} in total",
-                    self.device.display(),
-                    bad - reported
-                );
-                (reported, last_report) = (bad, Instant::now());
-            }
-            let k = match (&self.port).read(&mut chunk) {
-                Ok(k) => k,
-                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                Err(e) => {
-                    eprintln!("serial {}: read failed: {e}", self.device.display());
-                    return;
-                }
-            };
-            for &b in &chunk[..k] {
-                // The frame this zero ends; looked at only if the deframer drops it.
-                let ended = if b == 0 {
-                    std::mem::take(&mut raw)
-                } else {
-                    if raw.len() < 512 {
-                        raw.push(b);
-                    }
-                    Vec::new()
-                };
-                match d.push(b) {
-                    Some(Event::Dropped(_)) if is_log_line(&ended) => {
-                        let line = String::from_utf8_lossy(&ended);
-                        eprintln!("{}: {}", self.device.display(), line.trim_end());
-                    }
-                    Some(Event::Packet(p)) => route(p, PEER, n, |s| {
-                        if debug() {
-                            eprintln!(
-                                "serial {}: got {} B type {} -> shard {s}",
-                                self.device.display(),
-                                p.len(),
-                                (p[0] >> 3) & 7
-                            );
-                        }
-                        pending[s].get_or_insert_with(Batch::default).push(
-                            iface,
-                            Self::src(),
-                            PEER,
-                            p,
-                        )
-                    }),
-                    Some(Event::Dropped(why)) => {
-                        if debug() {
-                            let head: Vec<String> =
-                                ended.iter().take(16).map(|b| format!("{b:02x}")).collect();
-                            eprintln!(
-                                "serial {}: dropped {why:?}, {} B raw: {}",
-                                self.device.display(),
-                                ended.len(),
-                                head.join(" ")
-                            );
-                        }
-                        self.bad_frames.fetch_add(1, Ordering::Relaxed);
-                    }
-                    None => {}
-                }
-            }
-            for (s, slot) in pending.iter_mut().enumerate() {
-                if let Some(b) = slot.take()
-                    && to_shard[s].send(b).is_err()
-                {
-                    return;
-                }
-            }
+        let name = self.device.display().to_string();
+        if let Err(e) = read_frames(
+            &self.port,
+            &name,
+            iface,
+            PEER,
+            to_shard,
+            stop,
+            &self.bad_frames,
+            false,
+        ) {
+            eprintln!("serial {name}: read failed: {e}");
         }
     }
 
     fn write_loop(&self, rx: &Receiver<Vec<u8>>, stop: &AtomicBool) {
-        let mut out = vec![0u8];
-        let mut frame = vec![0u8; MAX_FRAME + 1];
-        loop {
-            match rx.recv_timeout(POLL) {
-                Ok(p) => {
-                    let mut next = Some(p);
-                    while let Some(p) = next.take() {
-                        if let Some(k) = serial::encode(&p, &mut frame) {
-                            out.extend_from_slice(&frame[..k]);
-                        }
-                        if out.len() < 4096 {
-                            next = rx.try_recv().ok();
-                        }
-                    }
-                    if let Err(e) = (&self.port).write_all(&out) {
-                        eprintln!("serial {}: write failed: {e}", self.device.display());
-                        return;
-                    }
-                    if debug() {
-                        eprintln!("serial {}: wrote {} B", self.device.display(), out.len());
-                    }
-                    out.clear();
-                }
-                Err(RecvTimeoutError::Timeout) if !stop.load(Ordering::Relaxed) => {}
-                Err(_) => return,
+        let name = self.device.display().to_string();
+        if let Err(e) = write_frames(&self.port, &name, rx, stop) {
+            eprintln!("serial {name}: write failed: {e}");
+        }
+    }
+}
+
+/// Reads serial frames from `port` until `stop`, end of stream (`Ok`) or an error, and routes
+/// the packets to the shards as from `peer` on `iface`. `eof_ends`: a read of 0 bytes is the
+/// end of the stream (a serial port's read returns 0 when its 100 ms timer runs out with
+/// nothing, so there it isn't). A "frame" that is printable text is a
+/// log line from a board (MCU firmware writes `\0text\0` between frames): shown, not counted.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn read_frames(
+    mut port: impl Read,
+    name: &str,
+    iface: u8,
+    peer: PeerId,
+    to_shard: &[ShardTx],
+    stop: &AtomicBool,
+    bad_frames: &AtomicU64,
+    eof_ends: bool,
+) -> io::Result<()> {
+    let n = to_shard.len();
+    let mut d = Box::new(Deframer::<MAX_FRAME>::new());
+    let mut chunk = [0u8; 4096];
+    let mut pending: Vec<Option<Batch>> = (0..n).map(|_| None).collect();
+    let (mut reported, mut last_report) = (0, Instant::now());
+    // The raw bytes of the frame being cut, looked at if the deframer drops it.
+    let mut raw: Vec<u8> = Vec::new();
+    while !stop.load(Ordering::Relaxed) {
+        let bad = bad_frames.load(Ordering::Relaxed);
+        if bad > reported && last_report.elapsed() >= REPORT_EVERY {
+            eprintln!(
+                "{name}: {} bad frames dropped (CRC/COBS/length), {bad} in total",
+                bad - reported
+            );
+            (reported, last_report) = (bad, Instant::now());
+        }
+        let k = match port.read(&mut chunk) {
+            Ok(0) if eof_ends => return Ok(()),
+            Ok(k) => k,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                ) =>
+            {
+                continue;
             }
+            Err(e) => return Err(e),
+        };
+        for &b in &chunk[..k] {
+            let ended = if b == 0 {
+                std::mem::take(&mut raw)
+            } else {
+                if raw.len() < 512 {
+                    raw.push(b);
+                }
+                Vec::new()
+            };
+            match d.push(b) {
+                Some(Event::Dropped(_)) if is_log_line(&ended) => {
+                    let line = String::from_utf8_lossy(&ended);
+                    eprintln!("{name}: {}", line.trim_end());
+                }
+                Some(Event::Packet(p)) => route(p, peer, n, |s| {
+                    if debug() {
+                        eprintln!(
+                            "{name}: got {} B type {} -> shard {s}",
+                            p.len(),
+                            (p[0] >> 3) & 7
+                        );
+                    }
+                    pending[s].get_or_insert_with(Batch::default).push(
+                        iface,
+                        SerialIface::src(),
+                        peer,
+                        p,
+                    )
+                }),
+                Some(Event::Dropped(why)) => {
+                    if debug() {
+                        let head: Vec<String> =
+                            ended.iter().take(16).map(|b| format!("{b:02x}")).collect();
+                        eprintln!(
+                            "{name}: dropped {why:?}, {} B raw: {}",
+                            ended.len(),
+                            head.join(" ")
+                        );
+                    }
+                    bad_frames.fetch_add(1, Ordering::Relaxed);
+                }
+                None => {}
+            }
+        }
+        for (s, slot) in pending.iter_mut().enumerate() {
+            if let Some(b) = slot.take()
+                && to_shard[s].send(b).is_err()
+            {
+                return Ok(());
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Writes the packets queued on `rx` to `port` as serial frames until `stop` or the queue's
+/// senders are gone. Sends a lone `0x00` first so the far side drops any half frame the line
+/// held.
+pub(crate) fn write_frames(
+    mut port: impl Write,
+    name: &str,
+    rx: &Receiver<Vec<u8>>,
+    stop: &AtomicBool,
+) -> io::Result<()> {
+    let mut out = vec![0u8];
+    let mut frame = vec![0u8; MAX_FRAME + 1];
+    loop {
+        match rx.recv_timeout(POLL) {
+            Ok(p) => {
+                let mut next = Some(p);
+                while let Some(p) = next.take() {
+                    if let Some(k) = serial::encode(&p, &mut frame) {
+                        out.extend_from_slice(&frame[..k]);
+                    }
+                    if out.len() < 4096 {
+                        next = rx.try_recv().ok();
+                    }
+                }
+                port.write_all(&out)?;
+                port.flush()?;
+                if debug() {
+                    eprintln!("{name}: wrote {} B", out.len());
+                }
+                out.clear();
+            }
+            Err(RecvTimeoutError::Timeout) if !stop.load(Ordering::Relaxed) => {}
+            Err(_) => return Ok(()),
         }
     }
 }

@@ -110,6 +110,7 @@ use crate::iface::ble::BleIface;
 use crate::iface::discover::{self, Listener};
 use crate::iface::netkey::{MAC_LEN, NetKey};
 use crate::iface::serial::SerialIface;
+use crate::iface::stream::StreamIface;
 use crate::iface::tcp::TcpIface;
 use crate::iface::{
     Broadcast, IfaceConfig, IfaceInfo, IfaceKind, MAX_IFACES, default_cost, detect_rate,
@@ -238,6 +239,7 @@ pub(crate) enum Iface {
     },
     Tcp(TcpIface),
     Serial(SerialIface),
+    Stream(StreamIface),
     Ble(BleIface),
 }
 
@@ -476,6 +478,15 @@ impl Runner {
                         Ipv4Addr::UNSPECIFIED.into(),
                     )
                 }
+                IfaceKind::Stream { target } => {
+                    let s = StreamIface::new(target.clone()).map_err(named)?;
+                    (
+                        Iface::Stream(s),
+                        None,
+                        "stream",
+                        Ipv4Addr::UNSPECIFIED.into(),
+                    )
+                }
                 IfaceKind::Ble { addr, random, psm } => {
                     let mtu = c.mtu.unwrap_or(crate::iface::ble::DEFAULT_MTU);
                     (
@@ -491,6 +502,7 @@ impl Runner {
                 IfaceKind::Serial { baud, .. } => u64::from(*baud) * 8 / 10,
                 // LE 1M PHY with L2CAP credits, in practice.
                 IfaceKind::Ble { .. } => 200_000,
+                IfaceKind::Stream { .. } => 10_000_000,
                 _ => detect_rate(ip),
             });
             infos.push(IfaceInfo {
@@ -510,7 +522,10 @@ impl Runner {
                     }
                     (
                         true,
-                        IfaceKind::Tcp { .. } | IfaceKind::Serial { .. } | IfaceKind::Ble { .. },
+                        IfaceKind::Tcp { .. }
+                        | IfaceKind::Serial { .. }
+                        | IfaceKind::Stream { .. }
+                        | IfaceKind::Ble { .. },
                     ) => c.mtu.map_or(u16::MAX, |m| m - MAC_LEN as u16),
                     (false, IfaceKind::Ble { .. }) => {
                         c.mtu.unwrap_or(crate::iface::ble::DEFAULT_MTU)
@@ -735,6 +750,7 @@ impl Runner {
                     }
                     Iface::Tcp(t) => t.start(sc, iface, &to_shard, stop, name),
                     Iface::Serial(t) => t.start(sc, iface, &to_shard, stop, name),
+                    Iface::Stream(t) => t.start(sc, iface, &to_shard, stop, name),
                     Iface::Ble(t) => t.start(sc, iface, &to_shard, stop, name),
                 }
             }
@@ -846,7 +862,7 @@ fn primary_addr(ifaces: &[Iface], primary: Option<usize>) -> io::Result<SocketAd
         .iter()
         .find_map(|f| match f {
             Iface::Tcp(t) => t.local_addr(),
-            Iface::Udp { .. } | Iface::Serial(_) | Iface::Ble(_) => None,
+            Iface::Udp { .. } | Iface::Serial(_) | Iface::Stream(_) | Iface::Ble(_) => None,
         })
         .unwrap_or(SocketAddr::from((Ipv4Addr::UNSPECIFIED, 0))))
 }
@@ -1759,7 +1775,7 @@ impl<'a> Driver<'a> {
                                 self.tx_meta.push((k, To::Addr(to), used, t.len));
                             }
                         }
-                        Iface::Tcp(_) | Iface::Serial(_) | Iface::Ble(_) => {
+                        Iface::Tcp(_) | Iface::Serial(_) | Iface::Stream(_) | Iface::Ble(_) => {
                             self.tx_meta.push((k, To::All, used, t.len))
                         }
                     }
@@ -1790,10 +1806,9 @@ impl<'a> Driver<'a> {
                         }
                     }
                 }
-                Some(Iface::Tcp(_) | Iface::Serial(_) | Iface::Ble(_)) => {
-                    self.tx_meta
-                        .push((t.iface, To::AllExcept(except), used, t.len))
-                }
+                Some(Iface::Tcp(_) | Iface::Serial(_) | Iface::Stream(_) | Iface::Ble(_)) => self
+                    .tx_meta
+                    .push((t.iface, To::AllExcept(except), used, t.len)),
                 None => return false,
             },
             Dest::Unicast(id) => match ifaces.get(usize::from(t.iface)) {
@@ -1804,7 +1819,7 @@ impl<'a> Driver<'a> {
                         return false;
                     }
                 },
-                Some(Iface::Tcp(_) | Iface::Serial(_) | Iface::Ble(_)) => {
+                Some(Iface::Tcp(_) | Iface::Serial(_) | Iface::Stream(_) | Iface::Ble(_)) => {
                     self.tx_meta.push((t.iface, To::Peer(id), used, t.len))
                 }
                 None => {
@@ -1898,6 +1913,22 @@ impl<'a> Driver<'a> {
                     }
                 }
                 Iface::Serial(t) => {
+                    for &(_, to, off, len) in self.tx_meta.iter().filter(mine) {
+                        let p = &self.tx_buf[off..off + len];
+                        match to {
+                            To::Peer(id) => {
+                                if !t.send(id, p) {
+                                    self.stats.send_errors += 1;
+                                }
+                            }
+                            To::All => t.send_all(p),
+                            To::AllExcept(x) => t.send_all_except(p, x),
+                            To::Addr(_) => continue,
+                        }
+                        self.stats.packets_sent += 1;
+                    }
+                }
+                Iface::Stream(t) => {
                     for &(_, to, off, len) in self.tx_meta.iter().filter(mine) {
                         let p = &self.tx_buf[off..off + len];
                         match to {
