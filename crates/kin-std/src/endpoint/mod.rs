@@ -630,6 +630,31 @@ fn wait_on<S, R>(
     }
 }
 
+/// Which of a connection's waiters to wake ([`ConnShared::notify_unlocked`]).
+#[derive(Clone, Copy)]
+pub(crate) struct Wake {
+    other: bool,
+    data: bool,
+}
+
+impl Wake {
+    /// Every waiter there is.
+    pub(crate) fn all(st: &ConnState) -> Wake {
+        Wake {
+            other: st.waiters > 0,
+            data: st.data_waiters > 0,
+        }
+    }
+
+    /// Only stream readers and writers.
+    pub(crate) fn data(st: &ConnState) -> Wake {
+        Wake {
+            other: false,
+            data: st.data_waiters > 0,
+        }
+    }
+}
+
 /// How often [`Connection::open_stream`] retries while no stream slot is free, at most.
 const OPEN_RETRY: Duration = Duration::from_millis(5);
 
@@ -857,6 +882,7 @@ pub(crate) struct ConnState {
     messages_expired: u64,
     messages_failed: u64,
     waiters: usize,
+    data_waiters: usize,
 }
 
 #[derive(Debug)]
@@ -868,7 +894,12 @@ pub(crate) struct ConnShared {
     /// `Connection` and `Stream` handles alive.
     handles: AtomicUsize,
     state: Mutex<ConnState>,
+    /// Waiters for anything but stream data ([`Self::wait`]).
     cond: Condvar,
+    /// Waiters for stream data or send room ([`Self::wait_data`]), kept apart so the shard's
+    /// per-batch wake-ups for stream data don't also wake threads waiting for new streams,
+    /// messages or datagrams on the same connection.
+    data_cond: Condvar,
     ready: Readiness,
 }
 
@@ -882,6 +913,7 @@ impl ConnShared {
             handles: AtomicUsize::new(0),
             state: Mutex::new(ConnState::default()),
             cond: Condvar::new(),
+            data_cond: Condvar::new(),
             ready: Readiness::default(),
         })
     }
@@ -899,16 +931,17 @@ impl ConnShared {
 
     /// Wakes waiters (if any) and the poll fd. Call with the state lock held or just after.
     fn notify(&self, st: &ConnState) {
-        if st.waiters > 0 {
-            self.cond.notify_all();
-        }
-        self.ready.notify();
+        self.notify_unlocked(Wake::all(st));
     }
 
-    /// Like [`Self::notify`] after the lock was released (`waiters` read under it).
-    fn notify_unlocked(&self, waiters: bool) {
-        if waiters {
+    /// Like [`Self::notify`] after the lock was released, waking the waiters `w` names (read
+    /// under the lock with [`Wake::all`] or [`Wake::data`]).
+    fn notify_unlocked(&self, w: Wake) {
+        if w.other {
             self.cond.notify_all();
+        }
+        if w.data {
+            self.data_cond.notify_all();
         }
         self.ready.notify();
     }
@@ -933,6 +966,24 @@ impl ConnShared {
             &self.state,
             &self.cond,
             |s| &mut s.waiters,
+            deadline,
+            nonblocking,
+            f,
+        )
+    }
+
+    /// [`Self::wait`] for a stream read or write: woken by stream data changes, and by
+    /// everything [`Self::notify`] reports (such as a close).
+    fn wait_data<R>(
+        &self,
+        deadline: Option<StdInstant>,
+        nonblocking: bool,
+        f: impl FnMut(&mut ConnState) -> Option<io::Result<R>>,
+    ) -> io::Result<R> {
+        wait_on(
+            &self.state,
+            &self.data_cond,
+            |s| &mut s.data_waiters,
             deadline,
             nonblocking,
             f,
@@ -2484,7 +2535,7 @@ impl Stream {
         }
         let mut n = self
             .c
-            .wait(deadline(self.read_timeout), self.nonblocking, |st| {
+            .wait_data(deadline(self.read_timeout), self.nonblocking, |st| {
                 self.pop_slice(st, buf)
             })?;
         while n > 0 && n < buf.len() {
@@ -2536,7 +2587,7 @@ impl Stream {
         }
         let mut n = self
             .c
-            .wait(deadline(self.write_timeout), self.nonblocking, |st| {
+            .wait_data(deadline(self.write_timeout), self.nonblocking, |st| {
                 self.push_slice(st, buf)
             })?;
         while n < buf.len() {
@@ -2553,7 +2604,7 @@ impl Stream {
     fn flush_inner(&self) -> io::Result<()> {
         let id = self.id;
         self.c
-            .wait(deadline(self.write_timeout), self.nonblocking, |st| {
+            .wait_data(deadline(self.write_timeout), self.nonblocking, |st| {
                 if let Some(r) = st.closed {
                     return Some(Err(closed_err(r)));
                 }

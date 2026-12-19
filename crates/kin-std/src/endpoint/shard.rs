@@ -298,6 +298,9 @@ fn handle_event(
                     let mut st = c.lock();
                     st.streams.entry(sid).or_insert_with(StreamState::default);
                     st.incoming.push_back(sid);
+                    // `service` below only wakes stream readers for the data; this wakes
+                    // `accept_stream`.
+                    c.notify(&st);
                 }
                 service_and_track(d, sh, c);
             }
@@ -354,7 +357,9 @@ fn service(d: &mut Driver<'_>, scratch: &mut [u8], c: &Arc<ConnShared>) -> bool 
         return false;
     }
     let mut retry = false;
+    // Stream data changes wake only stream readers and writers; anything else wakes all.
     let mut changed = false;
+    let mut changed_data = false;
     let mut done = Vec::new();
     for (&sid, s) in &mut st.streams {
         // Send side.
@@ -369,19 +374,19 @@ fn service(d: &mut Driver<'_>, scratch: &mut [u8], c: &Arc<ConnShared>) -> bool 
                 Err(e) => {
                     s.error = Some(stream_error(e));
                     s.send.clear();
-                    changed = true;
+                    changed_data = true;
                 }
             }
         }
         if s.send.len() < before && s.send.len() <= SEND_CAP / 2 {
-            changed = true;
+            changed_data = true;
         }
         if s.send.is_empty() && s.fin_requested && !s.fin_sent && s.error.is_none() {
             match d.node.stream_finish(id, sid) {
                 Ok(()) => s.fin_sent = true,
                 Err(e) => s.error = Some(stream_error(e)),
             }
-            changed = true;
+            changed_data = true;
         }
         // Receive side.
         while !s.recv_fin && s.error.is_none() {
@@ -412,14 +417,14 @@ fn service(d: &mut Driver<'_>, scratch: &mut [u8], c: &Arc<ConnShared>) -> bool 
                 s.recv.clear();
             }
             if n > 0 || fin {
-                changed = true;
+                changed_data = true;
             }
             if fin {
                 s.recv_fin = true;
             }
             if let Some(e) = err {
                 s.error = Some(stream_error(e));
-                changed = true;
+                changed_data = true;
             }
             if n == 0 {
                 break;
@@ -433,6 +438,8 @@ fn service(d: &mut Driver<'_>, scratch: &mut [u8], c: &Arc<ConnShared>) -> bool 
             }
         }
     }
+    // A removed stream frees a slot `open_stream` may be waiting for.
+    changed |= !done.is_empty();
     for sid in done {
         st.streams.remove(&sid);
     }
@@ -520,11 +527,15 @@ fn service(d: &mut Driver<'_>, scratch: &mut [u8], c: &Arc<ConnShared>) -> bool 
     if retry {
         st.scheduled = true;
     }
-    if changed {
+    if changed || changed_data {
         // Wake after unlocking, so woken threads don't block on the mutex right away.
-        let waiters = st.waiters > 0;
+        let w = if changed {
+            super::Wake::all(st)
+        } else {
+            super::Wake::data(st)
+        };
         drop(guard);
-        c.notify_unlocked(waiters);
+        c.notify_unlocked(w);
     }
     retry
 }
