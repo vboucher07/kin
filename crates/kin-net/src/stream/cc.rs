@@ -15,11 +15,13 @@
 //! losing the time. The old millisecond pacer released up to 1 ms (≈ 85 packets) at once.
 //!
 //! On fast links a packet may also go out up to one **send quantum** early: 250 µs at the
-//! pacing rate, within [1, 10] packets, minus the packet itself (`Pacer::ahead_ns`). Packet by packet,
-//! a paced sender at 1 Gbit/s and its receiver each woke ~500 000 times per GB (one or two
-//! packets a wake), which cost 10 CPU-seconds per GB on the bench against 3.5 unpaced. In
-//! quanta, packets leave in groups: one GSO send, and one GRO receive where the path keeps
-//! them together. The long-run rate is unchanged; below ~43 Mbit/s the quantum is one packet.
+//! pacing rate within [1, 10] packets below 320 Mbit/s (or on jittery/reordering paths), and up
+//! to 1 ms within [1, 46] packets on calm high-rate paths (fitting in one 64 KiB UDP GSO
+//! datagram), minus the packet itself (`Pacer::ahead_ns`). Packet by packet, a paced sender at
+//! 1 Gbit/s and its receiver each woke ~500 000 times per GB (one or two packets a wake), which
+//! cost 10 CPU-seconds per GB on the bench against 3.5 unpaced. In quanta, packets leave in
+//! groups: one GSO send, and one GRO receive where the path keeps them together. The long-run
+//! rate is unchanged; below ~43 Mbit/s the quantum is one packet.
 //!
 //! `t_ns` counts nanoseconds since the clock's epoch so the per-packet interval is exact
 //! (a `u64` of ns lasts 584 years of uptime).
@@ -115,13 +117,23 @@ impl Controller {
     }
 }
 
-/// Most packets in one send quantum ([`Pacer::ahead_ns`]).
+/// Most packets in one send quantum below [`QUANTUM_HIGH_RATE`] ([`Pacer::ahead_ns`]).
 const QUANTUM_MAX: u64 = 10;
-/// A send quantum's length at the pacing rate. Linux sizes TCP's offload bursts at 1 ms; ours
-/// is shorter because a group lost together (one GSO packet dropped whole, as netem does, or a
-/// burst of Wi-Fi loss) looks like a loss spike to BBR. At 1 Gbit/s 250 µs is already the
-/// 10-packet cap; at 100 Mbit/s it is 2 packets.
+/// A send quantum's length at the pacing rate below [`QUANTUM_HIGH_RATE`]. Ours is shorter than
+/// Linux TCP's 1 ms offload burst because a group lost together (one GSO packet dropped whole, as
+/// netem does, or a burst of Wi-Fi loss) looks like a loss spike to BBR. At 100 Mbit/s it is 2
+/// packets.
 const QUANTUM_US: u64 = 250;
+/// Pacing rate (bytes/s) above which calm paths grow send quanta toward Linux TCP's 1 ms offload
+/// bursts: 40 MB/s (320 Mbit/s), well above 100 Mbit/s WAN/Wi-Fi links even in BBR Startup (2.77×).
+const QUANTUM_HIGH_RATE: u64 = 40_000_000;
+/// Send quantum length on calm high-rate paths (`rate >= QUANTUM_HIGH_RATE`), matching Linux TCP
+/// and BBR's `send_quantum` (1 ms). Also used as the per-packet flight-time jitter ceiling below
+/// which a high-rate path counts as calm.
+pub(crate) const QUANTUM_HIGH_US: u64 = 1_000;
+/// Most packets in one high-rate send quantum: 46 packets (~63 KiB on the wire, one 64 KiB UDP
+/// GSO datagram and within BBR's 48-packet `send_quantum`).
+const QUANTUM_HIGH_MAX: u64 = 46;
 
 /// Per-packet pacer (see the module docs).
 #[derive(Debug, Clone, Copy)]
@@ -146,24 +158,31 @@ impl Pacer {
         (u128::from(bytes) * 1_000_000_000 / u128::from(rate)).min(u128::from(u64::MAX)) as u64
     }
 
-    /// How early a packet may go out, in ns: a send quantum of `QUANTUM_US` at the pacing
-    /// rate, within [1, `QUANTUM_MAX`] packets, minus the packet itself. Packets then leave in
-    /// groups (one GSO send, and one GRO receive where the path keeps them together) instead of
-    /// one wake-up per packet. Links under ~43 Mbit/s (where the quantum is one packet) are
-    /// paced packet by packet as before.
-    fn ahead_ns(rate: u64, mps: u64) -> u64 {
-        let quantum = (rate.saturating_mul(QUANTUM_US) / 1_000_000).clamp(mps, QUANTUM_MAX * mps);
+    /// How early a packet may go out, in ns: a send quantum at the pacing rate, minus the packet
+    /// itself. Below [`QUANTUM_HIGH_RATE`] (320 Mbit/s) — or whenever `large` is false (high
+    /// jitter or reordering) — it is `QUANTUM_US` (250 µs) within [1, `QUANTUM_MAX`] packets;
+    /// on calm high-rate paths it is `QUANTUM_HIGH_US` (1 ms) within [1, `QUANTUM_HIGH_MAX`]
+    /// packets so 1 Gbit/s+ links fill one 64 KiB GSO datagram per wake.
+    /// Links under ~43 Mbit/s (where the quantum is one packet) are paced packet by packet.
+    fn ahead_ns(rate: u64, mps: u64, large: bool) -> u64 {
+        let (us, max) = if large && rate >= QUANTUM_HIGH_RATE {
+            (QUANTUM_HIGH_US, QUANTUM_HIGH_MAX)
+        } else {
+            (QUANTUM_US, QUANTUM_MAX)
+        };
+        let quantum = (rate.saturating_mul(us) / 1_000_000).clamp(mps, max * mps);
         Self::ns_for(quantum - mps, rate)
     }
 
-    /// May a packet go out at `now`? A rate of 0 means unpaced.
-    pub(crate) fn can_send(&self, now: Instant, rate: u64, mps: u64) -> bool {
+    /// May a packet go out at `now`? A rate of 0 means unpaced. `large` allows 1 ms quanta above
+    /// [`QUANTUM_HIGH_RATE`] (set only when the path is calm: no reordering, low flight jitter).
+    pub(crate) fn can_send(&self, now: Instant, rate: u64, mps: u64, large: bool) -> bool {
         rate == 0
             || self.t_ns
                 <= now
                     .as_us()
                     .saturating_mul(1000)
-                    .saturating_add(Self::ahead_ns(rate, mps))
+                    .saturating_add(Self::ahead_ns(rate, mps, large))
     }
 
     /// An ack-eliciting packet of `bytes` went out at `now`.
@@ -197,11 +216,11 @@ mod tests {
     const GBIT: u64 = 125_000_000; // bytes/s
 
     /// Sends greedily at every µs from `from` to `to`; returns the packets sent.
-    fn drive(p: &mut Pacer, from: u64, to: u64, rate: u64) -> u64 {
+    fn drive(p: &mut Pacer, from: u64, to: u64, rate: u64, large: bool) -> u64 {
         let mut n = 0;
         for us in from..to {
             let now = Instant::from_us(us);
-            while p.can_send(now, rate, MPS) {
+            while p.can_send(now, rate, MPS, large) {
                 p.on_sent(now, MPS, rate, MPS, 125);
                 n += 1;
             }
@@ -214,15 +233,26 @@ mod tests {
         let mut p = Pacer::new();
         let now = Instant::from_ms(10);
         let mut burst = 0;
-        while p.can_send(now, GBIT, MPS) {
+        while p.can_send(now, GBIT, MPS, true) {
             p.on_sent(now, MPS, GBIT, MPS, 125);
             burst += 1;
         }
         // 125 µs at 1 Gbit/s = 15 625 B ≈ 11.6 packets, +1 for the packet that starts at
-        // t_ns = now, +9 sent early (a 10-packet quantum).
+        // t_ns = now, +45 sent early (a 46-packet high-rate quantum).
+        assert_eq!(burst, 57);
+        // The next wake is when the 57 packets have drained from the 125 µs burst floor:
+        // 57 × 10.8 µs − 125 µs ≈ 491 µs later.
+        let t = p.next_time(GBIT).unwrap();
+        assert!((489..=493).contains(&t.since_us(now)), "{t:?}");
+
+        // Without `large` (jittery/reordering path), 1 Gbit/s stays on the 10-packet quantum.
+        let mut p = Pacer::new();
+        let mut burst = 0;
+        while p.can_send(now, GBIT, MPS, false) {
+            p.on_sent(now, MPS, GBIT, MPS, 125);
+            burst += 1;
+        }
         assert_eq!(burst, 21);
-        // The next wake is when the 21 packets have drained from the 125 µs burst floor:
-        // 21 × 10.8 µs − 125 µs ≈ 102 µs later.
         let t = p.next_time(GBIT).unwrap();
         assert!((100..=103).contains(&t.since_us(now)), "{t:?}");
     }
@@ -230,13 +260,13 @@ mod tests {
     #[test]
     fn fast_links_send_in_groups_slow_links_one_by_one() {
         // A sender that wakes exactly when `next_time` says: count packets per wake.
-        fn groups(rate: u64) -> (u64, u64) {
+        fn groups(rate: u64, large: bool) -> (u64, u64) {
             let mut p = Pacer::new();
             let mut now = Instant::from_ms(10);
             let (mut wakes, mut sent) = (0, 0);
             while sent < 2000 {
                 wakes += 1;
-                while p.can_send(now, rate, MPS) {
+                while p.can_send(now, rate, MPS, large) {
                     p.on_sent(now, MPS, rate, MPS, 125);
                     sent += 1;
                 }
@@ -244,30 +274,43 @@ mod tests {
             }
             (wakes, sent)
         }
-        let (w, n) = groups(GBIT);
-        assert!(n / w >= 9, "1 Gbit/s: {n} packets in {w} wakes");
+        // Calm 1 Gbit/s uses the high-rate quantum (~46 packets per wake).
+        let (w, n) = groups(GBIT, true);
+        assert!(n / w >= 40, "calm 1 Gbit/s: {n} packets in {w} wakes");
+        // Jittery 1 Gbit/s stays on the 10-packet quantum (~10 packets per wake).
+        let (w, n) = groups(GBIT, false);
+        assert!(
+            (9..=12).contains(&(n / w)),
+            "jittery 1 Gbit/s: {n} packets in {w} wakes"
+        );
+        // 100 Mbit/s stays on the 250 µs quantum (~2 packets per wake, no large bursts on WAN/Wi-Fi).
+        let (w, n) = groups(12_500_000, true);
+        assert!(
+            (2..=4).contains(&(n / w)),
+            "100 Mbit/s: {n} packets in {w} wakes"
+        );
         // 1 Mbit/s: 1 ms is 125 B, under one packet, so one packet a wake as before.
-        let (w, n) = groups(125_000);
+        let (w, n) = groups(125_000, true);
         assert!(w >= n - 3, "1 Mbit/s: {n} packets in {w} wakes");
     }
 
     #[test]
     fn long_run_rate_is_exact() {
         let mut p = Pacer::new();
-        // 100 ms at 1 Gbit/s = 12.5 MB ≈ 9259 packets, plus the initial burst.
-        let n = drive(&mut p, 0, 100_000, GBIT);
+        // 100 ms at 1 Gbit/s = 12.5 MB ≈ 9259 packets, plus the initial burst + quantum.
+        let n = drive(&mut p, 0, 100_000, GBIT, true);
         let expect = 100_000 * GBIT / 1_000_000 / MPS;
-        assert!((expect..=expect + 13).contains(&n), "{n} vs {expect}");
+        assert!((expect..=expect + 50).contains(&n), "{n} vs {expect}");
     }
 
     #[test]
     fn late_wakeup_catches_up_within_the_burst() {
         let mut p = Pacer::new();
-        drive(&mut p, 0, 1000, GBIT);
+        drive(&mut p, 0, 1000, GBIT, true);
         // Wake 60 µs late: the ~5.5 missed packets go out at once, but no more than the burst.
         let now = Instant::from_us(1060);
         let mut n = 0;
-        while p.can_send(now, GBIT, MPS) {
+        while p.can_send(now, GBIT, MPS, true) {
             p.on_sent(now, MPS, GBIT, MPS, 125);
             n += 1;
         }
@@ -280,12 +323,12 @@ mod tests {
         let now = Instant::from_ms(10_000);
         let rate = 10_000; // 80 kbit/s: 125 µs is ~1 byte, so the 2-packet floor applies
         let mut n = 0;
-        while p.can_send(now, rate, MPS) {
+        while p.can_send(now, rate, MPS, true) {
             p.on_sent(now, MPS, rate, MPS, 125);
             n += 1;
         }
         assert_eq!(n, 3);
-        assert!(Pacer::new().can_send(now, 0, MPS));
+        assert!(Pacer::new().can_send(now, 0, MPS, true));
         assert_eq!(p.next_time(0), None);
     }
 }

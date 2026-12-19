@@ -125,9 +125,10 @@ const PEER_CAPACITY: usize = 1024;
 pub const TX_BATCH: usize = 64;
 
 /// A UDP batch of at least this many packets goes to the interface's sender thread
-/// ([`TxPipe`]), so the kernel's send work overlaps the node's next batch.
-/// Smaller batches are sent inline (no hand-off latency), unless
-/// earlier ones are still with the thread, which keeps the order.
+/// ([`TxPipe`]) when more batches immediately follow, so the kernel's send work overlaps the
+/// node's next batch. A lone final batch (e.g. one paced send quantum before sleeping) is sent
+/// inline to avoid waking another thread for zero overlap, unless earlier batches are still
+/// with the thread (preserving order).
 const PIPE_MIN: usize = 16;
 /// Batches with a sender thread at most (the driver waits for one back beyond this).
 const PIPE_DEPTH: usize = 3;
@@ -1448,7 +1449,7 @@ impl<'a> Driver<'a> {
                     used += slot;
                 }
             }
-            self.send_collected();
+            self.send_collected(!done);
             if done {
                 return Ok(());
             }
@@ -1555,8 +1556,9 @@ impl<'a> Driver<'a> {
     }
 
     /// Sends `tx_meta` (all of it: a failing transmit is counted and skipped), one
-    /// `send_batch` series per UDP interface.
-    fn send_collected(&mut self) {
+    /// `send_batch` series per UDP interface. `more` is true when another batch follows
+    /// immediately, so handing off to [`TxPipe`] overlaps sealing and `send_batch` with it.
+    fn send_collected(&mut self, more: bool) {
         if self.tx_meta.is_empty() {
             return;
         }
@@ -1574,7 +1576,8 @@ impl<'a> Driver<'a> {
                     .filter(mine)
                     .filter(|m| matches!(m.1, To::Addr(_)))
                     .count();
-                n > 0 && (n >= PIPE_MIN || self.pipes[i].as_mut().is_some_and(TxPipe::busy))
+                n > 0
+                    && ((more && n >= PIPE_MIN) || self.pipes[i].as_mut().is_some_and(TxPipe::busy))
             };
             if to_pipe
                 && self.pipes[i].is_none()
@@ -1780,7 +1783,7 @@ impl<'a> Driver<'a> {
             }
             if relay {
                 if used + slot > self.tx_buf.len() {
-                    self.send_collected();
+                    self.send_collected(true);
                     self.tx_meta.clear();
                     used = 0;
                 }
@@ -1805,7 +1808,7 @@ impl<'a> Driver<'a> {
             self.node.handle_packet(now, iface, peer, data);
         }
         if !self.tx_meta.is_empty() {
-            self.send_collected();
+            self.send_collected(false);
             self.tx_meta.clear();
         }
         self.stats.packets_received += b.pkts.len() as u64;
