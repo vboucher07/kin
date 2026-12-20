@@ -164,10 +164,48 @@ fn control_body_subscribe() {
     control_body::<{ crate::graph::control::SUBSCRIBE }, 4>();
 }
 
-/// SUBSCRIBED, 0–4 bytes, the delivery settings stubbed.
+#[allow(dead_code)]
+fn any_key32(_: &[u8]) -> Result<&'static [u8; 32], Error> {
+    if kani::any() {
+        Ok(&[0; 32])
+    } else {
+        Err(Error::Invalid)
+    }
+}
+
+#[allow(dead_code)]
+fn any_hash16(_: &[u8]) -> Result<&'static [u8; 16], Error> {
+    if kani::any() {
+        Ok(&[0; 16])
+    } else {
+        Err(Error::Invalid)
+    }
+}
+
+/// The fixed-length fields of SUBSCRIBED and TOPIC_KEY: any 0–33 bytes, accepted exactly when
+/// the length is right, and then they are those bytes.
+#[kani::proof]
+#[kani::unwind(35)]
+fn control_fixed_fields() {
+    let buf: [u8; 33] = kani::any();
+    let n: usize = kani::any();
+    kani::assume(n <= buf.len());
+    match crate::graph::control::key32(&buf[..n]) {
+        Ok(k) => assert!(n == 32 && k[..] == buf[..32]),
+        Err(_) => assert!(n != 32),
+    }
+    match crate::graph::control::hash16(&buf[..n]) {
+        Ok(h) => assert!(n == 16 && h[..] == buf[..16]),
+        Err(_) => assert!(n != 16),
+    }
+}
+
+/// SUBSCRIBED, 0–4 bytes, the delivery settings and fixed-length fields stubbed.
 #[kani::proof]
 #[kani::unwind(7)]
 #[kani::stub(crate::graph::catalog::Delivery::parse, any_delivery)]
+#[kani::stub(crate::graph::control::key32, any_key32)]
+#[kani::stub(crate::graph::control::hash16, any_hash16)]
 #[kani::stub(crate::wire::varint::decode, any_varint)]
 fn control_body_subscribed() {
     control_body::<{ crate::graph::control::SUBSCRIBED }, 4>();
@@ -187,6 +225,14 @@ fn control_body_unsubscribe() {
 #[kani::stub(crate::wire::varint::decode, any_varint)]
 fn control_body_refused() {
     control_body::<{ crate::graph::control::REFUSED }, 4>();
+}
+
+/// TOPIC_KEY, 0–4 bytes.
+#[kani::proof]
+#[kani::unwind(7)]
+#[kani::stub(crate::wire::varint::decode, any_varint)]
+fn control_body_topic_key() {
+    control_body::<{ crate::graph::control::TOPIC_KEY }, 4>();
 }
 
 #[allow(dead_code)]
@@ -311,5 +357,26 @@ fn value_head_any() {
         assert!(value.len() + 10 <= n);
         let head = n - value.len();
         assert!(value == &buf[head..n]);
+    }
+}
+
+/// Any 0–28 bytes as a sealed value (signed or not): the parser never panics, and when it
+/// parses, the ciphertext, tag and signature are the bytes after the head, in order.
+#[kani::proof]
+#[kani::unwind(30)]
+#[kani::stub(crate::wire::varint::decode, any_varint)]
+fn sealed_any() {
+    let buf: [u8; 28] = kani::any();
+    let n: usize = kani::any();
+    kani::assume(n <= buf.len());
+    let signed: bool = kani::any();
+    if let Ok(s) = crate::graph::sealed::parse(&buf[..n], signed) {
+        let sig = if signed { 64 } else { 0 };
+        assert!(s.signed.len() + sig == n);
+        assert!(s.ciphertext.len() >= 8);
+        let ct_end = s.signed.len() - 16;
+        assert!(s.ciphertext.len() <= ct_end);
+        assert!(s.tag[..] == buf[ct_end..ct_end + 16]);
+        assert!(signed == s.signature.is_some());
     }
 }

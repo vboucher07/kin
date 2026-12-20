@@ -417,4 +417,18 @@ check("catalog.example.app_data", b"\x01" + cat_hash)
 body = field(1, cat_hash)
 check("control.catalog_changed", bytes([8]) + varint(len(body)) + body)
 
+
+# ---- Sealed values (graph.md §8.2) --------------------------------------------------------------
+
+joint_value = struct.pack("<q", 1765400000000000000) + seq([bytes([c]) for c in b"joint3"]) + struct.pack(
+    "<fff", 1.5, -0.25, 0.0
+)
+node, topic_key, topic_id, epoch, value_seq = b"\x11" * 16, b"\x22" * 32, 1, 2, 300
+ad = node + JOINT_HASH + struct.pack("<QQ", topic_id, epoch)
+sealed = varint(topic_id) + varint(epoch) + varint(value_seq) + seal(
+    topic_key, value_seq, ad, struct.pack("<q", 1765400000000000000) + joint_value
+)
+check("sealed.example", sealed)
+check("sealed.example.signed", sealed + ed25519_sign(b"\x33" * 32, sealed))
+
 print(f"{checked} vectors recomputed from the spec")

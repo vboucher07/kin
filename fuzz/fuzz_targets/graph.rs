@@ -1,6 +1,6 @@
 //! Graph types, catalogs and control messages: schema text (catalogs carry schemas, graph.md
 //! §4), values decoded by schema and by the codec generated code uses, catalogs and the control
-//! stream's messages (§6). Parsers must return an error, never panic; a value decoded once
+//! stream's messages (§6), and sealed values (§8.2). Parsers must return an error, never panic; a value decoded once
 //! encodes to bytes that decode and encode to themselves, and a catalog read back from a
 //! rewrite of its entries has the same entries.
 #![no_main]
@@ -10,7 +10,7 @@ use std::sync::OnceLock;
 use kin_apps::types::Schema;
 use kin_net::graph::catalog::{self, Catalog, CatalogWriter, Entry};
 use kin_net::graph::codec::{Bytes, Field, Reader, Seq, Str};
-use kin_net::graph::control;
+use kin_net::graph::{control, sealed};
 use libfuzzer_sys::fuzz_target;
 
 const SCHEMA: &str = "\
@@ -86,6 +86,21 @@ fuzz_target!(|data: &[u8]| {
     while let Ok(Some((_, used))) = control::parse(rest) {
         assert!(used > 0 && used <= rest.len());
         rest = &rest[used..];
+    }
+
+    // A sealed value, signed or not: the parts cover the bytes exactly, and opening with any
+    // key fails cleanly.
+    for signed in [false, true] {
+        if let Ok(s) = sealed::parse(data, signed) {
+            let sig = if signed { sealed::SIG_LEN } else { 0 };
+            assert_eq!(s.signed.len() + sig, data.len());
+            assert!(s.signed.ends_with(s.tag) && s.ciphertext.len() >= 8);
+            let mut out = vec![0u8; s.ciphertext.len()];
+            assert!(
+                s.open(&[0; 16], &[0; 16], &[0; 32], None, &mut out)
+                    .is_err()
+            );
+        }
     }
 
     // The generated-code codec on the same bytes.
