@@ -254,7 +254,7 @@ fields, except for `CATALOG`, whose body is the catalog itself. A message of an 
 | 1 `CATALOG_GET` | peer → node | empty |
 | 2 `CATALOG` | node → peer | the catalog (§4) |
 | 3 `SUBSCRIBE` | peer → node | `topic_id` (1), `request` (2, §7), `token` (3, §12), `from_seq` (4, optional) |
-| 4 `SUBSCRIBED` | node → peer | `topic_id` (1), `granted` (2, §7), `topic_key` (3, §8, if sealed) |
+| 4 `SUBSCRIBED` | node → peer | `topic_id` (1), `granted` (2, §7), `topic_key` (3) and `epoch` (4) if sealed, `signer` (5) if `seal` 2, `type_hash` (6) (§8.2) |
 | 5 `UNSUBSCRIBE` | peer → node | `topic_id` (1) |
 | 6 `REFUSED` | node → peer | `topic_id` or `service_id` (1), `reason` (2, varint: 1 unknown, 2 not allowed, 3 delivery settings not met, 4 too many subscribers, 5 fell behind) |
 | 7 `TOPIC_KEY` | node → peer | `topic_id` (1), `epoch` (2), `key` (3): a new topic key (§8) |
@@ -332,14 +332,25 @@ For many subscribers, a topic's catalog entry can set `seal` to 1. The publisher
 once, under a **topic key**, and the same ciphertext goes to everyone:
 
 ```text
-sealed = topic_id:varint ‖ epoch:varint ‖ seq:varint ‖ AEAD(key = topic_key[epoch],
-         nonce = n(seq), ad = catalog_hash ‖ topic_id ‖ epoch, stamp:i64 LE ‖ value)
+sealed = topic_id:varint ‖ epoch:varint ‖ seq:varint
+       ‖ ChaCha20-Poly1305(key = topic_key[epoch], nonce = n(seq),
+                           ad = node ‖ type_hash ‖ topic_id:u64 LE ‖ epoch:u64 LE,
+                           stamp:i64 LE ‖ value) ‖ tag:16
+       [‖ signature:64]   (seal 2)
 ```
 
-- The AEAD and the nonce construction are the session's (README.md §2).
-- Topic keys are 32 random bytes. A node sends the current one in `SUBSCRIBED` and new ones in `TOPIC_KEY`,
-  always inside a session.
-- A new epoch starts when a subscriber's permission ends (§12), and at least every 2^32 values.
+- `n(seq)` is the session's nonce construction (README.md §2): `0x00000000 ‖ seq:u64 LE`.
+- The AEAD is always ChaCha20-Poly1305, whatever each subscriber's session uses: one ciphertext goes to
+  every subscriber, and every microcontroller has ChaCha20-Poly1305.
+- `node` is the 16-byte address of the publishing node's `kin.graph` destination and `type_hash` the topic's
+  type (§3). They bind a value to its node and type and, unlike the catalog hash, don't change when other
+  entries of the catalog do, so stored and in-flight values stay valid.
+- Topic keys are 32 random bytes. A node sends the current key and its epoch in `SUBSCRIBED` and new ones in
+  `TOPIC_KEY`, always inside a session. A subscriber keeps the last few epochs' keys, and holds a value of a
+  newer epoch for a short time while its key is on the way.
+- A new epoch starts when a subscriber's permission ends (§12), and at least every 2^32 values. `seq` never
+  repeats within a topic, so a (key, nonce) pair seals one value only. History sent to a new subscriber is
+  sealed again under the current key, with the value's own `seq` and `stamp`.
 
 Sealed values let three things deliver one ciphertext to many readers:
 
@@ -352,9 +363,9 @@ Sealed values let three things deliver one ciphertext to many readers:
 
 **Who can forge.** Every holder of a topic key can produce sealed values that other subscribers accept. For
 that reason sealing is set per topic by the publisher, off by default. A topic whose values must come from the
-publisher alone sets `seal` to 2. Each sealed value then also carries an Ed25519 signature by the publisher's
-key over the sealed bytes. That costs about one signature per value, which suits slow topics (commands,
-configuration) and not 1 kHz streams.
+publisher alone sets `seal` to 2. Each sealed value then also carries an Ed25519 signature over all the
+bytes before it, by the node's signing key, which the node sends in `SUBSCRIBED` (`signer`). That costs about
+one signature per value, which suits slow topics (commands, configuration) and not 1 kHz streams.
 
 ### 8.3 Repeaters
 

@@ -109,15 +109,21 @@ fn bad_catalogs_are_refused() {
 
 /// A catalog of topics with their offers: `(name, offer)`, IDs from 0.
 fn offering(topics: &[(&str, Delivery)]) -> Vec<u8> {
+    let sealed: Vec<_> = topics.iter().map(|(n, o)| (*n, *o, 0)).collect();
+    offering_sealed(&sealed)
+}
+
+/// The same with each topic's `seal`.
+fn offering_sealed(topics: &[(&str, Delivery, u8)]) -> Vec<u8> {
     let mut buf = [0u8; 1024];
     let mut w = CatalogWriter::new(&mut buf);
-    for (i, (name, offer)) in topics.iter().enumerate() {
+    for (i, (name, offer, seal)) in topics.iter().enumerate() {
         w.topic(&Topic {
             name,
             topic_id: i as u64,
             type_hash: [i as u8; 16],
             offer: *offer,
-            seal: 0,
+            seal: *seal,
         })
         .unwrap();
     }
@@ -142,9 +148,13 @@ const LATEST: Delivery = Delivery {
 
 /// A node serving `topics` and a client session to it.
 fn pubsub(seed: u8, topics: &[(&str, Delivery)]) -> (GraphNode, GraphClient, Endpoint, Endpoint) {
+    serve(seed, offering(topics))
+}
+
+fn serve(seed: u8, catalog: Vec<u8>) -> (GraphNode, GraphClient, Endpoint, Endpoint) {
     let client = bind(seed, Vec::new());
     let server = bind(seed + 1, vec![lo(&client)]);
-    let node = GraphNode::new(&server, offering(topics)).unwrap();
+    let node = GraphNode::new(&server, catalog).unwrap();
     let serving = node.clone();
     thread::spawn(move || serving.run());
     client.wait_announce(&node.address(), T).unwrap();
@@ -293,4 +303,52 @@ fn a_subscriber_too_far_behind_is_dropped() {
         }
         assert!(std::time::Instant::now() < deadline, "no REFUSED");
     }
+}
+
+/// A sealed topic: history and values arrive in order and intact, sealed under the topic key,
+/// and keep arriving across new epochs (whether a value or its epoch's key comes first).
+#[test]
+fn sealed_values_across_epochs() {
+    let (node, mut c, _ce, _se) = serve(50, offering_sealed(&[("a/x", EVERY, 1)]));
+    let x = node.publisher(0).unwrap();
+    for i in 0..3u32 {
+        x.publish(&i.to_le_bytes()).unwrap();
+    }
+    let req = Delivery {
+        history: Some(3),
+        ..Delivery::default()
+    };
+    c.subscribe(0, &req, T).unwrap();
+    let mut want = Vec::new();
+    for i in 0..3u32 {
+        want.push((0, u64::from(i), i.to_le_bytes().to_vec()));
+    }
+    for i in 3..600u32 {
+        if i % 150 == 0 {
+            x.new_epoch().unwrap();
+        }
+        x.publish(&i.to_le_bytes()).unwrap();
+        want.push((0, u64::from(i), i.to_le_bytes().to_vec()));
+    }
+    assert_eq!(recv_n(&mut c, 600), want);
+    assert_eq!(c.refused_values(), 0);
+    // A topic that isn't sealed has no epochs.
+    let (plain, _c2, _ce2, _se2) = pubsub(52, &[("a/y", EVERY)]);
+    assert!(plain.publisher(0).unwrap().new_epoch().is_err());
+}
+
+/// `seal` 2: values carry the node's signature, and the subscriber checks it.
+#[test]
+fn signed_sealed_values() {
+    let (node, mut c, _ce, _se) = serve(54, offering_sealed(&[("a/cmd", LATEST, 2)]));
+    let x = node.publisher(0).unwrap();
+    c.subscribe(0, &Delivery::default(), T).unwrap();
+    x.publish(b"go").unwrap();
+    let v = c.recv(T).unwrap().expect("no value");
+    assert_eq!((v.seq, v.data.as_slice()), (0, &b"go"[..]));
+    x.new_epoch().unwrap();
+    x.publish(b"stop").unwrap();
+    let v = c.recv(T).unwrap().expect("no value");
+    assert_eq!((v.seq, v.data.as_slice()), (1, &b"stop"[..]));
+    assert_eq!(c.refused_values(), 0);
 }

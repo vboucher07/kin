@@ -104,6 +104,27 @@ A plain `ping` between the same two machines takes at least 116 µs. The CPU tim
 process did, sending and receiving included, so at 100 Hz the fixed cost of the threads waiting between
 values weighs more.
 
+## Sealed topics
+
+By default the node sends each value to each subscriber on its own session. A topic whose catalog entry
+sets `seal` to 1 is **sealed** instead: the node encrypts each value once, under a topic key it hands to each
+subscriber inside the session, and every subscriber gets the same bytes. That is what lets one value go
+out once on a broadcast link, or be kept by a repeater that can't read it (both still to come, #132).
+
+Every holder of a topic key could also seal values the other subscribers would accept. A topic whose values
+must come from the node alone sets `seal` to 2: each value is then also signed by the node, and subscribers
+check the signature. A signature costs far more than the encryption, so this suits commands and
+configuration rather than fast sensor streams.
+
+```rust
+// After a subscriber's permission ends, so it can't read later values:
+let epoch = publisher.new_epoch()?;
+```
+
+`new_epoch` gives the topic a fresh key and sends it to the current subscribers only. The node also starts a
+new epoch on its own every 2^32 values. `GraphClient::refused_values` counts sealed values that failed their
+check (wrong key, signature or bytes).
+
 ## A robot as a site
 
 A robot is usually several graph nodes: a main computer, boards for the joints, a camera. A
@@ -132,7 +153,7 @@ boundary is the main computer. Announces from the joint boards then stay inside 
 
 ## Not implemented yet
 
-Capability tokens on subscriptions (#46), fan-out to many subscribers with sealed values and repeaters
+Capability tokens on subscriptions (#46), sending sealed values once on broadcast links, and repeaters
 (#132), shared memory on one machine (#133), services and actions (#134), site time (#135; until then a
 value's time is the publisher's clock, in nanoseconds since 1970), and the `kin graph` and `kin topic`
 tools (#136).

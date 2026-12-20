@@ -189,6 +189,14 @@ fn control_body_refused() {
     control_body::<{ crate::graph::control::REFUSED }, 4>();
 }
 
+/// TOPIC_KEY, 0–4 bytes.
+#[kani::proof]
+#[kani::unwind(7)]
+#[kani::stub(crate::wire::varint::decode, any_varint)]
+fn control_body_topic_key() {
+    control_body::<{ crate::graph::control::TOPIC_KEY }, 4>();
+}
+
 #[allow(dead_code)]
 fn any_name(_: &[u8]) -> Result<&'static str, Error> {
     if kani::any() {
@@ -311,5 +319,26 @@ fn value_head_any() {
         assert!(value.len() + 10 <= n);
         let head = n - value.len();
         assert!(value == &buf[head..n]);
+    }
+}
+
+/// Any 0–28 bytes as a sealed value (signed or not): the parser never panics, and when it
+/// parses, the ciphertext, tag and signature are the bytes after the head, in order.
+#[kani::proof]
+#[kani::unwind(30)]
+#[kani::stub(crate::wire::varint::decode, any_varint)]
+fn sealed_any() {
+    let buf: [u8; 28] = kani::any();
+    let n: usize = kani::any();
+    kani::assume(n <= buf.len());
+    let signed: bool = kani::any();
+    if let Ok(s) = crate::graph::sealed::parse(&buf[..n], signed) {
+        let sig = if signed { 64 } else { 0 };
+        assert!(s.signed.len() + sig == n);
+        assert!(s.ciphertext.len() >= 8);
+        let ct_end = s.signed.len() - 16;
+        assert!(s.ciphertext.len() <= ct_end);
+        assert!(s.tag[..] == buf[ct_end..ct_end + 16]);
+        assert!(signed == s.signature.is_some());
     }
 }

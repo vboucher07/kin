@@ -19,10 +19,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use kin_crypto::ed25519::SigningKey;
 use kin_net::graph::catalog::{self, Catalog, Delivery, Entry, Reliability};
 use kin_net::graph::codec::{self, Message as TypedMessage};
 use kin_net::graph::control::{self, Control, ValueHead, reason};
+use kin_net::graph::sealed;
 use kin_net::identity::Address;
+use kin_net::rng::Rng;
 
 use crate::endpoint::{Connection, Destination, Endpoint, Message, MessageOpts, Stream};
 
@@ -100,6 +103,14 @@ enum OwnedControl {
     Subscribed {
         topic_id: u64,
         granted: Delivery,
+        type_hash: Option<[u8; 16]>,
+        key: Option<(u64, [u8; 32])>,
+        signer: Option<[u8; 32]>,
+    },
+    TopicKey {
+        topic_id: u64,
+        epoch: u64,
+        key: [u8; 32],
     },
     Unsubscribe(u64),
     Refused {
@@ -126,10 +137,28 @@ impl From<Control<'_>> for OwnedControl {
                 request,
                 from_seq,
             },
-            // Topic keys belong to sealed topics (§8), not served yet.
             Control::Subscribed {
-                topic_id, granted, ..
-            } => OwnedControl::Subscribed { topic_id, granted },
+                topic_id,
+                granted,
+                type_hash,
+                topic_key,
+                signer,
+            } => OwnedControl::Subscribed {
+                topic_id,
+                granted,
+                type_hash: type_hash.copied(),
+                key: topic_key.map(|(e, k)| (e, *k)),
+                signer: signer.copied(),
+            },
+            Control::TopicKey {
+                topic_id,
+                epoch,
+                key,
+            } => OwnedControl::TopicKey {
+                topic_id,
+                epoch,
+                key: *key,
+            },
             Control::Unsubscribe { topic_id } => OwnedControl::Unsubscribe(topic_id),
             Control::Refused { id, reason } => OwnedControl::Refused { id, reason },
             Control::Other { .. } => OwnedControl::Other,
@@ -156,16 +185,96 @@ struct Shared {
     topics: Mutex<HashMap<u64, TopicState>>,
     /// Numbers served sessions.
     sessions: AtomicU64,
+    /// The `kin.graph` destination's address, bound into sealed values.
+    node: [u8; 16],
+    /// Signs the values of `seal` 2 topics.
+    signer: SigningKey,
 }
 
 #[derive(Debug)]
 struct TopicState {
     offer: Delivery,
     type_hash: [u8; 16],
+    /// 0 unicast only, 1 sealed, 2 sealed and signed (§8).
+    seal: u8,
+    /// Sealed topics: the current epoch, its key and how many values it has sealed.
+    epoch: u64,
+    key: [u8; 32],
+    epoch_values: u64,
     next_seq: u64,
-    /// The latest values (`offer.history` of them): `(seq, stamp, value stream)`.
+    /// The latest values (`offer.history` of them): `(seq, stamp, value)`.
     history: VecDeque<(u64, i64, Vec<u8>)>,
     subs: Vec<Sub>,
+}
+
+impl TopicState {
+    fn new(t: &catalog::Topic<'_>) -> TopicState {
+        TopicState {
+            offer: t.offer,
+            type_hash: t.type_hash,
+            seal: t.seal,
+            epoch: 0,
+            key: if t.seal > 0 { random_key() } else { [0; 32] },
+            epoch_values: 0,
+            next_seq: 0,
+            history: VecDeque::new(),
+            subs: Vec::new(),
+        }
+    }
+
+    /// The value stream of one value: its head and the value, or the sealed value.
+    fn stream(
+        &self,
+        topic_id: u64,
+        seq: u64,
+        stamp: i64,
+        value: &[u8],
+        shared: &Shared,
+    ) -> io::Result<Vec<u8>> {
+        if self.seal == 0 {
+            let head = ValueHead {
+                topic_id,
+                seq,
+                stamp,
+            };
+            let mut stream = vec![0u8; ValueHead::MAX_LEN + value.len()];
+            let n = head.write(&mut stream).map_err(bad)?;
+            stream[n..n + value.len()].copy_from_slice(value);
+            stream.truncate(n + value.len());
+            return Ok(stream);
+        }
+        let signed = self.seal >= 2;
+        let mut stream = vec![0u8; sealed::max_len(value.len(), signed)];
+        let head = sealed::Head {
+            topic_id,
+            epoch: self.epoch,
+            seq,
+        };
+        let n = sealed::seal(
+            &mut stream,
+            &head,
+            &shared.node,
+            &self.type_hash,
+            &self.key,
+            stamp,
+            value,
+            signed.then_some(&shared.signer),
+        )
+        .map_err(bad)?;
+        stream.truncate(n);
+        Ok(stream)
+    }
+
+    /// Starts a new epoch with a fresh key and sends it to every subscriber.
+    fn new_epoch(&mut self, topic_id: u64) {
+        self.epoch += 1;
+        self.key = random_key();
+        self.epoch_values = 0;
+        for s in &self.subs {
+            crate::endpoint::lock(&s.notices)
+                .push(Notice::TopicKey(topic_id, self.epoch, self.key));
+        }
+    }
 }
 
 /// One subscription.
@@ -181,8 +290,19 @@ struct Sub {
     gap: Option<Duration>,
     last_sent: Option<Instant>,
     /// Refusals for the session's control stream to send.
-    notices: Arc<Mutex<Vec<(u64, u64)>>>,
+    notices: Notices,
 }
+
+/// What a served session's control stream still has to send.
+#[derive(Debug, Clone)]
+enum Notice {
+    /// `REFUSED`: a subscription ended (topic, reason).
+    Refused(u64, u64),
+    /// `TOPIC_KEY`: a sealed topic's new key (topic, epoch, key).
+    TopicKey(u64, u64, [u8; 32]),
+}
+
+type Notices = Arc<Mutex<Vec<Notice>>>;
 
 impl Sub {
     /// Whether this value goes to the subscriber (its rate), counting it if so.
@@ -264,7 +384,7 @@ fn update_topics(topics: &mut HashMap<u64, TopicState>, cat: &Catalog<'_>) {
     for e in cat.entries() {
         if let Entry::Topic(t) = e {
             let st = match topics.remove(&t.topic_id) {
-                Some(mut st) if st.type_hash == t.type_hash => {
+                Some(mut st) if st.type_hash == t.type_hash && st.seal == t.seal => {
                     st.offer = t.offer;
                     st
                 }
@@ -272,13 +392,7 @@ fn update_topics(topics: &mut HashMap<u64, TopicState>, cat: &Catalog<'_>) {
                     if let Some(old) = old {
                         drop_all(old.subs, t.topic_id, reason::UNKNOWN);
                     }
-                    TopicState {
-                        offer: t.offer,
-                        type_hash: t.type_hash,
-                        next_seq: 0,
-                        history: VecDeque::new(),
-                        subs: Vec::new(),
-                    }
+                    TopicState::new(&t)
                 }
             };
             next.insert(t.topic_id, st);
@@ -293,9 +407,18 @@ fn update_topics(topics: &mut HashMap<u64, TopicState>, cat: &Catalog<'_>) {
 fn drop_all(subs: Vec<Sub>, topic_id: u64, why: u64) {
     for s in subs {
         s.conn.discard_queued_messages(topic_id);
-        crate::endpoint::lock(&s.notices).push((topic_id, why));
+        crate::endpoint::lock(&s.notices).push(Notice::Refused(topic_id, why));
     }
 }
+
+fn random_key() -> [u8; 32] {
+    let mut k = [0u8; 32];
+    crate::rng::OsRng::new().fill_bytes(&mut k);
+    k
+}
+
+/// Values sealed under one topic key at most; then a new epoch starts (§8.2).
+pub const EPOCH_VALUES: u64 = 1 << 32;
 
 /// Nanoseconds since the Unix epoch: the stamp of values published without one, until site
 /// time (§11) exists.
@@ -329,6 +452,8 @@ impl GraphNode {
                 generation: AtomicU64::new(0),
                 topics: Mutex::new(topics),
                 sessions: AtomicU64::new(0),
+                node: dest.address.0,
+                signer: SigningKey::from_seed(&random_key()),
             }),
         })
     }
@@ -407,7 +532,7 @@ impl GraphNode {
 
 fn serve_control(conn: &Connection, shared: &Shared) -> io::Result<()> {
     let session = shared.sessions.fetch_add(1, Ordering::Relaxed);
-    let notices = Arc::new(Mutex::new(Vec::new()));
+    let notices: Notices = Arc::default();
     let r = serve_session(conn, shared, session, &notices);
     // However it ended, the session's subscriptions end with it.
     for st in crate::endpoint::lock(&shared.topics).values_mut() {
@@ -420,7 +545,7 @@ fn serve_session(
     conn: &Connection,
     shared: &Shared,
     session: u64,
-    notices: &Arc<Mutex<Vec<(u64, u64)>>>,
+    notices: &Notices,
 ) -> io::Result<()> {
     let mut s = conn.accept_stream_timeout(CONTROL_WAIT)?;
     s.set_read_timeout(Some(POLL))?;
@@ -434,8 +559,15 @@ fn serve_session(
             send(&mut s, |b| control::catalog_changed(b, &hash), 64)?;
         }
         let pending = std::mem::take(&mut *crate::endpoint::lock(notices));
-        for (id, why) in pending {
-            send(&mut s, |b| control::refused(b, id, why), 32)?;
+        for n in pending {
+            match n {
+                Notice::Refused(id, why) => {
+                    send(&mut s, |b| control::refused(b, id, why), 32)?;
+                }
+                Notice::TopicKey(id, epoch, key) => {
+                    send(&mut s, |b| control::topic_key(b, id, epoch, &key), 80)?;
+                }
+            }
         }
         match r.next(&mut s)? {
             Some(OwnedControl::CatalogGet) => {
@@ -451,10 +583,19 @@ fn serve_session(
                 let answer =
                     subscribe(conn, shared, session, notices, topic_id, &request, from_seq);
                 match answer {
-                    Ok(granted) => send(
+                    Ok(ok) => send(
                         &mut s,
-                        |b| control::subscribed(b, topic_id, &granted, None),
-                        128,
+                        |b| {
+                            control::subscribed(
+                                b,
+                                topic_id,
+                                &ok.granted,
+                                &ok.type_hash,
+                                ok.key.as_ref().map(|(e, k)| (*e, k)),
+                                ok.signer.as_ref(),
+                            )
+                        },
+                        256,
                     )?,
                     Err(why) => send(&mut s, |b| control::refused(b, topic_id, why), 32)?,
                 }
@@ -472,17 +613,25 @@ fn serve_session(
     }
 }
 
+/// What `SUBSCRIBED` says.
+struct Accepted {
+    granted: Delivery,
+    type_hash: [u8; 16],
+    key: Option<(u64, [u8; 32])>,
+    signer: Option<[u8; 32]>,
+}
+
 /// Adds (or replaces) the session's subscription to `topic_id` and sends it the history it
-/// asked for; returns the granted settings, or the reason to refuse.
+/// asked for; returns what to answer, or the reason to refuse.
 fn subscribe(
     conn: &Connection,
     shared: &Shared,
     session: u64,
-    notices: &Arc<Mutex<Vec<(u64, u64)>>>,
+    notices: &Notices,
     topic_id: u64,
     request: &Delivery,
     from_seq: Option<u64>,
-) -> Result<Delivery, u64> {
+) -> Result<Accepted, u64> {
     let mut topics = crate::endpoint::lock(&shared.topics);
     let st = topics.get_mut(&topic_id).ok_or(reason::UNKNOWN)?;
     let granted = grant(&st.offer, request).ok_or(reason::DELIVERY)?;
@@ -522,17 +671,26 @@ fn subscribe(
     });
     let skip = st.history.len().saturating_sub(want);
     let mut notice = None;
-    for (seq, stamp, stream) in st.history.iter().skip(skip) {
+    for (seq, stamp, value) in st.history.iter().skip(skip) {
         if from_seq.is_some_and(|f| *seq < f) || stale_before.is_some_and(|t| *stamp < t) {
             continue;
         }
-        if !sub.send(topic_id, stream, &mut notice) {
+        // Sealed history goes out under the current key, so a new subscriber can read it.
+        let Ok(stream) = st.stream(topic_id, *seq, *stamp, value, shared) else {
+            continue;
+        };
+        if !sub.send(topic_id, &stream, &mut notice) {
             conn.discard_queued_messages(topic_id);
             return Err(notice.unwrap_or(reason::BEHIND));
         }
     }
     st.subs.push(sub);
-    Ok(granted)
+    Ok(Accepted {
+        granted,
+        type_hash: st.type_hash,
+        key: (st.seal > 0).then_some((st.epoch, st.key)),
+        signer: (st.seal >= 2).then(|| shared.signer.public_key()),
+    })
 }
 
 /// Publishes one topic of a [`GraphNode`]. Cheap to clone; every clone publishes the same
@@ -578,17 +736,15 @@ impl Publisher {
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "topic left the catalog"))?;
         let seq = st.next_seq;
         st.next_seq += 1;
-        let head = ValueHead {
-            topic_id: self.topic_id,
-            seq,
-            stamp,
-        };
-        let mut stream = vec![0u8; ValueHead::MAX_LEN + value.len()];
-        let n = head.write(&mut stream).map_err(bad)?;
-        stream[n..n + value.len()].copy_from_slice(value);
-        stream.truncate(n + value.len());
-        let now = Instant::now();
         let topic_id = self.topic_id;
+        if st.seal > 0 {
+            if st.epoch_values >= EPOCH_VALUES {
+                st.new_epoch(topic_id);
+            }
+            st.epoch_values += 1;
+        }
+        let stream = st.stream(topic_id, seq, stamp, value, &self.shared)?;
+        let now = Instant::now();
         st.subs.retain_mut(|sub| {
             if !sub.due(now) {
                 return true;
@@ -596,7 +752,7 @@ impl Publisher {
             let mut notice = None;
             let keep = sub.send(topic_id, &stream, &mut notice);
             if let Some(why) = notice {
-                crate::endpoint::lock(&sub.notices).push((topic_id, why));
+                crate::endpoint::lock(&sub.notices).push(Notice::Refused(topic_id, why));
             }
             if !keep {
                 sub.conn.discard_queued_messages(topic_id);
@@ -608,9 +764,27 @@ impl Publisher {
             if st.history.len() == keep {
                 st.history.pop_front();
             }
-            st.history.push_back((seq, stamp, stream));
+            st.history.push_back((seq, stamp, value.to_vec()));
         }
         Ok(seq)
+    }
+
+    /// Starts a new epoch of a sealed topic: a fresh topic key, sent to the current subscribers
+    /// only. Use it when a subscriber that left must not read later values (§8.2); without
+    /// capability tokens (§12) the node can't yet tell on its own.
+    pub fn new_epoch(&self) -> io::Result<u64> {
+        let mut topics = crate::endpoint::lock(&self.shared.topics);
+        let st = topics
+            .get_mut(&self.topic_id)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "topic left the catalog"))?;
+        if st.seal == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "the topic isn't sealed",
+            ));
+        }
+        st.new_epoch(self.topic_id);
+        Ok(st.epoch)
     }
 
     /// Publishes a typed value, stamped now. The type must be the topic's (its type hash).
@@ -668,44 +842,163 @@ impl Value {
 /// older than the last one handed on is discarded.
 #[derive(Debug, Default)]
 struct Inbox {
-    /// Subscribed topics: whether "latest only", and the last sequence number handed on.
-    subs: HashMap<u64, (bool, Option<u64>)>,
+    /// The node's `kin.graph` address, bound into its sealed values.
+    node: [u8; 16],
+    subs: HashMap<u64, SubState>,
     /// Every stream ID below this one has arrived or been dropped.
     floor: Option<u64>,
     /// Stream IDs at or above `floor` that have.
     settled: BTreeSet<u64>,
     /// "Every value" values waiting for lower streams, by stream ID.
     held: BTreeMap<u64, Value>,
+    /// Sealed values of an epoch whose key hasn't arrived yet: (when, stream, bytes). Their
+    /// streams aren't settled meanwhile, so later values of "every value" topics wait too.
+    pending: VecDeque<(Instant, u64, Vec<u8>)>,
     ready: VecDeque<Value>,
     /// Subscriptions the node ended: `(topic_id, reason)`.
     ended: Vec<(u64, u64)>,
+    /// Sealed values refused (bad key, signature or bytes).
+    refused: u64,
+}
+
+/// One subscription, as the client sees it.
+#[derive(Debug)]
+struct SubState {
+    latest: bool,
+    /// The last sequence number handed on.
+    last: Option<u64>,
+    seal: Option<SealState>,
+}
+
+/// A sealed topic's keys.
+#[derive(Debug)]
+struct SealState {
+    type_hash: [u8; 16],
+    /// The latest epochs' keys.
+    keys: BTreeMap<u64, [u8; 32]>,
+    /// `seal` 2: the node's signing key.
+    signer: Option<[u8; 32]>,
+}
+
+/// Epoch keys a subscriber keeps (values of the previous epoch may still be on their way).
+const KEEP_EPOCHS: usize = 4;
+/// How long a sealed value waits for its epoch's key.
+const KEY_WAIT: Duration = Duration::from_secs(2);
+
+enum Opened {
+    Value(Value),
+    /// Its epoch's key hasn't arrived yet.
+    Wait,
+    /// Not for us, or refused.
+    Drop,
 }
 
 impl Inbox {
     fn on_message(&mut self, m: Message) {
         match m {
-            Message::Data { stream, data } => {
+            Message::Data { stream, data } => self.on_value(stream, data),
+            Message::Dropped { stream, .. } => self.settle(stream),
+        }
+        self.release();
+    }
+
+    fn on_value(&mut self, stream: u64, data: Vec<u8>) {
+        match self.open(&data) {
+            Opened::Wait => self.pending.push_back((Instant::now(), stream, data)),
+            Opened::Drop => self.settle(stream),
+            Opened::Value(v) => {
                 self.settle(stream);
-                let Ok((head, value)) = ValueHead::parse(&data) else {
-                    return;
-                };
-                let Some(&(latest, _)) = self.subs.get(&head.topic_id) else {
-                    return; // not (or no longer) subscribed
-                };
-                let v = Value {
-                    topic_id: head.topic_id,
-                    seq: head.seq,
-                    stamp: head.stamp,
-                    data: value.to_vec(),
-                };
-                if latest {
+                if self.subs.get(&v.topic_id).is_some_and(|s| s.latest) {
                     self.hand_on(v);
                 } else {
                     self.held.insert(stream, v);
                 }
             }
-            Message::Dropped { stream, .. } => self.settle(stream),
         }
+    }
+
+    fn open(&mut self, data: &[u8]) -> Opened {
+        let Ok(topic_id) = codec::Reader::new(data).varint() else {
+            return Opened::Drop;
+        };
+        let Some(sub) = self.subs.get(&topic_id) else {
+            return Opened::Drop; // not (or no longer) subscribed
+        };
+        let Some(seal) = &sub.seal else {
+            return match ValueHead::parse(data) {
+                Ok((head, value)) => Opened::Value(Value {
+                    topic_id,
+                    seq: head.seq,
+                    stamp: head.stamp,
+                    data: value.to_vec(),
+                }),
+                Err(_) => Opened::Drop,
+            };
+        };
+        let Ok(s) = sealed::parse(data, seal.signer.is_some()) else {
+            self.refused += 1;
+            return Opened::Drop;
+        };
+        let Some(key) = seal.keys.get(&s.head.epoch) else {
+            let newest = seal.keys.keys().next_back().copied();
+            return if newest.is_none_or(|e| s.head.epoch > e) {
+                Opened::Wait
+            } else {
+                Opened::Drop // an epoch too old to keep
+            };
+        };
+        let mut out = vec![0u8; s.ciphertext.len()];
+        match s.open(
+            &self.node,
+            &seal.type_hash,
+            key,
+            seal.signer.as_ref(),
+            &mut out,
+        ) {
+            Ok((stamp, n)) => {
+                out.truncate(n);
+                Opened::Value(Value {
+                    topic_id,
+                    seq: s.head.seq,
+                    stamp,
+                    data: out,
+                })
+            }
+            Err(_) => {
+                self.refused += 1;
+                Opened::Drop
+            }
+        }
+    }
+
+    /// A topic key arrived: keep it, and retry the values that waited for one.
+    fn add_key(&mut self, topic_id: u64, epoch: u64, key: [u8; 32]) {
+        if let Some(seal) = self.subs.get_mut(&topic_id).and_then(|s| s.seal.as_mut()) {
+            seal.keys.insert(epoch, key);
+            while seal.keys.len() > KEEP_EPOCHS {
+                seal.keys.pop_first();
+            }
+        }
+        self.retry(false);
+    }
+
+    /// Retries the waiting values; `expire`: also gives up on those that waited too long.
+    fn retry(&mut self, expire: bool) {
+        let now = Instant::now();
+        for (at, stream, data) in std::mem::take(&mut self.pending) {
+            if expire && now.duration_since(at) > KEY_WAIT {
+                self.settle(stream);
+            } else if matches!(self.open(&data), Opened::Wait) {
+                self.pending.push_back((at, stream, data));
+            } else {
+                self.on_value(stream, data);
+            }
+        }
+        self.release();
+    }
+
+    /// Hands on the held values nothing earlier can still come before.
+    fn release(&mut self) {
         let floor = self.floor.unwrap_or(0);
         while let Some(e) = self.held.first_entry() {
             if *e.key() >= floor {
@@ -729,13 +1022,13 @@ impl Inbox {
     }
 
     fn hand_on(&mut self, v: Value) {
-        let Some((_, last)) = self.subs.get_mut(&v.topic_id) else {
+        let Some(sub) = self.subs.get_mut(&v.topic_id) else {
             return;
         };
-        if last.is_some_and(|l| v.seq <= l) {
+        if sub.last.is_some_and(|l| v.seq <= l) {
             return; // older than one already handed on
         }
-        *last = Some(v.seq);
+        sub.last = Some(v.seq);
         self.ready.push_back(v);
     }
 }
@@ -761,7 +1054,10 @@ impl GraphClient {
             control,
             reader_buf: Vec::new(),
             changes: Vec::new(),
-            inbox: Inbox::default(),
+            inbox: Inbox {
+                node: addr.0,
+                ..Inbox::default()
+            },
         })
     }
 
@@ -797,6 +1093,11 @@ impl GraphClient {
             OwnedControl::Refused { id, reason } if self.inbox.subs.remove(&id).is_some() => {
                 self.inbox.ended.push((id, reason));
             }
+            OwnedControl::TopicKey {
+                topic_id,
+                epoch,
+                key,
+            } => self.inbox.add_key(topic_id, epoch, key),
             _ => {}
         }
     }
@@ -847,10 +1148,26 @@ impl GraphClient {
                 Some(OwnedControl::Subscribed {
                     topic_id: id,
                     granted,
+                    type_hash,
+                    key,
+                    signer,
                 }) if id == topic_id => {
                     let latest = granted.reliability == Some(Reliability::Latest);
-                    let last = self.inbox.subs.get(&topic_id).and_then(|s| s.1);
-                    self.inbox.subs.insert(topic_id, (latest, last));
+                    let last = self.inbox.subs.get(&topic_id).and_then(|s| s.last);
+                    let seal = match (key, type_hash) {
+                        (Some((epoch, k)), Some(type_hash)) => Some(SealState {
+                            type_hash,
+                            keys: BTreeMap::from([(epoch, k)]),
+                            signer,
+                        }),
+                        (Some(_), None) => {
+                            return Err(bad("a sealed topic's SUBSCRIBED without its type"));
+                        }
+                        _ => None,
+                    };
+                    self.inbox
+                        .subs
+                        .insert(topic_id, SubState { latest, last, seal });
                     return Ok(granted);
                 }
                 Some(OwnedControl::Refused { id, reason: why }) if id == topic_id => {
@@ -884,6 +1201,12 @@ impl GraphClient {
         std::mem::take(&mut self.inbox.ended)
     }
 
+    /// Sealed values refused so far: wrong key, signature or bytes (a forgery, or a
+    /// corrupted value).
+    pub fn refused_values(&self) -> u64 {
+        self.inbox.refused
+    }
+
     /// Reads the control messages that have fully arrived, without waiting.
     fn poll_control(&mut self) -> io::Result<()> {
         while self.control.readable() > 0 || !self.reader_buf.is_empty() {
@@ -907,6 +1230,12 @@ impl GraphClient {
                 return Ok(Some(v));
             }
             self.poll_control()?;
+            if !self.inbox.pending.is_empty() {
+                self.inbox.retry(true);
+                if let Some(v) = self.inbox.ready.pop_front() {
+                    return Ok(Some(v));
+                }
+            }
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
                 return Ok(None);

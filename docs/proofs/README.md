@@ -88,6 +88,8 @@ too small shows up as a failure, never as a missed case.
 | `graph::control_body_subscribed` | the same (`SUBSCRIBED`; delivery settings stubbed) | 0–4 bytes | no panic | 2 min, 5.3 GB |
 | `graph::control_body_unsubscribe` | the same (`UNSUBSCRIBE`) | 0–4 bytes | no panic | 2.5 min, 6.2 GB |
 | `graph::control_body_refused` | the same (`REFUSED`) | 0–4 bytes | no panic | 2.5 min, 6.2 GB |
+| `graph::control_body_topic_key` | the same (`TOPIC_KEY`) | 0–4 bytes | no panic | TIME_TK |
+| `graph::sealed_any` | `graph::sealed::parse` (signed or not) | 0–28 bytes | the ciphertext, tag and signature are the bytes after the head, in order | < 10 s |
 | `graph::value_head_any` | `graph::control::ValueHead::parse` | 0–20 bytes | the value is exactly the bytes after the head | < 10 s |
 | `graph::name_any` | `graph::catalog::valid_name_bytes` | 0–6 bytes | an accepted name is non-empty ASCII, so the UTF-8 decode after it cannot fail | < 10 s |
 | `graph::delivery_any` | `graph::catalog::Delivery::parse` | 0–4 bytes | no panic | 6 min, 13 GB (run in a scope capped at 16 GB) |

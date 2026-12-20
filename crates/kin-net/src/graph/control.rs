@@ -56,8 +56,18 @@ pub enum Control<'a> {
     Subscribed {
         topic_id: u64,
         granted: Delivery,
-        /// The topic key, for sealed topics (§8).
-        topic_key: Option<&'a [u8]>,
+        /// The topic's type hash.
+        type_hash: Option<&'a [u8; 16]>,
+        /// Sealed topics (§8.2): the current topic key and its epoch.
+        topic_key: Option<(u64, &'a [u8; 32])>,
+        /// `seal` 2 topics: the node's Ed25519 key that signs each value.
+        signer: Option<&'a [u8; 32]>,
+    },
+    /// A new topic key for a sealed topic (§8.2).
+    TopicKey {
+        topic_id: u64,
+        epoch: u64,
+        key: &'a [u8; 32],
     },
     /// A peer ends a subscription.
     Unsubscribe { topic_id: u64 },
@@ -122,20 +132,47 @@ pub(crate) fn body_of(kind: u8, body: &[u8]) -> Result<Control<'_>, Error> {
             }
         }
         SUBSCRIBED => {
-            let (mut id, mut granted, mut topic_key) = (None, Delivery::default(), None);
+            let (mut id, mut granted) = (None, Delivery::default());
+            let (mut key, mut epoch, mut signer, mut type_hash) = (None, None, None, None);
             for f in Fields::new(body) {
                 let (k, v) = f?;
                 match k {
                     1 => id = Some(int(v)?),
                     2 => granted = Delivery::parse(v)?,
-                    3 => topic_key = Some(v),
+                    3 => key = Some(key32(v)?),
+                    4 => epoch = Some(int(v)?),
+                    5 => signer = Some(key32(v)?),
+                    6 => type_hash = Some(v.try_into().map_err(|_| Error::Invalid)?),
                     _ => {}
                 }
             }
             Control::Subscribed {
                 topic_id: id.ok_or(Error::UnexpectedEnd)?,
                 granted,
-                topic_key,
+                type_hash,
+                topic_key: match (key, epoch) {
+                    (Some(k), Some(e)) => Some((e, k)),
+                    (None, None) => None,
+                    _ => return Err(Error::Invalid),
+                },
+                signer,
+            }
+        }
+        TOPIC_KEY => {
+            let (mut id, mut epoch, mut key) = (None, None, None);
+            for f in Fields::new(body) {
+                let (k, v) = f?;
+                match k {
+                    1 => id = Some(int(v)?),
+                    2 => epoch = Some(int(v)?),
+                    3 => key = Some(key32(v)?),
+                    _ => {}
+                }
+            }
+            Control::TopicKey {
+                topic_id: id.ok_or(Error::UnexpectedEnd)?,
+                epoch: epoch.ok_or(Error::UnexpectedEnd)?,
+                key: key.ok_or(Error::UnexpectedEnd)?,
             }
         }
         UNSUBSCRIBE | REFUSED => {
@@ -217,21 +254,47 @@ pub fn subscribe(
     })
 }
 
-/// `SUBSCRIBED`.
+fn key32(v: &[u8]) -> Result<&[u8; 32], Error> {
+    v.try_into().map_err(|_| Error::Invalid)
+}
+
+/// `SUBSCRIBED`, with the topic's type hash, the topic key and its epoch for a sealed topic,
+/// and the node's signing key for a `seal` 2 topic.
 pub fn subscribed(
     buf: &mut [u8],
     topic_id: u64,
     granted: &Delivery,
-    topic_key: Option<&[u8]>,
+    type_hash: &[u8; 16],
+    topic_key: Option<(u64, &[u8; 32])>,
+    signer: Option<&[u8; 32]>,
 ) -> Result<usize, Error> {
     write(buf, SUBSCRIBED, |w| {
         put_int(w, 1, topic_id)?;
         w.varint(2)?;
         w.nested(|w| granted.put(w))?;
-        if let Some(k) = topic_key {
+        put_bytes(w, 6, type_hash)?;
+        if let Some((epoch, k)) = topic_key {
             put_bytes(w, 3, k)?;
+            put_int(w, 4, epoch)?;
+        }
+        if let Some(pk) = signer {
+            put_bytes(w, 5, pk)?;
         }
         Ok(())
+    })
+}
+
+/// `TOPIC_KEY`: a new key for a sealed topic.
+pub fn topic_key(
+    buf: &mut [u8],
+    topic_id: u64,
+    epoch: u64,
+    key: &[u8; 32],
+) -> Result<usize, Error> {
+    write(buf, TOPIC_KEY, |w| {
+        put_int(w, 1, topic_id)?;
+        put_int(w, 2, epoch)?;
+        put_bytes(w, 3, key)
     })
 }
 
@@ -361,14 +424,50 @@ mod tests {
                 _
             )))
         ));
-        let n = subscribed(&mut buf, 2, &req, None).unwrap();
+        let n = subscribed(&mut buf, 2, &req, &[6; 16], None, None).unwrap();
         assert_eq!(
             parse(&buf[..n]),
             Ok(Some((
                 Control::Subscribed {
                     topic_id: 2,
                     granted: req,
-                    topic_key: None
+                    type_hash: Some(&[6; 16]),
+                    topic_key: None,
+                    signer: None,
+                },
+                n
+            )))
+        );
+        let n = subscribed(
+            &mut buf,
+            2,
+            &req,
+            &[6; 16],
+            Some((4, &[7; 32])),
+            Some(&[8; 32]),
+        )
+        .unwrap();
+        assert_eq!(
+            parse(&buf[..n]),
+            Ok(Some((
+                Control::Subscribed {
+                    topic_id: 2,
+                    granted: req,
+                    type_hash: Some(&[6; 16]),
+                    topic_key: Some((4, &[7; 32])),
+                    signer: Some(&[8; 32]),
+                },
+                n
+            )))
+        );
+        let n = topic_key(&mut buf, 2, 5, &[9; 32]).unwrap();
+        assert_eq!(
+            parse(&buf[..n]),
+            Ok(Some((
+                Control::TopicKey {
+                    topic_id: 2,
+                    epoch: 5,
+                    key: &[9; 32]
                 },
                 n
             )))

@@ -8,6 +8,11 @@ to the wire format) is a new minor version; see [CONTRIBUTING.md](CONTRIBUTING.m
 ## [Unreleased]
 
 ### Added
+- Sealed graph topics (`docs/spec/graph.md` §8.2): a topic with `seal` 1 is encrypted once
+  per value under a topic key that subscribers get inside their sessions, so the same bytes
+  can go to every subscriber; `seal` 2 also signs each value. `Publisher::new_epoch` replaces
+  the key for the current subscribers only, and a new epoch starts on its own every 2^32
+  values. `kin_net::graph::sealed` is `no_std`.
 - Typed messages for the graph (`docs/spec/graph.md` §3): a schema language with bounded
   strings, byte strings and sequences, type hashes over a canonical form, and a compact
   encoding. Rust code generated from a schema is `no_std` and reads strings, bytes and
