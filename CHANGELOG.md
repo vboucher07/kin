@@ -20,6 +20,18 @@ to the wire format) is a new minor version; see [CONTRIBUTING.md](CONTRIBUTING.m
   over a session's control stream, saying when it changes. `kin_net::graph::catalog` and
   `control` are `no_std`; `kin_std::graph` has `GraphNode`, `GraphClient` and a
   `CatalogCache` kept by hash. Topic patterns (`*`, `**`) match without backtracking.
+- Publishing and subscribing to graph topics over sessions (`docs/spec/graph.md` §6–§7):
+  `GraphNode::publisher` publishes a topic's values, `GraphClient::subscribe` and `recv`
+  receive them, with the delivery settings a subscriber asks for and the node grants
+  (every value in order or latest only, deadline, urgency, rate, history, lifespan). A
+  subscriber that falls behind on an "every value" topic is dropped with a reason instead of
+  slowing the publisher, and its values still queued are discarded. Example:
+  `graph_pingpong` measures latency and CPU per value.
+- `Connection::try_send_tagged_message` and `discard_queued_messages`: take back messages
+  that are still queued, by tag.
+- "Latest only" messages: `Connection::send_latest_message` replaces earlier messages with the
+  same key that aren't delivered yet; the transport resets them with the new code 3
+  (superseded, `transport.md` §3). Daemon protocol version 4 carries the key.
 - Site records list a site's graph nodes with their roles, its time source and the hash of
   its type bundle (`graph`, `time` and `types` lines for `kin site sign`;
   `kin types bundle`). Book: "The graph: typed topics".

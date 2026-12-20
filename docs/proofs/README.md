@@ -82,7 +82,13 @@ too small shows up as a failure, never as a missed case.
 | `graph::str_any` | `graph::codec::Str::get` (`string<4>`) | 0–7 bytes | takes the length prefix (any varint length) and that many bytes; never more than the bound | 51 s |
 | `graph::seq_any` | `graph::codec::Bytes::get`, `Seq::get` (`bytes<3>`, `u16[<3]`) | 0–9 bytes | within the bound; a sequence takes its prefix and exactly its elements, and yields that many | 13 s |
 | `graph::bool_any` | `bool::get` | every byte | accepts exactly 0 and 1 | < 10 s |
-| `graph::control_any` | `graph::control::parse` (the catalog inside is stubbed) | 0–8 bytes | never reports more bytes used than given; a complete message uses its header plus its body | 56 s |
+| `graph::control_any` | `graph::control::parse` (framing; the body is stubbed) | 0–8 bytes | never reports more bytes used than given; a complete message uses its header plus its body | < 10 s |
+| `graph::control_body_changed` | `graph::control::body_of` (`CATALOG_CHANGED`) | 0–4 bytes | no panic | 67 s, 3.4 GB |
+| `graph::control_body_subscribe` | the same (`SUBSCRIBE`; delivery settings stubbed) | 0–4 bytes | no panic | 3 min, 7.4 GB |
+| `graph::control_body_subscribed` | the same (`SUBSCRIBED`; delivery settings stubbed) | 0–4 bytes | no panic | 2 min, 5.3 GB |
+| `graph::control_body_unsubscribe` | the same (`UNSUBSCRIBE`) | 0–4 bytes | no panic | 2.5 min, 6.2 GB |
+| `graph::control_body_refused` | the same (`REFUSED`) | 0–4 bytes | no panic | 2.5 min, 6.2 GB |
+| `graph::value_head_any` | `graph::control::ValueHead::parse` | 0–20 bytes | the value is exactly the bytes after the head | < 10 s |
 | `graph::name_any` | `graph::catalog::valid_name_bytes` | 0–6 bytes | an accepted name is non-empty ASCII, so the UTF-8 decode after it cannot fail | < 10 s |
 | `graph::delivery_any` | `graph::catalog::Delivery::parse` | 0–4 bytes | no panic | 6 min, 13 GB (run in a scope capped at 16 GB) |
 | `graph::entry_topic` | `graph::catalog::parse_entry` (topic; names and delivery settings stubbed) | 0–5 bytes | no panic | 4 min, 11 GB |

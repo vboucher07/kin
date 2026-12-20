@@ -37,8 +37,8 @@ use super::{
     PathStatus, RECV_CAP, Readiness, ShardLink, StreamState, lock,
 };
 use crate::daemon::proto::{
-    self, Dec, Enc, MAGIC, MAX_DATA, MAX_FRAME, MIN_VERSION, MSG_FIRST, MSG_LAST, NO_DEADLINE,
-    VERSION, op, t,
+    self, Dec, Enc, MAGIC, MAX_DATA, MAX_FRAME, MIN_VERSION, MSG_FIRST, MSG_LAST, MSG_LATEST,
+    NO_DEADLINE, VERSION, op, t,
 };
 use crate::driver::Waker;
 
@@ -405,6 +405,7 @@ impl Remote {
         s.datagrams_dropped += st.datagrams_dropped;
         s.messages_expired += st.messages_expired;
         s.messages_failed += st.messages_failed;
+        s.messages_superseded += st.messages_superseded;
         Ok(s)
     }
 
@@ -752,10 +753,17 @@ fn send_messages(r: &Remote, conn: u32, st: &mut super::ConnState, enc: &mut Enc
             if n == len {
                 flags |= MSG_LAST;
             }
+            let latest = m.latest.filter(|_| r.version >= 4);
+            if latest.is_some() {
+                flags |= MSG_LATEST;
+            }
             enc.begin(t::MESSAGE).u32(conn).u8(flags);
             enc.u8(m.opts.urgency)
                 .u64(left.map_or(NO_DEADLINE, micros))
                 .u32(len as u32);
+            if let Some(key) = latest {
+                enc.u64(key);
+            }
             enc.bytes(&m.data[..n]);
             enc.end();
             st.msg_tx_pos = n;

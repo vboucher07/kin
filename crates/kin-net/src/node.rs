@@ -639,6 +639,12 @@ pub trait SessionTransport {
     fn stream_reset(&mut self, id: u64, error_code: u64) -> Result<(), StreamError>;
     fn stream_stop(&mut self, id: u64, error_code: u64) -> Result<(), StreamError>;
     fn send_message(&mut self, data: &[u8], opts: MessageOpts) -> Result<u64, StreamError>;
+    fn send_latest_message(
+        &mut self,
+        data: &[u8],
+        opts: MessageOpts,
+        key: u64,
+    ) -> Result<u64, StreamError>;
     fn read_message(&mut self, id: u64, buf: &mut [u8]) -> Result<usize, StreamError>;
     fn refuse_message(&mut self, id: u64) -> Result<(), StreamError>;
     fn poll_stream_event(&mut self) -> Option<StreamEvent>;
@@ -777,6 +783,14 @@ macro_rules! forward_transport {
         }
         fn send_message(&mut self, data: &[u8], opts: MessageOpts) -> Result<u64, StreamError> {
             <$t>::send_message(self, data, opts)
+        }
+        fn send_latest_message(
+            &mut self,
+            data: &[u8],
+            opts: MessageOpts,
+            key: u64,
+        ) -> Result<u64, StreamError> {
+            <$t>::send_latest_message(self, data, opts, key)
         }
         fn read_message(&mut self, id: u64, buf: &mut [u8]) -> Result<usize, StreamError> {
             <$t>::read_message(self, id, buf)
@@ -4283,6 +4297,22 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
         self.invalidate();
         self.established_mut(id)?
             .send_message(data, opts)
+            .map_err(Error::Stream)
+    }
+
+    /// [`Self::send_message`] superseding earlier messages with the same `key`: those not yet
+    /// fully acknowledged are reset with `reset_code::SUPERSEDED` (the receiver gets
+    /// [`Event::MessageDropped`] for them).
+    pub fn send_latest_message(
+        &mut self,
+        id: SessionId,
+        data: &[u8],
+        opts: MessageOpts,
+        key: u64,
+    ) -> Result<u64, Error> {
+        self.invalidate();
+        self.established_mut(id)?
+            .send_latest_message(data, opts, key)
             .map_err(Error::Stream)
     }
 

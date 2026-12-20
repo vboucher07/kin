@@ -106,3 +106,191 @@ fn bad_catalogs_are_refused() {
     assert!(node.set_catalog(vec![2]).is_err());
     assert_eq!(node.catalog(), catalog(&["a"]));
 }
+
+/// A catalog of topics with their offers: `(name, offer)`, IDs from 0.
+fn offering(topics: &[(&str, Delivery)]) -> Vec<u8> {
+    let mut buf = [0u8; 1024];
+    let mut w = CatalogWriter::new(&mut buf);
+    for (i, (name, offer)) in topics.iter().enumerate() {
+        w.topic(&Topic {
+            name,
+            topic_id: i as u64,
+            type_hash: [i as u8; 16],
+            offer: *offer,
+            seal: 0,
+        })
+        .unwrap();
+    }
+    w.finish().unwrap().to_vec()
+}
+
+const EVERY: Delivery = Delivery {
+    reliability: Some(Reliability::Every),
+    deadline_ms: None,
+    urgency: None,
+    rate: Some(100),
+    min_path_rate: None,
+    history: Some(3),
+    lifespan_ms: None,
+};
+
+const LATEST: Delivery = Delivery {
+    reliability: Some(Reliability::Latest),
+    history: None,
+    ..EVERY
+};
+
+/// A node serving `topics` and a client session to it.
+fn pubsub(seed: u8, topics: &[(&str, Delivery)]) -> (GraphNode, GraphClient, Endpoint, Endpoint) {
+    let client = bind(seed, Vec::new());
+    let server = bind(seed + 1, vec![lo(&client)]);
+    let node = GraphNode::new(&server, offering(topics)).unwrap();
+    let serving = node.clone();
+    thread::spawn(move || serving.run());
+    client.wait_announce(&node.address(), T).unwrap();
+    let c = GraphClient::connect(&client, &node.address(), T).unwrap();
+    (node, c, client, server)
+}
+
+fn recv_n(c: &mut GraphClient, n: usize) -> Vec<(u64, u64, Vec<u8>)> {
+    (0..n)
+        .map(|_| {
+            let v = c.recv(T).unwrap().expect("no value");
+            (v.topic_id, v.seq, v.data)
+        })
+        .collect()
+}
+
+/// "Every value": a late subscriber first gets the history it asked for, then every value in
+/// order; two topics on one session don't mix up their orders.
+#[test]
+fn every_value_in_order_with_history() {
+    let (node, mut c, _ce, _se) = pubsub(10, &[("a/x", EVERY), ("a/y", EVERY)]);
+    let x = node.publisher(0).unwrap();
+    let y = node.publisher(1).unwrap();
+    for i in 0..5u8 {
+        x.publish(&[i]).unwrap();
+    }
+    let req = Delivery {
+        history: Some(10),
+        ..Delivery::default()
+    };
+    let granted = c.subscribe(0, &req, T).unwrap();
+    assert_eq!(granted.reliability, Some(Reliability::Every));
+    assert_eq!(granted.history, Some(3), "no more than offered");
+    c.subscribe(1, &Delivery::default(), T).unwrap();
+    assert_eq!(x.subscribers(), 1);
+    // History: the last three.
+    assert_eq!(
+        recv_n(&mut c, 3),
+        [(0, 2, vec![2]), (0, 3, vec![3]), (0, 4, vec![4])]
+    );
+    for i in 0..500u32 {
+        x.publish(&i.to_le_bytes()).unwrap();
+        y.publish(&[(i % 256) as u8; 100]).unwrap();
+    }
+    let got = recv_n(&mut c, 1000);
+    let xs: Vec<u64> = got.iter().filter(|v| v.0 == 0).map(|v| v.1).collect();
+    let ys: Vec<u64> = got.iter().filter(|v| v.0 == 1).map(|v| v.1).collect();
+    assert_eq!(xs, (5..505).collect::<Vec<_>>());
+    assert_eq!(ys, (0..500).collect::<Vec<_>>());
+    assert!(c.recv(Duration::from_millis(200)).unwrap().is_none());
+    // Unsubscribed: nothing more of it.
+    c.unsubscribe(0).unwrap();
+    let deadline = std::time::Instant::now() + T;
+    while x.subscribers() > 0 {
+        assert!(std::time::Instant::now() < deadline);
+        thread::sleep(Duration::from_millis(10));
+    }
+    x.publish(&[9]).unwrap();
+    y.publish(&[9]).unwrap();
+    assert_eq!(recv_n(&mut c, 1), [(1, 500, vec![9])]);
+}
+
+/// "Latest only": values never go backwards and the last one always arrives.
+#[test]
+fn latest_only_ends_on_the_newest() {
+    let (node, mut c, _ce, _se) = pubsub(20, &[("a/x", LATEST)]);
+    let x = node.publisher(0).unwrap();
+    c.subscribe(0, &Delivery::default(), T).unwrap();
+    let big = vec![7u8; 200_000];
+    for i in 0..300u64 {
+        let mut v = big.clone();
+        v[..8].copy_from_slice(&i.to_le_bytes());
+        x.publish(&v).unwrap();
+    }
+    let mut last = None;
+    while let Some(v) = c.recv(Duration::from_secs(2)).unwrap() {
+        assert!(last.is_none_or(|l| v.seq > l), "{last:?} then {}", v.seq);
+        assert_eq!(v.data[..8], v.seq.to_le_bytes());
+        last = Some(v.seq);
+    }
+    assert_eq!(last, Some(299));
+}
+
+/// A subscriber asking for a quarter of the offered rate gets one value in four; asking for
+/// "every value" of a "latest only" topic, or for a topic that doesn't exist, is refused.
+#[test]
+fn rates_and_refusals() {
+    let (node, mut c, _ce, _se) = pubsub(30, &[("a/x", EVERY), ("a/y", LATEST)]);
+    let x = node.publisher(0).unwrap();
+    let req = Delivery {
+        rate: Some(25),
+        ..Delivery::default()
+    };
+    assert_eq!(c.subscribe(0, &req, T).unwrap().rate, Some(25));
+    for i in 0..40u8 {
+        x.publish(&[i]).unwrap();
+    }
+    let seqs: Vec<u64> = recv_n(&mut c, 10).iter().map(|v| v.1).collect();
+    assert_eq!(seqs, (0..40).step_by(4).collect::<Vec<_>>());
+    let every = Delivery {
+        reliability: Some(Reliability::Every),
+        ..Delivery::default()
+    };
+    let e = c.subscribe(1, &every, T).unwrap_err();
+    assert!(e.to_string().contains("reason 3"), "{e}");
+    let e = c.subscribe(9, &Delivery::default(), T).unwrap_err();
+    assert_eq!(e.kind(), std::io::ErrorKind::NotFound);
+    assert!(node.publisher(9).is_err());
+}
+
+/// A subscriber that doesn't read is dropped with reason BEHIND, and the publisher keeps
+/// going for the others.
+#[test]
+fn a_subscriber_too_far_behind_is_dropped() {
+    let (node, mut slow, client, _se) = pubsub(40, &[("a/x", EVERY)]);
+    let x = node.publisher(0).unwrap();
+    slow.subscribe(0, &Delivery::default(), T).unwrap();
+    let mut fast = GraphClient::connect(&client, &node.address(), T).unwrap();
+    fast.subscribe(0, &Delivery::default(), T).unwrap();
+    let v = vec![1u8; 256 * 1024];
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    let mut sent = 0;
+    while x.subscribers() == 2 {
+        assert!(std::time::Instant::now() < deadline, "never dropped");
+        let seq = x.publish(&v).unwrap();
+        sent += 1;
+        // The fast one keeps up: it has each value before the next is published, so only the
+        // slow one can fall behind, however slow the machine.
+        if x.subscribers() == 2 {
+            let got = fast
+                .recv(T)
+                .unwrap()
+                .expect("the fast subscriber fell behind");
+            assert_eq!(got.seq, seq);
+        }
+    }
+    assert!(fast.ended().is_empty());
+    assert!(sent > 10);
+    let deadline = std::time::Instant::now() + T;
+    loop {
+        let _ = slow.recv(Duration::from_millis(50)).unwrap();
+        let ended = slow.ended();
+        if !ended.is_empty() {
+            assert_eq!(ended, [(0, kin_net::graph::control::reason::BEHIND)]);
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "no REFUSED");
+    }
+}

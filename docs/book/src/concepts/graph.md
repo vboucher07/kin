@@ -3,7 +3,8 @@
 The graph is how programs and boards on a Kin network publish typed data, such as sensor readings, joint
 angles or camera frames, and find each other's data. The design is in
 [`docs/spec/graph.md`](https://github.com/vboucher07/kin/blob/main/docs/spec/graph.md). This page covers
-the parts implemented so far: typed messages, catalogs, and grouping a robot's nodes as a site.
+the parts implemented so far: typed messages, catalogs, publishing and subscribing over sessions, and
+grouping a robot's nodes as a site.
 
 ## Typed messages
 
@@ -56,6 +57,53 @@ let cache = CatalogCache::new(Some(cache_dir));
 let catalog = cache.catalog(&endpoint, &node_address, timeout)?;
 ```
 
+## Publishing and subscribing
+
+A subscriber opens a session to a node's `kin.graph` destination and subscribes to a topic by its ID from the
+catalog. The node sends each value as one message: the topic ID, a sequence number, the time the value was
+taken, then the encoded value.
+
+```rust
+// Publisher: one handle per topic.
+let joint = node.publisher(3)?;
+joint.publish(&encoded)?;            // or publish_typed(&value), checked against the topic's type
+
+// Subscriber.
+let mut client = GraphClient::connect(&endpoint, &node_address, timeout)?;
+let granted = client.subscribe(3, &Delivery::default(), timeout)?;
+while let Some(v) = client.recv(timeout)? {
+    let state: JointState = v.decode()?;
+}
+```
+
+A topic's catalog entry says what delivery its publisher offers. A subscriber asks for what it needs, and
+the node grants the subscriber's request where it can, or refuses the subscription:
+
+| Setting | Effect |
+|---|---|
+| Reliability | **every value**, in order; or **latest only**: when a newer value is ready before an older one is delivered, the older one is abandoned, so a slow link carries the newest reading rather than a queue of old ones |
+| Deadline | a value not delivered within this time is abandoned |
+| Urgency | 0–7, as for any message: urgent topics go before bulk data on the same session |
+| Rate | a subscriber asking for fewer values per second than the topic has gets every n-th value ("latest only": at most one per period) |
+| History | how many stored values a new subscriber gets first, oldest first |
+| Lifespan | how long after it was taken a stored value is still sent to a new subscriber |
+
+A subscriber of an "every value" topic that falls too far behind (1024 values queued at the publisher) is
+dropped rather than allowed to slow the publisher; `GraphClient::ended` reports it. A subscriber of a
+"latest only" topic is never dropped for being slow; it just gets fewer values.
+
+Measured with the `graph_pingpong` example (`crates/kin-std/examples`), one value published and echoed
+straight back, 32-byte values, between two machines on the same gigabit LAN:
+
+| Rate | Round trip, median | Round trip, 99th percentile | CPU per value, each side |
+|---|---|---|---|
+| 100 Hz | 220 µs | 450 µs | 80–120 µs |
+| 1 kHz | 140 µs | 220 µs | 50 µs |
+
+A plain `ping` between the same two machines takes at least 116 µs. The CPU time counts everything a
+process did, sending and receiving included, so at 100 Hz the fixed cost of the threads waiting between
+values weighs more.
+
 ## A robot as a site
 
 A robot is usually several graph nodes: a main computer, boards for the joints, a camera. A
@@ -84,6 +132,7 @@ boundary is the main computer. Announces from the joint boards then stay inside 
 
 ## Not implemented yet
 
-Subscribing to topics and receiving values (#131), fan-out to many subscribers (#132), shared memory on
-one machine (#133), services and actions (#134), site time (#135), and the `kin graph` and `kin topic`
+Capability tokens on subscriptions (#46), fan-out to many subscribers with sealed values and repeaters
+(#132), shared memory on one machine (#133), services and actions (#134), site time (#135; until then a
+value's time is the publisher's clock, in nanoseconds since 1970), and the `kin graph` and `kin topic`
 tools (#136).

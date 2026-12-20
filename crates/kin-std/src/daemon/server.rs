@@ -24,8 +24,8 @@ use kin_net::identity::Address;
 
 use super::DaemonConfig;
 use super::proto::{
-    self, Dec, Enc, MAGIC, MAX_DATA, MAX_FRAME, MIN_VERSION, MSG_FIRST, MSG_LAST, MSG_WINDOW,
-    NO_DEADLINE, VERSION, WINDOW, op, t,
+    self, Dec, Enc, MAGIC, MAX_DATA, MAX_FRAME, MIN_VERSION, MSG_FIRST, MSG_LAST, MSG_LATEST,
+    MSG_WINDOW, NO_DEADLINE, VERSION, WINDOW, op, t,
 };
 use crate::endpoint::queue::ByteQueue;
 use crate::endpoint::{
@@ -244,9 +244,9 @@ struct DConn {
 struct DMsgs {
     // Client -> network.
     /// The message being received from the client: head, bytes so far.
-    asm: Option<(MessageOpts, usize, Vec<u8>)>,
+    asm: Option<(MessageOpts, Option<u64>, usize, Vec<u8>)>,
     /// Complete messages the connection's queue didn't take yet.
-    pending: VecDeque<(Vec<u8>, MessageOpts)>,
+    pending: VecDeque<(Vec<u8>, MessageOpts, Option<u64>)>,
     /// Message bytes the client has started.
     started: u64,
     /// Message bytes handed to the connection (or discarded).
@@ -712,6 +712,11 @@ impl Server {
                     let urgency = d.u8()?;
                     let deadline = deadline_in(d.u64()?);
                     let len = d.u32()? as usize;
+                    let latest = if flags & MSG_LATEST != 0 && c.version >= 4 {
+                        Some(d.u64()?)
+                    } else {
+                        None
+                    };
                     // One window of messages at most, and the message must fit the credit.
                     if m.asm.is_some()
                         || len as u64 > MSG_WINDOW
@@ -723,11 +728,12 @@ impl Server {
                     let cap = len.min(MAX_DATA);
                     m.asm = Some((
                         MessageOpts { urgency, deadline },
+                        latest,
                         len,
                         Vec::with_capacity(cap),
                     ));
                 }
-                let Some((_, len, data)) = &mut m.asm else {
+                let Some((_, _, len, data)) = &mut m.asm else {
                     return Err(proto::bad());
                 };
                 data.extend_from_slice(d.rest());
@@ -735,8 +741,8 @@ impl Server {
                     return Err(proto::bad());
                 }
                 if flags & MSG_LAST != 0 {
-                    let (opts, _, data) = m.asm.take().ok_or_else(proto::bad)?;
-                    m.pending.push_back((data, opts));
+                    let (opts, latest, _, data) = m.asm.take().ok_or_else(proto::bad)?;
+                    m.pending.push_back((data, opts, latest));
                 }
             }
             t::MSG_CREDIT if c.version >= 2 => {
@@ -1175,8 +1181,12 @@ fn deadline_in(us: u64) -> Option<Instant> {
 fn pump_messages(out: &mut Enc, out_pos: usize, conn: u32, dc: &mut DConn) {
     let m = &mut dc.msgs;
     // Client -> network: hand complete messages to the connection, in order.
-    while let Some((data, opts)) = m.pending.front() {
-        match dc.conn.try_send_message(data, *opts) {
+    while let Some((data, opts, latest)) = m.pending.front() {
+        let r = match latest {
+            Some(key) => dc.conn.send_latest_message(data, *opts, *key),
+            None => dc.conn.try_send_message(data, *opts),
+        };
+        match r {
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
             // Sent, or the connection is gone: either way the bytes are off our hands.
             _ => {}

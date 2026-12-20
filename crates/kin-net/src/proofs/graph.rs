@@ -109,12 +109,22 @@ fn any_entry<'a>(_: u64, _: &'a [u8]) -> Result<Option<crate::graph::catalog::En
     }
 }
 
-/// Any 0–8 input bytes as a control message: parsing never panics, never reports more bytes
-/// used than given, and a complete message uses its header plus its body. The catalog
-/// inside a CATALOG message is stubbed (any verdict); `entry_any` and `catalog_any` cover it.
+#[allow(dead_code)]
+fn any_body(_: u8, _: &[u8]) -> Result<crate::graph::control::Control<'static>, Error> {
+    if kani::any() {
+        Ok(crate::graph::control::Control::CatalogGet)
+    } else {
+        Err(Error::Invalid)
+    }
+}
+
+/// Any 0–8 input bytes as a control message's framing (`type ‖ len ‖ body`), with the body
+/// stubbed (any verdict; the `control_body_*` proofs cover the bodies): parsing never panics,
+/// never reports more bytes used than given, and a complete message uses its header plus its
+/// body.
 #[kani::proof]
 #[kani::unwind(11)]
-#[kani::stub(crate::graph::catalog::Catalog::parse, any_catalog)]
+#[kani::stub(crate::graph::control::body_of, any_body)]
 fn control_any() {
     let buf: [u8; 8] = kani::any();
     let n: usize = kani::any();
@@ -123,6 +133,60 @@ fn control_any() {
         assert!(used <= n);
         assert!(used >= 2);
     }
+}
+
+/// Any 0–`N` bytes as the body of a message of type `K`, at every length: parsing never
+/// panics. Lengths are concrete, so each is checked on its own; varints are modelled by
+/// `any_varint` (the decoder has its own proofs in `proofs::varint`).
+fn control_body<const K: u8, const N: usize>() {
+    let buf: [u8; N] = kani::any();
+    for n in 0..=N {
+        let _ = crate::graph::control::body_of(K, &buf[..n]);
+    }
+}
+
+/// CATALOG_CHANGED, 0–4 bytes. CATALOG is only `Catalog::parse` (`catalog_any`); CATALOG_GET
+/// and unknown types read nothing of the body.
+#[kani::proof]
+#[kani::unwind(7)]
+#[kani::stub(crate::wire::varint::decode, any_varint)]
+fn control_body_changed() {
+    control_body::<{ crate::graph::control::CATALOG_CHANGED }, 4>();
+}
+
+/// SUBSCRIBE, 0–4 bytes, with the delivery settings inside stubbed (`delivery_any` covers
+/// them).
+#[kani::proof]
+#[kani::unwind(7)]
+#[kani::stub(crate::graph::catalog::Delivery::parse, any_delivery)]
+#[kani::stub(crate::wire::varint::decode, any_varint)]
+fn control_body_subscribe() {
+    control_body::<{ crate::graph::control::SUBSCRIBE }, 4>();
+}
+
+/// SUBSCRIBED, 0–4 bytes, the delivery settings stubbed.
+#[kani::proof]
+#[kani::unwind(7)]
+#[kani::stub(crate::graph::catalog::Delivery::parse, any_delivery)]
+#[kani::stub(crate::wire::varint::decode, any_varint)]
+fn control_body_subscribed() {
+    control_body::<{ crate::graph::control::SUBSCRIBED }, 4>();
+}
+
+/// UNSUBSCRIBE, 0–4 bytes.
+#[kani::proof]
+#[kani::unwind(7)]
+#[kani::stub(crate::wire::varint::decode, any_varint)]
+fn control_body_unsubscribe() {
+    control_body::<{ crate::graph::control::UNSUBSCRIBE }, 4>();
+}
+
+/// REFUSED, 0–4 bytes.
+#[kani::proof]
+#[kani::unwind(7)]
+#[kani::stub(crate::wire::varint::decode, any_varint)]
+fn control_body_refused() {
+    control_body::<{ crate::graph::control::REFUSED }, 4>();
 }
 
 #[allow(dead_code)]
@@ -232,5 +296,20 @@ fn app_data_any() {
     if let Some(h) = crate::graph::catalog::hash_from_app_data(&buf[..n]) {
         assert!(n >= 17 && buf[0] == 1);
         assert!(h[..] == buf[1..17]);
+    }
+}
+
+/// Any 0–20 bytes as a value stream: the head never panics, and when it parses, the value is
+/// exactly the bytes after it (the head takes at least its 8-byte stamp and two varints).
+#[kani::proof]
+#[kani::unwind(22)]
+fn value_head_any() {
+    let buf: [u8; 20] = kani::any();
+    let n: usize = kani::any();
+    kani::assume(n <= buf.len());
+    if let Ok((_, value)) = crate::graph::control::ValueHead::parse(&buf[..n]) {
+        assert!(value.len() + 10 <= n);
+        let head = n - value.len();
+        assert!(value == &buf[head..n]);
     }
 }

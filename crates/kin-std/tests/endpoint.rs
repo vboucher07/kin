@@ -565,6 +565,66 @@ fn messages_both_ways() {
     h.join().unwrap();
 }
 
+/// "Latest only" messages to a receiver that isn't reading yet: newer messages replace the
+/// older ones (in the transport, or in the queue before it), so when it reads it gets few,
+/// never one older than another, and the newest. Each was delivered, reset (and reported) or
+/// replaced.
+#[test]
+fn latest_messages_replace_queued_ones() {
+    const N: u32 = 300;
+    let client = bind(25, 1, Vec::new());
+    let (srv, dest) = server(26, 1, &[&client]);
+    let (go_tx, go_rx) = std::sync::mpsc::channel::<()>();
+    let h = thread::spawn(move || {
+        let conn = srv.accept_timeout(T).unwrap();
+        go_rx.recv().unwrap();
+        let (mut got, mut dropped) = (Vec::new(), 0);
+        loop {
+            match conn.recv_message_timeout(T).unwrap() {
+                Message::Data { data, .. } if data == b"end" => break,
+                Message::Data { data, .. } => {
+                    got.push(u32::from_le_bytes(data[..4].try_into().unwrap()))
+                }
+                Message::Dropped { error_code, .. } => {
+                    assert_eq!(error_code, kin_net::stream::reset_code::SUPERSEDED);
+                    dropped += 1;
+                }
+            }
+        }
+        conn.send_message(b"ok", MessageOpts::default()).unwrap();
+        conn.wait_closed(Some(T)).unwrap();
+        (got, dropped)
+    });
+    let conn = connect(&client, &dest.address);
+    for i in 0..N {
+        let mut m = i.to_le_bytes().to_vec();
+        m.resize(300_000, i as u8);
+        conn.send_latest_message(&m, MessageOpts::default(), 1)
+            .unwrap();
+    }
+    conn.send_latest_message(b"end", MessageOpts::urgency(7), 2)
+        .unwrap();
+    go_tx.send(()).unwrap();
+    match conn.recv_message_timeout(T).unwrap() {
+        Message::Data { data, .. } => assert_eq!(data, b"ok"),
+        m => panic!("unexpected {m:?}"),
+    }
+    let st = conn.stats().unwrap();
+    drop(conn);
+    let (got, dropped) = h.join().unwrap();
+    assert_eq!(got.last(), Some(&(N - 1)), "{got:?}");
+    assert!(got.windows(2).all(|w| w[0] < w[1]), "{got:?}");
+    assert!(
+        dropped <= st.transport.messages_superseded as usize,
+        "{st:?}"
+    );
+    assert_eq!(
+        got.len() + dropped + st.messages_superseded as usize,
+        N as usize,
+        "{dropped} dropped, {st:?}"
+    );
+}
+
 #[test]
 fn message_deadlines() {
     let client = bind(23, 1, Vec::new());

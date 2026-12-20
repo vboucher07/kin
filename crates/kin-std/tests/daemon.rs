@@ -493,6 +493,68 @@ fn messages_both_ways() {
     cleanup(db);
 }
 
+/// "Latest only" messages through daemons: older ones are replaced or reset (code
+/// SUPERSEDED), the receiver never sees one older than another it already has, and the newest
+/// arrives.
+#[test]
+fn latest_messages_through_daemons() {
+    const N: u32 = 200;
+    let (da, db, client, server, dest) = msg_pair(29, 30);
+    let h = thread::spawn(move || {
+        let conn = server.accept_timeout(T).unwrap();
+        let (mut got, mut dropped) = (Vec::new(), 0);
+        loop {
+            match conn.recv_message_timeout(T).unwrap() {
+                Message::Data { data, .. } if data == b"end" => break,
+                Message::Data { data, .. } => {
+                    got.push(u32::from_le_bytes(data[..4].try_into().unwrap()))
+                }
+                Message::Dropped { error_code, .. } => {
+                    assert_eq!(error_code, kin_net::stream::reset_code::SUPERSEDED);
+                    dropped += 1;
+                }
+            }
+        }
+        conn.send_message(b"ok", MessageOpts::default()).unwrap();
+        conn.wait_closed(Some(T)).unwrap();
+        (got, dropped, server)
+    });
+    let conn = msg_connect(&client, &dest);
+    for i in 0..N {
+        let mut m = i.to_le_bytes().to_vec();
+        m.extend(pattern(i as u8, 300_000));
+        conn.send_latest_message(&m, MessageOpts::default(), 1)
+            .unwrap();
+    }
+    // A different key is never replaced by those.
+    conn.send_latest_message(b"end", MessageOpts::urgency(7), 2)
+        .unwrap();
+    match conn.recv_message_timeout(T).unwrap() {
+        Message::Data { data, .. } => assert_eq!(data, b"ok"),
+        m => panic!("unexpected {m:?}"),
+    }
+    let st = conn.stats().unwrap();
+    drop(conn);
+    let (got, dropped, server) = h.join().unwrap();
+    assert_eq!(got.last(), Some(&(N - 1)), "{got:?}");
+    assert!(got.windows(2).all(|w| w[0] < w[1]), "{got:?}");
+    // Each one was delivered, reset by the transport (and reported to the receiver), or
+    // replaced before the transport took it (here or at the daemon). How many were replaced
+    // depends on how fast the path is.
+    assert!(
+        dropped <= st.transport.messages_superseded as usize,
+        "{st:?}"
+    );
+    assert_eq!(
+        got.len() + dropped + st.messages_superseded as usize,
+        N as usize,
+        "{dropped} dropped, {st:?}"
+    );
+    drop((client, server));
+    cleanup(da);
+    cleanup(db);
+}
+
 #[test]
 fn message_deadlines() {
     let (da, db, client, server, dest) = msg_pair(23, 24);

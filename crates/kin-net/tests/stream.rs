@@ -1369,6 +1369,64 @@ fn refused_message_stops_the_sender() {
     assert_eq!(net.ep[1].stream_recv_buffered(id), None);
 }
 
+/// "Latest only" messages on a slow link: a newer message with the same key resets the older
+/// unfinished ones (code SUPERSEDED), only the newest arrives, and other keys are untouched.
+#[test]
+fn latest_message_supersedes_older_ones() {
+    use kin_net::stream::{MessageOpts, StreamEvent, reset_code};
+    let link = LinkCfg {
+        rate: 250, // 2 Mbit/s: a 50 KB message takes 0.2 s
+        ..LAN100
+    };
+    let mut net = Net::new(std_pair(0), link, 53);
+    let msg = |v: u8| vec![v; 50_000];
+    let opts = MessageOpts::default();
+    let old: Vec<u64> = (1..=3)
+        .map(|v| net.ep[0].send_latest_message(&msg(v), opts, 7).unwrap())
+        .collect();
+    let other = net.ep[0].send_latest_message(&msg(9), opts, 8).unwrap();
+    // Let some of the third one go out, then replace it too.
+    let end = net.now + 50_000;
+    while net.now < end {
+        net.io();
+        net.advance(end);
+    }
+    let newest = net.ep[0].send_latest_message(&msg(4), opts, 7).unwrap();
+    let end = net.now + 5_000_000;
+    let mut events = Vec::new();
+    while net.now < end {
+        net.io();
+        events.extend(std::iter::from_fn(|| net.ep[1].poll_stream_event()));
+        net.advance(end);
+    }
+    let mut delivered = Vec::new();
+    let mut dropped = Vec::new();
+    for e in &events {
+        match *e {
+            StreamEvent::Message { stream, .. } => {
+                let mut buf = vec![0u8; 60_000];
+                let n = net.ep[1].read_message(stream, &mut buf).unwrap();
+                delivered.push((stream, buf[0], n));
+            }
+            StreamEvent::MessageDropped { stream, error_code } => {
+                assert!(old.contains(&stream), "{stream} dropped");
+                assert_eq!(error_code, reset_code::SUPERSEDED);
+                dropped.push(stream);
+            }
+            _ => {}
+        }
+    }
+    delivered.sort();
+    let mut want = vec![(other, 9, 50_000), (newest, 4, 50_000)];
+    want.sort();
+    assert_eq!(delivered, want, "{events:?}");
+    assert_eq!(net.ep[0].stats().messages_superseded, 3);
+    // Every superseded message is reported, even those the receiver never got data of:
+    // a receiver can account for every stream ID.
+    dropped.sort();
+    assert_eq!(dropped, old);
+}
+
 /// Messages with deadlines next to a bulk stream at 0, 5 and 20 % loss and 50 ms RTT: every
 /// message is either delivered intact or dropped on both sides, late ones are dropped, the
 /// bulk data arrives byte-exact, and no stream slot leaks.

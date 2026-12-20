@@ -444,6 +444,10 @@ pub enum Message {
 pub(crate) struct OutMsg {
     data: Vec<u8>,
     opts: MessageOpts,
+    /// "Latest only" key ([`Connection::send_latest_message`]).
+    latest: Option<u64>,
+    /// Tag for [`Connection::discard_queued_messages`].
+    tag: Option<u64>,
 }
 
 /// Transport counters of a connection plus the endpoint's own.
@@ -458,6 +462,9 @@ pub struct ConnectionStats {
     pub messages_expired: u64,
     /// Messages the transport refused (larger than the peer's stream window).
     pub messages_failed: u64,
+    /// Messages replaced here by a newer one with the same key before the transport took
+    /// them ([`Connection::send_latest_message`]; the transport counts those it reset).
+    pub messages_superseded: u64,
 }
 
 /// Endpoint-wide counters, summed over the shards.
@@ -959,6 +966,7 @@ pub(crate) struct ConnState {
     msg_flow: remote::MsgFlow,
     messages_expired: u64,
     messages_failed: u64,
+    messages_superseded: u64,
     waiters: usize,
     data_waiters: usize,
 }
@@ -2225,6 +2233,8 @@ impl Connection {
             st.dgram_out.push_back(OutMsg {
                 data: data.to_vec(),
                 opts,
+                latest: None,
+                tag: None,
             });
             c.kick(st);
             Some(Ok(()))
@@ -2252,6 +2262,8 @@ impl Connection {
                 st.dgram_out.push_back(OutMsg {
                     data: datagrams[next].to_vec(),
                     opts: MessageOpts::default(),
+                    latest: None,
+                    tag: None,
                 });
                 next += 1;
             }
@@ -2292,6 +2304,18 @@ impl Connection {
         deadline: Option<StdInstant>,
         nonblocking: bool,
     ) -> io::Result<()> {
+        self.queue_message(data, opts, None, None, deadline, nonblocking)
+    }
+
+    fn queue_message(
+        &self,
+        data: &[u8],
+        opts: MessageOpts,
+        latest: Option<u64>,
+        tag: Option<u64>,
+        deadline: Option<StdInstant>,
+        nonblocking: bool,
+    ) -> io::Result<()> {
         no_daemon(&self.c)?;
         let c = &self.c;
         let mut data = Some(data);
@@ -2300,6 +2324,24 @@ impl Connection {
                 return Some(Err(closed_err(r)));
             }
             let d = data?;
+            if let Some(key) = latest {
+                // A queued older message with this key is replaced (not one already partly
+                // handed to a daemon).
+                let skip = usize::from(st.msg_tx_pos > 0);
+                let before = st.msg_out.len();
+                let mut freed = 0;
+                let mut k = 0;
+                st.msg_out.retain(|m| {
+                    k += 1;
+                    let drop = k > skip && m.latest == Some(key);
+                    if drop {
+                        freed += m.data.len();
+                    }
+                    !drop
+                });
+                st.msg_out_bytes -= freed;
+                st.messages_superseded += (before - st.msg_out.len()) as u64;
+            }
             if !st.msg_out.is_empty() && st.msg_out_bytes + d.len() > MSG_OUT_CAP {
                 return None;
             }
@@ -2308,6 +2350,8 @@ impl Connection {
             st.msg_out.push_back(OutMsg {
                 data: d.to_vec(),
                 opts,
+                latest,
+                tag,
             });
             c.kick(st);
             Some(Ok(()))
@@ -2335,6 +2379,52 @@ impl Connection {
         timeout: Duration,
     ) -> io::Result<()> {
         self.send_message_inner(data, opts, deadline(Some(timeout)), false)
+    }
+
+    /// [`Self::try_send_message`] for "latest value only" data: an earlier message with the
+    /// same `key` still queued here is replaced, and one the transport has but hasn't fully
+    /// delivered is reset with `kin_net::stream::reset_code::SUPERSEDED` (the receiver gets
+    /// [`Message::Dropped`] for it). A slow path then carries the newest message, not a queue
+    /// of old ones. Never waits (`WouldBlock` when the queue is full of other messages).
+    pub fn send_latest_message(&self, data: &[u8], opts: MessageOpts, key: u64) -> io::Result<()> {
+        self.queue_message(data, opts, Some(key), Some(key), None, true)
+    }
+
+    /// [`Self::try_send_message`] with a tag, so that the message can be taken back with
+    /// [`Self::discard_queued_messages`] while it is still queued here.
+    pub fn try_send_tagged_message(
+        &self,
+        data: &[u8],
+        opts: MessageOpts,
+        tag: u64,
+    ) -> io::Result<()> {
+        self.queue_message(data, opts, None, Some(tag), None, true)
+    }
+
+    /// Drops the messages tagged `tag` that are still queued here (not those already handed to
+    /// the transport, nor one partly handed to a daemon); returns how many. The peer never
+    /// hears of them.
+    pub fn discard_queued_messages(&self, tag: u64) -> usize {
+        let mut st = self.c.lock();
+        let skip = usize::from(st.msg_tx_pos > 0);
+        let before = st.msg_out.len();
+        let mut freed = 0;
+        let mut k = 0;
+        st.msg_out.retain(|m| {
+            k += 1;
+            let drop = k > skip && m.tag == Some(tag);
+            if drop {
+                freed += m.data.len();
+            }
+            !drop
+        });
+        st.msg_out_bytes -= freed;
+        let n = before - st.msg_out.len();
+        if n > 0 {
+            // Room for senders waiting on a full queue.
+            self.c.cond.notify_all();
+        }
+        n
     }
 
     /// Messages queued here and not yet handed to the transport.
@@ -2447,6 +2537,7 @@ impl Connection {
             datagrams_dropped: st.datagrams_dropped,
             messages_expired: st.messages_expired,
             messages_failed: st.messages_failed,
+            messages_superseded: st.messages_superseded,
         })
     }
 
