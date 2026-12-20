@@ -269,11 +269,19 @@ fn a_subscriber_too_far_behind_is_dropped() {
     let mut sent = 0;
     while x.subscribers() == 2 {
         assert!(std::time::Instant::now() < deadline, "never dropped");
-        x.publish(&v).unwrap();
+        let seq = x.publish(&v).unwrap();
         sent += 1;
-        // The fast one keeps up.
-        while fast.recv(Duration::ZERO).unwrap().is_some() {}
+        // The fast one keeps up: it has each value before the next is published, so only the
+        // slow one can fall behind, however slow the machine.
+        if x.subscribers() == 2 {
+            let got = fast
+                .recv(T)
+                .unwrap()
+                .expect("the fast subscriber fell behind");
+            assert_eq!(got.seq, seq);
+        }
     }
+    assert!(fast.ended().is_empty());
     assert!(sent > 10);
     let deadline = std::time::Instant::now() + T;
     loop {
