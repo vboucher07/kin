@@ -537,7 +537,11 @@ fn service(
     // Messages out, in order.
     while let Some(m) = st.msg_out.front() {
         let r = match core_opts(d, m.opts) {
-            Some(opts) => d.node.send_message(id, &m.data, opts).map(|_| ()),
+            Some(opts) => match m.latest {
+                Some(key) => d.node.send_latest_message(id, &m.data, opts, key),
+                None => d.node.send_message(id, &m.data, opts),
+            }
+            .map(|_| ()),
             None => {
                 st.messages_expired += 1;
                 Ok(())

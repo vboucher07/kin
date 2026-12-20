@@ -192,6 +192,9 @@ pub mod reset_code {
     pub const EXPIRED: u64 = 0x01;
     /// The receiver refused a message ([`super::Transport::refuse_message`]).
     pub const REFUSED: u64 = 0x02;
+    /// A newer message with the same key replaced it before it was fully acknowledged
+    /// ([`super::Transport::send_latest_message`]).
+    pub const SUPERSEDED: u64 = 0x03;
 }
 
 /// Bidirectional (0) or unidirectional (1) stream, from the ID's bit 1.
@@ -507,6 +510,8 @@ pub struct Stats {
     pub streams_reset: u64,
     /// Messages reset because their deadline passed.
     pub messages_expired: u64,
+    /// Messages reset because a newer one with the same key replaced them.
+    pub messages_superseded: u64,
     /// Queued datagrams dropped because their deadline passed.
     pub datagrams_expired: u64,
     /// Bytes of stream buffers held (send and receive; fixed storage: all of them).
@@ -531,6 +536,8 @@ struct Stream<B: Storage, const R: usize> {
     incremental: bool,
     /// Reset our direction if it isn't fully acknowledged by then (messages).
     deadline: Option<Instant>,
+    /// A newer message with this key replaces this one ([`Transport::send_latest_message`]).
+    latest: Option<u64>,
     // Send side, in send coordinates (the FIN is a virtual byte at the final size).
     sbuf: B,
     /// Everything below is acknowledged.
@@ -583,6 +590,7 @@ impl<B: Storage, const R: usize> Stream<B, R> {
             urgency: DEFAULT_URGENCY,
             incremental: true,
             deadline: None,
+            latest: None,
             sbuf: b.send,
             s_acked: 0,
             s_write: 0,
@@ -623,6 +631,7 @@ impl<B: Storage, const R: usize> Stream<B, R> {
         self.urgency = DEFAULT_URGENCY;
         self.incremental = true;
         self.deadline = None;
+        self.latest = None;
         self.s_acked = 0;
         self.s_write = 0;
         self.s_next = 0;
@@ -1862,6 +1871,35 @@ impl<B: Storage, const N: usize, const P: usize, const R: usize> Transport<B, N,
         s.incremental = false;
         s.deadline = opts.deadline;
         Ok(s.id)
+    }
+
+    /// [`Self::send_message`] for "latest value only" data: every earlier message sent with the
+    /// same `key` that is not yet fully acknowledged is reset with [`reset_code::SUPERSEDED`], so a
+    /// slow path carries the newest message, not a queue of old ones. The older messages are
+    /// reset only once the new one is accepted (on error nothing changes).
+    pub fn send_latest_message(
+        &mut self,
+        data: &[u8],
+        opts: MessageOpts,
+        key: u64,
+    ) -> Result<u64, StreamError> {
+        let id = self.send_message(data, opts)?;
+        // Backwards: freeing a slot shifts the ones after it.
+        for k in (0..self.n_active).rev() {
+            let i = self.active_at(k);
+            let s = &mut self.streams[i];
+            if s.id != id && s.latest == Some(key) {
+                s.latest = None;
+                if self.reset_send(i, reset_code::SUPERSEDED) {
+                    self.stats.messages_superseded += 1;
+                }
+                self.maybe_free(i);
+            }
+        }
+        if let Some(i) = self.find(id) {
+            self.streams[i].latest = Some(key);
+        }
+        Ok(id)
     }
 
     /// Reads a complete message (reported by [`Self::poll_stream_event`]) into `buf` and

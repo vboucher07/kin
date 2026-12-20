@@ -99,7 +99,9 @@
 //! the last chunk (at most [`MAX_DATA`] bytes each), and nothing else interleaves with its
 //! chunks in that direction. The first frame carries the head: app → daemon
 //! `urgency u8 | deadline_us u64 | len u32` (`deadline_us` is the time left at that moment,
-//! `u64::MAX` for none; the daemon turns it into its own clock), daemon → app
+//! `u64::MAX` for none; the daemon turns it into its own clock), then, with flag bit 2
+//! (version 4), `key u64`: the message replaces earlier ones with that key
+//! (`Connection::send_latest_message`); daemon → app
 //! `stream u64 | len u32`. A message may start only when `len` fits the remaining credit, and
 //! `len` is at most `msg_window` (the app counts a larger one as failed, the daemon drops a
 //! client that sends one), so a client can't make the daemon buffer more than one window of
@@ -157,6 +159,8 @@ pub const MSG_WINDOW: u64 = 16 << 20;
 pub const MSG_FIRST: u8 = 1;
 /// `MESSAGE` flag: last chunk of a message.
 pub const MSG_LAST: u8 = 2;
+/// `MESSAGE` flag (version 4, first chunk only): a "latest only" key follows the head.
+pub const MSG_LATEST: u8 = 4;
 /// `deadline_us` of "no deadline".
 pub const NO_DEADLINE: u64 = u64::MAX;
 
@@ -344,6 +348,8 @@ impl Enc {
             t.buffer_bytes,
             s.messages_expired,
             s.messages_failed,
+            t.messages_superseded,
+            s.messages_superseded,
         ];
         self.u8(v.len() as u8);
         for x in v {
@@ -625,7 +631,7 @@ impl<'a> Dec<'a> {
         Ok(v)
     }
     pub(crate) fn conn_stats(&mut self) -> R<ConnectionStats> {
-        let v: [u64; 19] = self.counters()?;
+        let v: [u64; 21] = self.counters()?;
         let transport = Stats {
             packets_sent: v[0],
             packets_lost: v[1],
@@ -641,6 +647,7 @@ impl<'a> Dec<'a> {
             spurious_losses: v[11],
             streams_reset: v[12],
             messages_expired: v[13],
+            messages_superseded: v[19],
             datagrams_expired: v[14],
             buffer_bytes: v[16],
             bbr_state: bbr_from_u8(self.u8()?),
@@ -652,6 +659,7 @@ impl<'a> Dec<'a> {
             datagrams_dropped: v[15],
             messages_expired: v[17],
             messages_failed: v[18],
+            messages_superseded: v[20],
         })
     }
     pub(crate) fn status(&mut self) -> R<NodeStatus> {
@@ -984,6 +992,8 @@ mod tests {
         cs.datagrams_dropped = 7;
         cs.messages_expired = 4;
         cs.messages_failed = 2;
+        cs.messages_superseded = 3;
+        cs.transport.messages_superseded = 6;
         let mut es = EndpointStats {
             sessions: 3,
             ..EndpointStats::default()

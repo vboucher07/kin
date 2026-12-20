@@ -5,7 +5,7 @@
 //! the bytes received so far. Only the messages implemented so far have their own variants;
 //! the others arrive as [`Control::Other`].
 
-use super::catalog::{Catalog, Fields, MAX_CATALOG};
+use super::catalog::{Catalog, Delivery, Fields, MAX_CATALOG, int, put_bytes, put_int};
 use super::codec::{Error, Reader, Writer};
 
 /// Largest control message body, in bytes: a catalog.
@@ -20,6 +20,20 @@ pub const REFUSED: u8 = 6;
 pub const TOPIC_KEY: u8 = 7;
 pub const CATALOG_CHANGED: u8 = 8;
 
+/// `REFUSED` reasons (§6).
+pub mod reason {
+    /// No such topic or service.
+    pub const UNKNOWN: u64 = 1;
+    /// The token doesn't allow it.
+    pub const NOT_ALLOWED: u64 = 2;
+    /// The requested delivery settings can't be met.
+    pub const DELIVERY: u64 = 3;
+    /// The node has as many subscribers as it takes.
+    pub const TOO_MANY: u64 = 4;
+    /// The subscriber fell too far behind ("every value" topics) and was unsubscribed.
+    pub const BEHIND: u64 = 5;
+}
+
 /// One control message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Control<'a> {
@@ -29,6 +43,26 @@ pub enum Control<'a> {
     Catalog(Catalog<'a>),
     /// The node's catalog changed to the one with this hash.
     CatalogChanged([u8; 16]),
+    /// A peer subscribes to a topic.
+    Subscribe {
+        topic_id: u64,
+        request: Delivery,
+        /// A capability token (§12), unchecked here.
+        token: Option<&'a [u8]>,
+        /// The first sequence number wanted from history.
+        from_seq: Option<u64>,
+    },
+    /// The node accepted a subscription with these settings.
+    Subscribed {
+        topic_id: u64,
+        granted: Delivery,
+        /// The topic key, for sealed topics (§8).
+        topic_key: Option<&'a [u8]>,
+    },
+    /// A peer ends a subscription.
+    Unsubscribe { topic_id: u64 },
+    /// The node refused (or ended) a subscription or request: [`reason`].
+    Refused { id: u64, reason: u64 },
     /// A message of another type, not checked here.
     Other { kind: u8, body: &'a [u8] },
 }
@@ -49,6 +83,11 @@ pub fn parse(buf: &[u8]) -> Result<Option<(Control<'_>, usize)>, Error> {
         return Ok(None);
     };
     let used = buf.len() - r.remaining().len();
+    Ok(Some((body_of(kind, body)?, used)))
+}
+
+/// The message of type `kind` with this body.
+pub(crate) fn body_of(kind: u8, body: &[u8]) -> Result<Control<'_>, Error> {
     let msg = match kind {
         CATALOG_GET => Control::CatalogGet,
         CATALOG => Control::Catalog(Catalog::parse(body)?),
@@ -62,9 +101,66 @@ pub fn parse(buf: &[u8]) -> Result<Option<(Control<'_>, usize)>, Error> {
             }
             Control::CatalogChanged(hash.ok_or(Error::UnexpectedEnd)?)
         }
+        SUBSCRIBE => {
+            let (mut id, mut request, mut token, mut from_seq) =
+                (None, Delivery::default(), None, None);
+            for f in Fields::new(body) {
+                let (k, v) = f?;
+                match k {
+                    1 => id = Some(int(v)?),
+                    2 => request = Delivery::parse(v)?,
+                    3 => token = Some(v),
+                    4 => from_seq = Some(int(v)?),
+                    _ => {}
+                }
+            }
+            Control::Subscribe {
+                topic_id: id.ok_or(Error::UnexpectedEnd)?,
+                request,
+                token,
+                from_seq,
+            }
+        }
+        SUBSCRIBED => {
+            let (mut id, mut granted, mut topic_key) = (None, Delivery::default(), None);
+            for f in Fields::new(body) {
+                let (k, v) = f?;
+                match k {
+                    1 => id = Some(int(v)?),
+                    2 => granted = Delivery::parse(v)?,
+                    3 => topic_key = Some(v),
+                    _ => {}
+                }
+            }
+            Control::Subscribed {
+                topic_id: id.ok_or(Error::UnexpectedEnd)?,
+                granted,
+                topic_key,
+            }
+        }
+        UNSUBSCRIBE | REFUSED => {
+            let (mut id, mut why) = (None, None);
+            for f in Fields::new(body) {
+                let (k, v) = f?;
+                match k {
+                    1 => id = Some(int(v)?),
+                    2 => why = Some(int(v)?),
+                    _ => {}
+                }
+            }
+            let id = id.ok_or(Error::UnexpectedEnd)?;
+            if kind == UNSUBSCRIBE {
+                Control::Unsubscribe { topic_id: id }
+            } else {
+                Control::Refused {
+                    id,
+                    reason: why.ok_or(Error::UnexpectedEnd)?,
+                }
+            }
+        }
         _ => Control::Other { kind, body },
     };
-    Ok(Some((msg, used)))
+    Ok(msg)
 }
 
 /// Writes a message with `body` written by `f`; returns its length.
@@ -99,6 +195,99 @@ pub fn catalog_changed(buf: &mut [u8], hash: &[u8; 16]) -> Result<usize, Error> 
     })
 }
 
+/// `SUBSCRIBE`.
+pub fn subscribe(
+    buf: &mut [u8],
+    topic_id: u64,
+    request: &Delivery,
+    token: Option<&[u8]>,
+    from_seq: Option<u64>,
+) -> Result<usize, Error> {
+    write(buf, SUBSCRIBE, |w| {
+        put_int(w, 1, topic_id)?;
+        w.varint(2)?;
+        w.nested(|w| request.put(w))?;
+        if let Some(t) = token {
+            put_bytes(w, 3, t)?;
+        }
+        if let Some(s) = from_seq {
+            put_int(w, 4, s)?;
+        }
+        Ok(())
+    })
+}
+
+/// `SUBSCRIBED`.
+pub fn subscribed(
+    buf: &mut [u8],
+    topic_id: u64,
+    granted: &Delivery,
+    topic_key: Option<&[u8]>,
+) -> Result<usize, Error> {
+    write(buf, SUBSCRIBED, |w| {
+        put_int(w, 1, topic_id)?;
+        w.varint(2)?;
+        w.nested(|w| granted.put(w))?;
+        if let Some(k) = topic_key {
+            put_bytes(w, 3, k)?;
+        }
+        Ok(())
+    })
+}
+
+/// `UNSUBSCRIBE`.
+pub fn unsubscribe(buf: &mut [u8], topic_id: u64) -> Result<usize, Error> {
+    write(buf, UNSUBSCRIBE, |w| put_int(w, 1, topic_id))
+}
+
+/// `REFUSED` with a [`reason`].
+pub fn refused(buf: &mut [u8], id: u64, reason: u64) -> Result<usize, Error> {
+    write(buf, REFUSED, |w| {
+        put_int(w, 1, id)?;
+        put_int(w, 2, reason)
+    })
+}
+
+/// The head of a value stream (§6): `topic_id:varint ‖ seq:varint ‖ stamp:i64 LE`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ValueHead {
+    pub topic_id: u64,
+    /// Counts up per topic from 0.
+    pub seq: u64,
+    /// When the value was taken, in nanoseconds of site time (§11).
+    pub stamp: i64,
+}
+
+impl ValueHead {
+    /// Largest encoded head.
+    pub const MAX_LEN: usize = 8 + 8 + 8;
+
+    /// Splits a value stream into its head and the value after it.
+    pub fn parse(stream: &[u8]) -> Result<(ValueHead, &[u8]), Error> {
+        let mut r = Reader::new(stream);
+        let topic_id = r.varint()?;
+        let seq = r.varint()?;
+        let stamp = i64::from_le_bytes(r.take(8)?.try_into().map_err(|_| Error::Invalid)?);
+        Ok((
+            ValueHead {
+                topic_id,
+                seq,
+                stamp,
+            },
+            r.remaining(),
+        ))
+    }
+
+    /// Writes the head; returns its length.
+    pub fn write(&self, buf: &mut [u8]) -> Result<usize, Error> {
+        let mut w = Writer::new(buf);
+        w.varint(self.topic_id)?;
+        w.varint(self.seq)?;
+        w.bytes(&self.stamp.to_le_bytes())?;
+        Ok(w.len())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -131,5 +320,87 @@ mod tests {
         );
         // A body longer than MAX_BODY is refused as soon as its length is read.
         assert_eq!(parse(&[2, 0x80, 0x02, 0, 0]), Err(Error::TooLong));
+    }
+
+    #[test]
+    fn subscription_messages_round_trip() {
+        use crate::graph::catalog::Reliability;
+        let mut buf = [0u8; 128];
+        let req = Delivery {
+            reliability: Some(Reliability::Latest),
+            rate: Some(10),
+            history: Some(3),
+            ..Delivery::default()
+        };
+        let n = subscribe(&mut buf, 300, &req, Some(b"tok"), Some(7)).unwrap();
+        for k in 0..n {
+            assert_eq!(parse(&buf[..k]), Ok(None), "{k} bytes");
+        }
+        assert_eq!(
+            parse(&buf[..n]),
+            Ok(Some((
+                Control::Subscribe {
+                    topic_id: 300,
+                    request: req,
+                    token: Some(b"tok"),
+                    from_seq: Some(7)
+                },
+                n
+            )))
+        );
+        let n = subscribe(&mut buf, 1, &Delivery::default(), None, None).unwrap();
+        assert!(matches!(
+            parse(&buf[..n]),
+            Ok(Some((
+                Control::Subscribe {
+                    topic_id: 1,
+                    token: None,
+                    from_seq: None,
+                    ..
+                },
+                _
+            )))
+        ));
+        let n = subscribed(&mut buf, 2, &req, None).unwrap();
+        assert_eq!(
+            parse(&buf[..n]),
+            Ok(Some((
+                Control::Subscribed {
+                    topic_id: 2,
+                    granted: req,
+                    topic_key: None
+                },
+                n
+            )))
+        );
+        let n = unsubscribe(&mut buf, 5).unwrap();
+        assert_eq!(
+            parse(&buf[..n]),
+            Ok(Some((Control::Unsubscribe { topic_id: 5 }, n)))
+        );
+        let n = refused(&mut buf, 5, reason::BEHIND).unwrap();
+        assert_eq!(
+            parse(&buf[..n]),
+            Ok(Some((Control::Refused { id: 5, reason: 5 }, n)))
+        );
+        // A subscription without a topic, or a refusal without a reason, is malformed.
+        assert_eq!(parse(&[SUBSCRIBE, 0]), Err(Error::UnexpectedEnd));
+        assert_eq!(parse(&[REFUSED, 3, 1, 1, 5]), Err(Error::UnexpectedEnd));
+    }
+
+    #[test]
+    fn value_head_round_trips() {
+        let h = ValueHead {
+            topic_id: 70_000,
+            seq: 1,
+            stamp: -5,
+        };
+        let mut buf = [0u8; ValueHead::MAX_LEN + 3];
+        let n = h.write(&mut buf).unwrap();
+        buf[n..n + 3].copy_from_slice(b"abc");
+        assert_eq!(ValueHead::parse(&buf[..n + 3]), Ok((h, &b"abc"[..])));
+        for k in 0..n {
+            assert!(ValueHead::parse(&buf[..k]).is_err(), "{k} bytes");
+        }
     }
 }

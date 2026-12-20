@@ -70,11 +70,14 @@ FINAL_SIZE_ERROR.
 
 **Reset and stop** (as in QUIC): RESET_STREAM abandons the sender's direction; its final size is what had been
 sent, and counts against flow control. STOP_SENDING asks the peer to reset its direction, with the code
-given. An application may use any error code; the transport itself uses 1 (a message's deadline passed)
-and 2 (the receiver refused a message).
+given. An application may use any error code; the transport itself uses 1 (a message's deadline passed),
+2 (the receiver refused a message) and 3 (a newer message replaced it).
 
 **Messages**: a message is a unidirectional stream written whole and finished at once. A sender may give it
-a deadline, after which it resets it with code 1 if it isn't fully acknowledged.
+a deadline, after which it resets it with code 1 if it isn't fully acknowledged. A sender may also give it a
+**key** (local, never sent): a new message with the same key replaces the older ones, which are reset with
+code 3 (**superseded**) if they aren't fully acknowledged. A slow path then carries the newest message, not a
+queue of old ones. The receiver learns of each reset message, so it can account for every stream ID.
 
 ## 4. Flow control
 

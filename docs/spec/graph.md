@@ -256,18 +256,26 @@ fields, except for `CATALOG`, whose body is the catalog itself. A message of an 
 | 3 `SUBSCRIBE` | peer → node | `topic_id` (1), `request` (2, §7), `token` (3, §12), `from_seq` (4, optional) |
 | 4 `SUBSCRIBED` | node → peer | `topic_id` (1), `granted` (2, §7), `topic_key` (3, §8, if sealed) |
 | 5 `UNSUBSCRIBE` | peer → node | `topic_id` (1) |
-| 6 `REFUSED` | node → peer | `topic_id` or `service_id` (1), `reason` (2, varint: 1 unknown, 2 not allowed, 3 delivery settings not met, 4 too many subscribers) |
+| 6 `REFUSED` | node → peer | `topic_id` or `service_id` (1), `reason` (2, varint: 1 unknown, 2 not allowed, 3 delivery settings not met, 4 too many subscribers, 5 fell behind) |
 | 7 `TOPIC_KEY` | node → peer | `topic_id` (1), `epoch` (2), `key` (3): a new topic key (§8) |
 | 8 `CATALOG_CHANGED` | node → peer | `hash` (1): the new catalog hash; the peer fetches it if it cares |
 
 **Answers.**
 - A node answers every `CATALOG_GET` with `CATALOG`.
 - It sends `CATALOG_CHANGED` on each open control stream when its catalog changes.
+- It answers every `SUBSCRIBE` with `SUBSCRIBED` or `REFUSED`. A second `SUBSCRIBE` to the same topic on the
+  same session replaces the first.
+- It sends `REFUSED` unprompted when it ends a subscription: reason 1 when the topic leaves the catalog
+  (or changes type), reason 5 when the subscriber fell behind (§7.2).
 
 **Values** travel on unidirectional streams the node opens, one per value. A value stream starts with
 `topic_id:varint ‖ seq:varint ‖ stamp:i64 LE`, followed by the encoded value (§3.3). For values sealed under a
 topic key, the stream instead carries the sealed value (§8.2). `seq` counts up per topic from 0 and lets a
 subscriber detect gaps.
+
+A node sends a topic's values in `seq` order, so their stream IDs follow it. A subscriber of an "every
+value" topic hands a value on once every lower stream ID from the node has arrived or been reset; the
+transport reports every reset message (transport.md §3), so nothing sent earlier can still come.
 
 How each value stream is sent (reliably, with a deadline, at which urgency) follows the delivery settings
 granted for that subscription (§7).
@@ -295,7 +303,7 @@ A topic's catalog entry carries what the publisher **offers**. A subscriber's `S
 
 - **Every value, in order:** value streams are sent reliably and delivered to the application in `seq` order.
   A subscriber that falls too far behind (its unacknowledged value streams exceed the node's limit) is
-  unsubscribed with `REFUSED` reason 4, rather than slowing the publisher.
+  unsubscribed with `REFUSED` reason 5, rather than slowing the publisher.
 - **Latest value only:** when a new value is published while an older value stream to the same subscriber is
   not yet fully acknowledged, the node resets the older stream with code 3 (**superseded**). A slow link then
   carries the newest reading, not a queue of old ones. This uses only stream resets (transport.md §3); code 3
@@ -303,8 +311,9 @@ A topic's catalog entry carries what the publisher **offers**. A subscriber's `S
 - **Deadline:** the value stream is sent as a message with that deadline (transport.md §3).
 - **Urgency:** the message's urgency. Urgent topics go before bulk data on the same session, and on the
   lowest-RTT path when the session has two (multipath).
-- **Rate:** a subscriber asking for fewer values per second than offered gets every n-th value. With
-  "latest only", it gets the latest value at its own rate.
+- **Rate:** a subscriber asking for fewer values per second than offered gets every n-th value
+  (n = offered ÷ requested, rounded up). With "latest only", it gets at most one value per 1/rate seconds;
+  values published in between are skipped.
 - **Minimum path rate:** passed into the session handshake. A relay whose onward path is slower refuses at
   connect, as for any session (routing.md).
 - **History and `from_seq`:** a new subscriber first gets up to `history` stored values, oldest first.
