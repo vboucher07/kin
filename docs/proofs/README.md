@@ -85,11 +85,13 @@ too small shows up as a failure, never as a missed case.
 | `graph::control_any` | `graph::control::parse` (framing; the body is stubbed) | 0–8 bytes | never reports more bytes used than given; a complete message uses its header plus its body | < 10 s |
 | `graph::control_body_changed` | `graph::control::body_of` (`CATALOG_CHANGED`) | 0–4 bytes | no panic | 67 s, 3.4 GB |
 | `graph::control_body_subscribe` | the same (`SUBSCRIBE`; delivery settings stubbed) | 0–4 bytes | no panic | 3 min, 7.4 GB |
-| `graph::control_body_subscribed` | the same (`SUBSCRIBED`; delivery settings and fixed-length fields stubbed) | 0–4 bytes | no panic | 4.5 min, 9.8 GB (run in a scope capped at 10 GB) |
-| `graph::control_fixed_fields` | `graph::control::key32`, `hash16` (keys and hashes in control messages) | 0–33 bytes | accepted exactly at 32 or 16 bytes, and then those bytes | < 10 s |
+| `graph::control_body_subscribed` | the same (`SUBSCRIBED`; delivery settings and fixed-length fields stubbed) | 0–4 bytes | no panic | 5.5 min, 10.9 GB (run in a scope capped at 13 GB) |
+| `graph::control_fixed_fields` | `graph::control::key32`, `hash16`, `group8` (keys, hashes and groups in control messages) | 0–33 bytes | accepted exactly at 32, 16 or 8 bytes, and then those bytes | < 10 s |
+| `graph::control_body_broadcast` | the same (`BROADCAST`) | 0–4 bytes | no panic | 2.5 min, 6.3 GB |
 | `graph::control_body_unsubscribe` | the same (`UNSUBSCRIBE`) | 0–4 bytes | no panic | 2.5 min, 6.2 GB |
 | `graph::control_body_refused` | the same (`REFUSED`) | 0–4 bytes | no panic | 2.5 min, 6.2 GB |
 | `graph::control_body_topic_key` | the same (`TOPIC_KEY`) | 0–4 bytes | no panic | 2.5 min, 7.1 GB |
+| `graph::group_packet_any` | `node::parse_group` (group values, wire.md §9 hop sub-kind 6) | 0–14 bytes | the group and payload are the bytes after the header | < 10 s |
 | `graph::sealed_any` | `graph::sealed::parse` (signed or not) | 0–28 bytes | the ciphertext, tag and signature are the bytes after the head, in order | < 10 s |
 | `graph::value_head_any` | `graph::control::ValueHead::parse` | 0–20 bytes | the value is exactly the bytes after the head | < 10 s |
 | `graph::name_any` | `graph::catalog::valid_name_bytes` | 0–6 bytes | an accepted name is non-empty ASCII, so the UTF-8 decode after it cannot fail | < 10 s |
