@@ -229,3 +229,59 @@ fn back_to_the_session_when_broadcasts_stop() {
     step(1, &mut c);
     assert_eq!(c.refused_values(), 0);
 }
+
+/// An app that reaches Kin through a daemon gets the values by broadcast too.
+#[test]
+fn through_a_daemon() {
+    use kin_std::daemon::{Daemon, DaemonConfig};
+    let ch = channel(3, Arc::default());
+    let a = station(91, &ch, 1);
+    let b = station(92, &ch, 2);
+    let c = station(93, &ch, 3);
+    thread::sleep(Duration::from_millis(500));
+    let sock = std::env::temp_dir()
+        .join(format!("kin-graph-bcast-{}", std::process::id()))
+        .join("d.sock");
+    let daemon = Daemon::start(b, DaemonConfig::new(sock)).unwrap();
+    let app = Endpoint::connect_daemon(daemon.path()).unwrap();
+    let node = GraphNode::new(&a, catalog()).unwrap();
+    {
+        let serving = node.clone();
+        thread::spawn(move || serving.run());
+    }
+    let x = node.publisher(0).unwrap();
+    app.wait_announce(&node.address(), T).unwrap();
+    let mut subs = Vec::new();
+    for e in [&app, &c] {
+        let mut s = GraphClient::connect(e, &node.address(), T).unwrap();
+        s.subscribe(0, &Delivery::default(), T).unwrap();
+        subs.push(s);
+    }
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let mut seq = 0u64;
+    let mut newest = [None, None];
+    loop {
+        assert!(
+            Instant::now() < deadline,
+            "{} by broadcast, newest {newest:?}",
+            x.broadcast_subscribers()
+        );
+        x.publish(&seq.to_le_bytes()).unwrap();
+        for (i, s) in subs.iter_mut().enumerate() {
+            while let Some(v) = s.recv(Duration::from_millis(10)).unwrap() {
+                assert_eq!(v.data, v.seq.to_le_bytes());
+                newest[i] = Some(v.seq);
+            }
+        }
+        if x.broadcast_subscribers() == 2 && newest == [Some(seq), Some(seq)] {
+            break;
+        }
+        seq += 1;
+    }
+    for s in &subs {
+        assert_eq!(s.refused_values(), 0);
+    }
+    drop(subs);
+    drop(app);
+    daemon.stop().unwrap();
+}

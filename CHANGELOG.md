@@ -15,6 +15,14 @@ to the wire format) is a new minor version; see [CONTRIBUTING.md](CONTRIBUTING.m
   `Endpoint::join_group`, `send_group` and `GroupReceiver` carry link-local group values
   (hop sub-kind 6, `wire.md` §9); `Connection::path_iface` says which interface a session
   uses.
+- Graph repeaters (`docs/spec/graph.md` §8.4): `GraphNode::repeat` subscribes to a
+  sealed topic at its publisher and passes the values on unchanged, keeping their history,
+  without ever holding the topic's keys. Subscribers of a repeater get the keys from the
+  publisher (`SUBSCRIBE` `mode` 2), which `GraphClient` does on its own; `SUBSCRIBED` gains
+  `origin`. Microcontroller builds of `kin-net` now have group values too (fixed tables).
+- Daemon protocol: ops 21–25 (join, leave and send group values, `group capable`, a
+  connection's interface) and the `GROUP` frame, so apps behind `kin daemon` get graph
+  topics by broadcast too. Older clients and daemons keep working (no version change).
 - Sealed graph topics (`docs/spec/graph.md` §8.2): a topic with `seal` 1 is encrypted once
   per value under a topic key that subscribers get inside their sessions, so the same bytes
   can go to every subscriber; `seal` 2 also signs each value. `Publisher::new_epoch` replaces

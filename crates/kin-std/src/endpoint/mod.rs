@@ -435,10 +435,14 @@ impl Drop for GroupReceiver {
         };
         if last {
             let group = self.group;
-            let _ = self.ep.send(
-                0,
-                Cmd::Call(Box::new(move |cx| cx.d.node.leave_group(&group))),
-            );
+            if let Some(r) = &self.ep.remote {
+                r.leave_group(&group);
+            } else {
+                let _ = self.ep.send(
+                    0,
+                    Cmd::Call(Box::new(move |cx| cx.d.node.leave_group(&group))),
+                );
+            }
         }
         self.ep.release();
     }
@@ -1946,10 +1950,13 @@ impl Endpoint {
     /// endpoint leaves the group when its last receiver is dropped. Not through a daemon
     /// (`Unsupported`).
     pub fn join_group(&self, group: Group) -> io::Result<GroupReceiver> {
-        self.local_only("groups")?;
         let first = !lock(&self.ep.state).groups.contains_key(&group);
-        if first && !self.ep.call(0, move |cx| cx.d.node.join_group(&group))? {
-            return Err(io::Error::other("too many groups joined"));
+        if first {
+            if let Some(r) = &self.ep.remote {
+                r.join_group(&group)?;
+            } else if !self.ep.call(0, move |cx| cx.d.node.join_group(&group))? {
+                return Err(io::Error::other("too many groups joined"));
+            }
         }
         let mut st = lock(&self.ep.state);
         let id = st.next_group_rx;
@@ -1969,7 +1976,9 @@ impl Endpoint {
     /// Sends `payload` once to every neighbour on `iface` as a value of `group`. Only on
     /// interfaces where everyone hears a broadcast ([`Self::group_capable`]); never forwarded.
     pub fn send_group(&self, iface: IfaceId, group: Group, payload: &[u8]) -> io::Result<()> {
-        self.local_only("groups")?;
+        if let Some(r) = &self.ep.remote {
+            return r.send_group(iface, &group, payload);
+        }
         let payload = payload.to_vec();
         let r = self
             .ep
@@ -1985,10 +1994,10 @@ impl Endpoint {
     }
 
     /// Whether group values can go out on `iface`, and the largest payload it carries
-    /// (`None` if it can't, or through a daemon).
+    /// (`None` if it can't, or through a daemon too old to carry them).
     pub fn group_capable(&self, iface: IfaceId) -> io::Result<Option<usize>> {
-        if self.ep.remote.is_some() {
-            return Ok(None);
+        if let Some(r) = &self.ep.remote {
+            return r.group_capable(iface);
         }
         self.ep.call(0, move |cx| {
             cx.d.node.group_capable(iface).then(|| {
@@ -1997,16 +2006,6 @@ impl Endpoint {
                     .saturating_sub(kin_net::node::GROUP_HEADER)
             })
         })
-    }
-
-    fn local_only(&self, what: &str) -> io::Result<()> {
-        if self.ep.remote.is_some() {
-            return Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                format!("{what} aren't available through a daemon yet"),
-            ));
-        }
-        Ok(())
     }
 
     /// [`Self::next_announce`] without waiting (`WouldBlock` if none).
@@ -2673,8 +2672,8 @@ impl Connection {
     /// The interface the session's packets go out on now (`None` once closed, or through a
     /// daemon).
     pub fn path_iface(&self) -> io::Result<Option<IfaceId>> {
-        if self.c.ep.remote.is_some() {
-            return Ok(None);
+        if let Some(r) = &self.c.ep.remote {
+            return r.path_iface(&self.c);
         }
         let id = self.c.id;
         self.c.ep.call(self.c.shard, move |cx| {
