@@ -216,7 +216,7 @@ impl Sub {
         } else if self.conn.queued_messages() >= MAX_BEHIND {
             Err(io::ErrorKind::WouldBlock.into())
         } else {
-            self.conn.try_send_message(stream, opts)
+            self.conn.try_send_tagged_message(stream, opts, topic_id)
         };
         match r {
             Ok(()) => true,
@@ -292,6 +292,7 @@ fn update_topics(topics: &mut HashMap<u64, TopicState>, cat: &Catalog<'_>) {
 
 fn drop_all(subs: Vec<Sub>, topic_id: u64, why: u64) {
     for s in subs {
+        s.conn.discard_queued_messages(topic_id);
         crate::endpoint::lock(&s.notices).push((topic_id, why));
     }
 }
@@ -462,6 +463,7 @@ fn serve_session(
                 if let Some(st) = crate::endpoint::lock(&shared.topics).get_mut(&topic_id) {
                     st.subs.retain(|s| s.session != session);
                 }
+                conn.discard_queued_messages(topic_id);
             }
             // Other messages are the peer's to send, or of later steps: ignored, like unknown
             // ones.
@@ -525,6 +527,7 @@ fn subscribe(
             continue;
         }
         if !sub.send(topic_id, stream, &mut notice) {
+            conn.discard_queued_messages(topic_id);
             return Err(notice.unwrap_or(reason::BEHIND));
         }
     }
@@ -594,6 +597,9 @@ impl Publisher {
             let keep = sub.send(topic_id, &stream, &mut notice);
             if let Some(why) = notice {
                 crate::endpoint::lock(&sub.notices).push((topic_id, why));
+            }
+            if !keep {
+                sub.conn.discard_queued_messages(topic_id);
             }
             keep
         });

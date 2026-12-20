@@ -446,6 +446,8 @@ pub(crate) struct OutMsg {
     opts: MessageOpts,
     /// "Latest only" key ([`Connection::send_latest_message`]).
     latest: Option<u64>,
+    /// Tag for [`Connection::discard_queued_messages`].
+    tag: Option<u64>,
 }
 
 /// Transport counters of a connection plus the endpoint's own.
@@ -2232,6 +2234,7 @@ impl Connection {
                 data: data.to_vec(),
                 opts,
                 latest: None,
+                tag: None,
             });
             c.kick(st);
             Some(Ok(()))
@@ -2260,6 +2263,7 @@ impl Connection {
                     data: datagrams[next].to_vec(),
                     opts: MessageOpts::default(),
                     latest: None,
+                    tag: None,
                 });
                 next += 1;
             }
@@ -2300,7 +2304,7 @@ impl Connection {
         deadline: Option<StdInstant>,
         nonblocking: bool,
     ) -> io::Result<()> {
-        self.queue_message(data, opts, None, deadline, nonblocking)
+        self.queue_message(data, opts, None, None, deadline, nonblocking)
     }
 
     fn queue_message(
@@ -2308,6 +2312,7 @@ impl Connection {
         data: &[u8],
         opts: MessageOpts,
         latest: Option<u64>,
+        tag: Option<u64>,
         deadline: Option<StdInstant>,
         nonblocking: bool,
     ) -> io::Result<()> {
@@ -2346,6 +2351,7 @@ impl Connection {
                 data: d.to_vec(),
                 opts,
                 latest,
+                tag,
             });
             c.kick(st);
             Some(Ok(()))
@@ -2381,7 +2387,44 @@ impl Connection {
     /// [`Message::Dropped`] for it). A slow path then carries the newest message, not a queue
     /// of old ones. Never waits (`WouldBlock` when the queue is full of other messages).
     pub fn send_latest_message(&self, data: &[u8], opts: MessageOpts, key: u64) -> io::Result<()> {
-        self.queue_message(data, opts, Some(key), None, true)
+        self.queue_message(data, opts, Some(key), Some(key), None, true)
+    }
+
+    /// [`Self::try_send_message`] with a tag, so that the message can be taken back with
+    /// [`Self::discard_queued_messages`] while it is still queued here.
+    pub fn try_send_tagged_message(
+        &self,
+        data: &[u8],
+        opts: MessageOpts,
+        tag: u64,
+    ) -> io::Result<()> {
+        self.queue_message(data, opts, None, Some(tag), None, true)
+    }
+
+    /// Drops the messages tagged `tag` that are still queued here (not those already handed to
+    /// the transport, nor one partly handed to a daemon); returns how many. The peer never
+    /// hears of them.
+    pub fn discard_queued_messages(&self, tag: u64) -> usize {
+        let mut st = self.c.lock();
+        let skip = usize::from(st.msg_tx_pos > 0);
+        let before = st.msg_out.len();
+        let mut freed = 0;
+        let mut k = 0;
+        st.msg_out.retain(|m| {
+            k += 1;
+            let drop = k > skip && m.tag == Some(tag);
+            if drop {
+                freed += m.data.len();
+            }
+            !drop
+        });
+        st.msg_out_bytes -= freed;
+        let n = before - st.msg_out.len();
+        if n > 0 {
+            // Room for senders waiting on a full queue.
+            self.c.cond.notify_all();
+        }
+        n
     }
 
     /// Messages queued here and not yet handed to the transport.
