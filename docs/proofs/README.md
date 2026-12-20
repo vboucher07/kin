@@ -84,8 +84,8 @@ too small shows up as a failure, never as a missed case.
 | `graph::bool_any` | `bool::get` | every byte | accepts exactly 0 and 1 | < 10 s |
 | `graph::control_any` | `graph::control::parse` (framing; the body is stubbed) | 0–8 bytes | never reports more bytes used than given; a complete message uses its header plus its body | < 10 s |
 | `graph::control_body_changed` | `graph::control::body_of` (`CATALOG_CHANGED`) | 0–4 bytes | no panic | 67 s, 3.4 GB |
-| `graph::control_body_subscribe` | the same (`SUBSCRIBE`; delivery settings stubbed) | 0–4 bytes | no panic | 3 min, 7.4 GB |
-| `graph::control_body_subscribed` | the same (`SUBSCRIBED`; delivery settings and fixed-length fields stubbed) | 0–4 bytes | no panic | 5.5 min, 10.9 GB (run in a scope capped at 13 GB) |
+| `graph::control_body_subscribe` | the same (`SUBSCRIBE`; delivery settings stubbed) | 0–4 bytes | no panic | 4.5 min, 9.9 GB (capped at 13 GB) |
+| `graph::control_body_subscribed` | the same (`SUBSCRIBED`; delivery settings and fixed-length fields stubbed) | 0–4 bytes | no panic | 6.5 min, 11.9 GB (run in a scope capped at 13 GB) |
 | `graph::control_fixed_fields` | `graph::control::key32`, `hash16`, `group8` (keys, hashes and groups in control messages) | 0–33 bytes | accepted exactly at 32, 16 or 8 bytes, and then those bytes | < 10 s |
 | `graph::control_body_broadcast` | the same (`BROADCAST`) | 0–4 bytes | no panic | 2.5 min, 6.3 GB |
 | `graph::control_body_unsubscribe` | the same (`UNSUBSCRIBE`) | 0–4 bytes | no panic | 2.5 min, 6.2 GB |
