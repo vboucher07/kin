@@ -140,8 +140,8 @@ packet addressed to the topic's group. Nothing needs configuring:
    in its session again. The node offers the group values again 10 s later.
 
 "Every value" topics never go this way: a lost broadcast isn't resent. `Publisher::broadcast_subscribers`
-says how many subscribers get a topic by broadcast. Group values aren't available yet to apps that reach
-Kin through the daemon.
+says how many subscribers get a topic by broadcast. It works the same for apps that reach Kin through
+the daemon.
 
 ## A robot as a site
 
@@ -171,6 +171,6 @@ boundary is the main computer. Announces from the joint boards then stay inside 
 
 ## Not implemented yet
 
-Capability tokens on subscriptions (#46), group values through the daemon, repeaters (#132), shared
-memory on one machine (#133), services and actions (#134), site time (#135; until then a value's time is
-the publisher's clock, in nanoseconds since 1970), and the `kin graph` and `kin topic` tools (#136).
+Capability tokens on subscriptions (#46), repeaters (#132), shared memory on one machine (#133), services
+and actions (#134), site time (#135; until then a value's time is the publisher's clock, in nanoseconds
+since 1970), and the `kin graph` and `kin topic` tools (#136).

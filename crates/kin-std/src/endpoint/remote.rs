@@ -349,6 +349,56 @@ impl Remote {
         let _ = self.write(&e.buf);
     }
 
+    pub(crate) fn join_group(&self, group: &[u8; 8]) -> io::Result<()> {
+        self.call_raw(op::JOIN_GROUP, |e| {
+            e.bytes(group);
+        })
+        .map(drop)
+    }
+
+    /// Fire and forget, like [`Self::request_path`]: called from `GroupReceiver::drop`.
+    pub(crate) fn leave_group(&self, group: &[u8; 8]) {
+        let req = self.next_req.fetch_add(1, Ordering::Relaxed);
+        let mut e = Enc::default();
+        e.begin(t::REQUEST)
+            .u32(req)
+            .u8(op::LEAVE_GROUP)
+            .bytes(group);
+        e.end();
+        let _ = self.write(&e.buf);
+    }
+
+    pub(crate) fn send_group(&self, iface: u8, group: &[u8; 8], payload: &[u8]) -> io::Result<()> {
+        self.call_raw(op::SEND_GROUP, |e| {
+            e.u8(iface).bytes(group).bytes(payload);
+        })
+        .map(drop)
+    }
+
+    pub(crate) fn group_capable(&self, iface: u8) -> io::Result<Option<usize>> {
+        let b = match self.call_raw(op::GROUP_CAPABLE, |e| {
+            e.u8(iface);
+        }) {
+            // An older daemon: no groups.
+            Err(e) if e.kind() == io::ErrorKind::Unsupported => return Ok(None),
+            r => r?,
+        };
+        let m = Dec::new(&b).u32()?;
+        Ok((m > 0).then_some(m as usize))
+    }
+
+    pub(crate) fn path_iface(&self, c: &ConnShared) -> io::Result<Option<u8>> {
+        let b = match self.call_raw(op::PATH_IFACE, |e| {
+            e.u32(c.id.to_raw());
+        }) {
+            Err(e) if e.kind() == io::ErrorKind::Unsupported => return Ok(None),
+            r => r?,
+        };
+        let mut d = Dec::new(&b);
+        let (has, iface) = (d.u8()?, d.u8()?);
+        Ok((has != 0).then_some(iface))
+    }
+
     pub(crate) fn status(&self) -> io::Result<NodeStatus> {
         let b = self.call_raw(op::STATUS, |_| {})?;
         Dec::new(&b).status()
@@ -1062,6 +1112,25 @@ fn handle(ep: &Arc<EpShared>, r: &Remote, ty: u8, body: &[u8]) -> io::Result<()>
             }
             st.heard.push_back(a);
             ep.notify(&st);
+        }
+        t::GROUP => {
+            let iface = d.u8()?;
+            let group: [u8; 8] = d.take(8)?.try_into().map_err(|_| proto::bad())?;
+            let payload = d.rest();
+            let mut st = lock(&ep.state);
+            if let Some(rx) = st.groups.get_mut(&group) {
+                for (_, q) in rx.iter_mut() {
+                    if q.len() >= super::GROUPS_CAP {
+                        q.pop_front();
+                    }
+                    q.push_back(super::GroupValue {
+                        iface,
+                        group,
+                        payload: payload.to_vec(),
+                    });
+                }
+                ep.notify(&st);
+            }
         }
         // Newer daemons may send events this client doesn't know.
         _ => {}

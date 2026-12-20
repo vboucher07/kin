@@ -46,6 +46,11 @@
 //! | 11 remove destination | dest u8 | — |
 //! | 12 request path | address [16] | — |
 //! | 13 status | — | status |
+//! | 21 join group | group [8] | — |
+//! | 22 leave group | group [8] | — |
+//! | 23 send group | iface u8, group [8], payload rest | — |
+//! | 24 group capable | iface u8 | max_payload u32 (0: not group-capable) |
+//! | 25 path interface | conn u32 | has u8, iface u8 |
 //!
 //! `announce = address [16] | name_hash [8] | public_key [32] | from addr | age_us u64`, then
 //! from version 3 `has_pq_id u8 | [32 if so]` (the announcer's post-quantum ID: its addresses
@@ -123,6 +128,10 @@
 //! `PATH conn u32 | repairing u8 | repairs u32 | remote addr` (daemon → app; older clients
 //! ignore it) is the connection's [`crate::endpoint::PathStatus`], sent when
 //! it changes.
+//!
+//! `GROUP iface u8 | group [8] | payload rest` (daemon → app) is a group value
+//! ([`crate::endpoint::Endpoint::join_group`]) of a group the client joined with op 21. Like
+//! datagrams, the daemon drops them for a client that doesn't read its socket.
 
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
@@ -187,6 +196,7 @@ pub mod t {
     pub const STREAM_OPENED: u8 = 0x32;
     pub const CLOSED: u8 = 0x33;
     pub const PATH: u8 = 0x34;
+    pub const GROUP: u8 = 0x35;
 }
 
 /// Request ops.
@@ -219,6 +229,16 @@ pub mod op {
     pub const SITE_FIND: u8 = 19;
     /// `site 32` → `state u8 (0 none, 1 running, 2 found, 3 not found), record (rest)`.
     pub const SITE_RESULT: u8 = 20;
+    /// `group 8` → empty.
+    pub const JOIN_GROUP: u8 = 21;
+    /// `group 8` → empty.
+    pub const LEAVE_GROUP: u8 = 22;
+    /// `iface u8, group 8, payload (rest)` → empty.
+    pub const SEND_GROUP: u8 = 23;
+    /// `iface u8` → `max_payload u32` (0: not group-capable).
+    pub const GROUP_CAPABLE: u8 = 24;
+    /// `conn u32` → `has u8, iface u8`.
+    pub const PATH_IFACE: u8 = 25;
 }
 
 /// A malformed frame.

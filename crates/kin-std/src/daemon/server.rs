@@ -21,6 +21,7 @@ use std::time::{Duration, Instant};
 use crate::sys::windows::{LocalListener, LocalStream};
 
 use kin_net::identity::Address;
+use kin_net::node::Group;
 
 use super::DaemonConfig;
 use super::proto::{
@@ -29,7 +30,7 @@ use super::proto::{
 };
 use crate::endpoint::queue::ByteQueue;
 use crate::endpoint::{
-    Connection, Destination, Endpoint, Message, MessageOpts, PathStatus, Stream,
+    Connection, Destination, Endpoint, GroupReceiver, Message, MessageOpts, PathStatus, Stream,
 };
 use crate::sys::{PollFd, Signal, poll};
 
@@ -229,6 +230,8 @@ struct Client {
     conns: HashMap<u32, DConn>,
     next_conn: u32,
     connecting: usize,
+    /// Groups joined (op 21), each with the endpoint's receiver.
+    groups: HashMap<Group, GroupReceiver>,
     dead: bool,
 }
 
@@ -396,6 +399,13 @@ impl Client {
     }
 }
 
+/// Groups one client may join through the daemon.
+const GROUPS_PER_CLIENT: usize = 64;
+
+fn group(d: &mut Dec<'_>) -> io::Result<Group> {
+    d.take(8)?.try_into().map_err(|_| proto::bad())
+}
+
 fn not_connected() -> io::Error {
     io::Error::new(io::ErrorKind::NotConnected, "no such connection")
 }
@@ -494,6 +504,7 @@ impl Server {
                             conns: HashMap::new(),
                             next_conn: 1,
                             connecting: 0,
+                            groups: HashMap::new(),
                             dead: false,
                         },
                     );
@@ -886,6 +897,48 @@ impl Server {
                     Err(e) => c.respond_err(req, &e),
                 }
             }
+            op::JOIN_GROUP => {
+                let g = group(d)?;
+                let r = if c.groups.contains_key(&g) {
+                    Ok(())
+                } else if c.groups.len() >= GROUPS_PER_CLIENT {
+                    Err(io::Error::other("too many groups joined"))
+                } else {
+                    self.ep.join_group(g).map(|rx| {
+                        c.groups.insert(g, rx);
+                    })
+                };
+                c.respond(req, r);
+            }
+            op::LEAVE_GROUP => {
+                let g = group(d)?;
+                c.groups.remove(&g);
+                c.respond(req, Ok(()));
+            }
+            op::SEND_GROUP => {
+                let iface = d.u8()?;
+                let g = group(d)?;
+                c.respond(req, self.ep.send_group(iface, g, d.rest()));
+            }
+            op::GROUP_CAPABLE => {
+                let iface = d.u8()?;
+                match self.ep.group_capable(iface) {
+                    Ok(m) => c.respond_ok(req, |e| {
+                        e.u32(m.map_or(0, |m| u32::try_from(m).unwrap_or(u32::MAX)));
+                    }),
+                    Err(e) => c.respond_err(req, &e),
+                }
+            }
+            op::PATH_IFACE => {
+                let conn = d.u32()?;
+                match c.conns.get(&conn).map(|dc| dc.conn.path_iface()) {
+                    Some(Ok(i)) => c.respond_ok(req, |e| {
+                        e.u8(u8::from(i.is_some())).u8(i.unwrap_or(0));
+                    }),
+                    Some(Err(e)) => c.respond_err(req, &e),
+                    None => c.respond_err(req, &not_connected()),
+                }
+            }
             op::REQUEST_PATH => {
                 let addr = d.address()?;
                 self.ep.request_path(&addr);
@@ -1088,6 +1141,16 @@ impl Server {
                 c.out.end();
             }
             c.conns.insert(n, new_conn(conn, c.msg_window));
+        }
+        for c in self.clients.values_mut() {
+            for (g, rx) in &c.groups {
+                while let Ok(v) = rx.try_recv() {
+                    if c.out_len() < OUT_DROP {
+                        c.out.begin(t::GROUP).u8(v.iface).bytes(g).bytes(&v.payload);
+                        c.out.end();
+                    }
+                }
+            }
         }
         while let Ok(a) = self.ep.try_next_announce() {
             for c in self.clients.values_mut() {
