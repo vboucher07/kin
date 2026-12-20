@@ -37,17 +37,35 @@ mod id {
 /// Whether `s` is a topic or service name (§2): 1 to 16 segments separated by `/`, at most 128
 /// bytes; a segment is 1 to 32 bytes of `a`–`z`, `0`–`9`, `_` and `-`, starting with a letter.
 pub fn valid_name(s: &str) -> bool {
-    s.len() <= 128
-        && s.split('/').count() <= 16
-        && s.split('/').all(|seg| {
-            let b = seg.as_bytes();
-            !b.is_empty()
-                && b.len() <= 32
-                && b[0].is_ascii_lowercase()
-                && b.iter().all(|c| {
-                    c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'_' || *c == b'-'
-                })
-        })
+    valid_name_bytes(s.as_bytes())
+}
+
+/// [`valid_name`] on bytes, in one pass (cheap for the Kani proofs too).
+pub(crate) fn valid_name_bytes(b: &[u8]) -> bool {
+    if b.len() > 128 {
+        return false;
+    }
+    let (mut segs, mut seg_len) = (1usize, 0usize);
+    for &c in b {
+        if c == b'/' {
+            if seg_len == 0 || segs == MAX_SEGMENTS {
+                return false;
+            }
+            segs += 1;
+            seg_len = 0;
+        } else {
+            let ok = if seg_len == 0 {
+                c.is_ascii_lowercase()
+            } else {
+                c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_' || c == b'-'
+            };
+            if !ok || seg_len == 32 {
+                return false;
+            }
+            seg_len += 1;
+        }
+    }
+    seg_len > 0
 }
 
 /// Most segments a name or a pattern has (§2).
@@ -261,13 +279,12 @@ fn hash16(v: &[u8]) -> Result<[u8; 16], Error> {
     v.try_into().map_err(|_| Error::UnexpectedEnd)
 }
 
-fn name(v: &[u8]) -> Result<&str, Error> {
-    let s = core::str::from_utf8(v).map_err(|_| Error::BadUtf8)?;
-    if valid_name(s) {
-        Ok(s)
-    } else {
-        Err(Error::Invalid)
+pub(crate) fn name(v: &[u8]) -> Result<&str, Error> {
+    // A valid name is ASCII, so checking the bytes first leaves nothing for UTF-8 to refuse.
+    if !valid_name_bytes(v) {
+        return Err(Error::Invalid);
     }
+    core::str::from_utf8(v).map_err(|_| Error::BadUtf8)
 }
 
 /// Writes an integer field.
@@ -283,7 +300,19 @@ pub fn put_bytes(w: &mut Writer<'_>, k: u64, v: &[u8]) -> Result<(), Error> {
     w.bytes(v)
 }
 
-fn parse_entry<'a>(k: u64, v: &'a [u8]) -> Result<Option<Entry<'a>>, Error> {
+/// Calls `f` on each field of `v`, stopping at the first error.
+fn each_field<'a>(
+    v: &'a [u8],
+    mut f: impl FnMut(u64, &'a [u8]) -> Result<(), Error>,
+) -> Result<(), Error> {
+    for x in Fields::new(v) {
+        let (k, v) = x?;
+        f(k, v)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn parse_entry<'a>(k: u64, v: &'a [u8]) -> Result<Option<Entry<'a>>, Error> {
     // Every required sub-field, in any order; unknown ones skipped.
     let mut name_f = None;
     let mut ids = [None::<u64>; 2];
@@ -291,17 +320,10 @@ fn parse_entry<'a>(k: u64, v: &'a [u8]) -> Result<Option<Entry<'a>>, Error> {
     let mut offer = Delivery::default();
     let mut seal = 0u8;
     let mut addr = None;
-    let sub = |f: &mut dyn FnMut(u64, &'a [u8]) -> Result<(), Error>| -> Result<(), Error> {
-        for x in Fields::new(v) {
-            let (k, v) = x?;
-            f(k, v)?;
-        }
-        Ok(())
-    };
     let missing = Error::UnexpectedEnd;
     Ok(Some(match k {
         id::TOPIC => {
-            sub(&mut |k, v| {
+            each_field(v, |k, v| {
                 match k {
                     id::NAME => name_f = Some(name(v)?),
                     id::ID => ids[0] = Some(int(v)?),
@@ -326,7 +348,7 @@ fn parse_entry<'a>(k: u64, v: &'a [u8]) -> Result<Option<Entry<'a>>, Error> {
             })
         }
         id::SERVICE | id::ACTION => {
-            sub(&mut |k2, v| {
+            each_field(v, |k2, v| {
                 match k2 {
                     id::NAME => name_f = Some(name(v)?),
                     id::ID => ids[0] = Some(int(v)?),
@@ -359,7 +381,7 @@ fn parse_entry<'a>(k: u64, v: &'a [u8]) -> Result<Option<Entry<'a>>, Error> {
         }
         id::SCHEMA => Entry::Schema(core::str::from_utf8(v).map_err(|_| Error::BadUtf8)?),
         id::REPEATED_BY => {
-            sub(&mut |k, v| {
+            each_field(v, |k, v| {
                 match k {
                     1 => ids[0] = Some(int(v)?),
                     id::REPEATER => {
@@ -413,6 +435,12 @@ impl<'a> Catalog<'a> {
             }
         }
         Ok(c)
+    }
+
+    /// A catalog over `bytes` without checking them, for proofs that stub out [`Catalog::parse`].
+    #[cfg(kani)]
+    pub(crate) fn unchecked(bytes: &'a [u8]) -> Catalog<'a> {
+        Catalog { bytes }
     }
 
     /// The catalog's bytes.
@@ -574,6 +602,45 @@ mod tests {
         }
         let seventeen = ["a"; 17].join("/");
         assert!(!valid_name(&seventeen));
+        let sixteen = ["a"; 16].join("/");
+        assert!(valid_name(&sixteen));
+        assert!(valid_name(&"a".repeat(32)) && !valid_name(&"a".repeat(33)));
+    }
+
+    /// The one-pass check agrees with the plain definition on every short string.
+    #[test]
+    fn valid_name_matches_definition() {
+        use std::{string::String, vec, vec::Vec};
+        fn reference(s: &str) -> bool {
+            s.len() <= 128
+                && s.split('/').count() <= 16
+                && s.split('/').all(|seg| {
+                    let b = seg.as_bytes();
+                    !b.is_empty()
+                        && b.len() <= 32
+                        && b[0].is_ascii_lowercase()
+                        && b.iter().all(|c| {
+                            c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'_' || *c == b'-'
+                        })
+                })
+        }
+        let alphabet = ['a', 'z', '0', '_', '-', '/', 'A', ' ', 'é'];
+        let mut strings = vec![String::new()];
+        for _ in 0..5 {
+            let mut next = Vec::new();
+            for s in &strings {
+                for c in alphabet {
+                    let mut t = s.clone();
+                    t.push(c);
+                    next.push(t);
+                }
+            }
+            for s in &next {
+                assert_eq!(valid_name(s), reference(s), "{s:?}");
+            }
+            strings = next;
+        }
+        assert!(!valid_name(""));
         assert!(matches("arm/*/angle", "arm/joint3/angle"));
         assert!(!matches("arm/*/angle", "arm/angle"));
         assert!(matches("arm/**", "arm"));

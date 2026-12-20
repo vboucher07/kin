@@ -82,6 +82,15 @@ too small shows up as a failure, never as a missed case.
 | `graph::str_any` | `graph::codec::Str::get` (`string<4>`) | 0–7 bytes | takes the length prefix (any varint length) and that many bytes; never more than the bound | 51 s |
 | `graph::seq_any` | `graph::codec::Bytes::get`, `Seq::get` (`bytes<3>`, `u16[<3]`) | 0–9 bytes | within the bound; a sequence takes its prefix and exactly its elements, and yields that many | 13 s |
 | `graph::bool_any` | `bool::get` | every byte | accepts exactly 0 and 1 | < 10 s |
+| `graph::control_any` | `graph::control::parse` (the catalog inside is stubbed) | 0–8 bytes | never reports more bytes used than given; a complete message uses its header plus its body | 56 s |
+| `graph::name_any` | `graph::catalog::valid_name_bytes` | 0–6 bytes | an accepted name is non-empty ASCII, so the UTF-8 decode after it cannot fail | < 10 s |
+| `graph::delivery_any` | `graph::catalog::Delivery::parse` | 0–4 bytes | no panic | 6 min, 13 GB (run in a scope capped at 16 GB) |
+| `graph::entry_topic` | `graph::catalog::parse_entry` (topic; names and delivery settings stubbed) | 0–5 bytes | no panic | 4 min, 11 GB |
+| `graph::entry_service` | the same (service; names stubbed) | 0–5 bytes | no panic | 3 min |
+| `graph::entry_action` | the same (action) | 0–4 bytes | no panic | 3 min |
+| `graph::entry_repeated_unknown` | the same (repeated-by, and an unknown kind) | 0–5 bytes | no panic; unknown kinds are skipped | 2.5 min |
+| `graph::catalog_any` | `graph::catalog::Catalog::parse` (entries stubbed) | 4 bytes | the field walk and the duplicate-ID check never panic; an accepted catalog's entries iterate | 5 min, 14 GB (run in a scope capped at 16 GB) |
+| `graph::app_data_any` | `graph::catalog::hash_from_app_data` (announce app data) | 0–18 bytes | a hash comes back only from `1 ‖ hash ‖ anything`, and is those 16 bytes | < 10 s |
 
 ### What they found
 
