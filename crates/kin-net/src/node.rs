@@ -1113,11 +1113,30 @@ impl CloseReason {
 }
 
 /// Groups an owner may join ([`Node::join_group`]).
-pub const MAX_GROUPS: usize = 256;
-/// Group values kept until [`Node::recv_group`]; older ones are dropped first.
-pub const GROUP_IN: usize = 256;
+pub const MAX_GROUPS: usize = if cfg!(feature = "alloc") {
+    256
+} else {
+    FIXED_GROUPS
+};
+/// Group values kept until [`Node::recv_group_into`]; older ones are dropped first.
+pub const GROUP_IN: usize = if cfg!(feature = "alloc") {
+    256
+} else {
+    FIXED_IN
+};
 /// Own group values waiting to be sent.
-pub const GROUP_OUT: usize = 64;
+pub const GROUP_OUT: usize = if cfg!(feature = "alloc") {
+    64
+} else {
+    FIXED_OUT
+};
+/// Without `alloc`, the largest group value packet kept or sent, header included (a LoRa
+/// frame; CAN FD frames are smaller).
+pub const GROUP_SLOT: usize = 256;
+/// The fixed tables' sizes (without `alloc`).
+const FIXED_GROUPS: usize = 8;
+const FIXED_IN: usize = 2;
+const FIXED_OUT: usize = 2;
 
 /// Why [`Node::send_group`] refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1153,6 +1172,188 @@ impl Groups {
             inbox: alloc::collections::VecDeque::new(),
             out: alloc::collections::VecDeque::new(),
         }
+    }
+    fn joined(&self, g: &Group) -> bool {
+        self.joined.contains(g)
+    }
+    fn join(&mut self, g: &Group) -> bool {
+        if self.joined(g) {
+            return true;
+        }
+        if self.joined.len() >= MAX_GROUPS {
+            return false;
+        }
+        self.joined.push(*g);
+        true
+    }
+    fn leave(&mut self, g: &Group) {
+        self.joined.retain(|x| x != g);
+    }
+    fn in_len(&self) -> usize {
+        self.inbox.len()
+    }
+    /// Keeps a received value, dropping the oldest when full; true if one was dropped.
+    fn push_in(&mut self, iface: IfaceId, g: &Group, payload: &[u8]) -> bool {
+        let dropped = self.inbox.len() >= GROUP_IN && self.inbox.pop_front().is_some();
+        self.inbox.push_back((iface, *g, payload.to_vec()));
+        dropped
+    }
+    fn pop_in(&mut self, buf: &mut [u8]) -> Option<(IfaceId, Group, usize)> {
+        let (iface, g, p) = self.inbox.front()?;
+        let n = p.len();
+        let out = buf.get_mut(..n)?;
+        out.copy_from_slice(p);
+        let r = (*iface, *g, n);
+        self.inbox.pop_front();
+        Some(r)
+    }
+    fn out_full(&self) -> bool {
+        self.out.len() >= GROUP_OUT
+    }
+    fn push_out(&mut self, iface: IfaceId, g: &Group, payload: &[u8]) -> Option<()> {
+        let mut packet = alloc::vec![0u8; GROUP_HEADER + payload.len()];
+        write_group(&mut packet, g, payload)?;
+        self.out.push_back((iface, packet));
+        Some(())
+    }
+    fn pop_out(&mut self, buf: &mut [u8]) -> Option<(IfaceId, usize)> {
+        let (iface, p) = self.out.front()?;
+        let n = p.len();
+        buf.get_mut(..n)?.copy_from_slice(p);
+        let r = (*iface, n);
+        self.out.pop_front();
+        Some(r)
+    }
+}
+
+/// A fixed ring of `N` slots of up to [`GROUP_SLOT`] bytes each.
+#[cfg(any(test, not(feature = "alloc")))]
+#[derive(Debug)]
+struct Slots<const N: usize> {
+    slot: [(IfaceId, Group, u16, [u8; GROUP_SLOT]); N],
+    head: usize,
+    len: usize,
+}
+
+#[cfg(any(test, not(feature = "alloc")))]
+impl<const N: usize> Slots<N> {
+    const fn new() -> Self {
+        Slots {
+            slot: [(0, [0; GROUP_LEN], 0, [0; GROUP_SLOT]); N],
+            head: 0,
+            len: 0,
+        }
+    }
+    /// The slot to fill next, after making room (dropping the oldest); true if one was dropped.
+    fn push(&mut self) -> (&mut (IfaceId, Group, u16, [u8; GROUP_SLOT]), bool) {
+        let dropped = self.len == N;
+        if dropped {
+            self.head = (self.head + 1) % N;
+            self.len -= 1;
+        }
+        let i = (self.head + self.len) % N;
+        self.len += 1;
+        (&mut self.slot[i], dropped)
+    }
+    fn front(&self) -> Option<&(IfaceId, Group, u16, [u8; GROUP_SLOT])> {
+        (self.len > 0).then(|| &self.slot[self.head])
+    }
+    fn pop(&mut self) {
+        if self.len > 0 {
+            self.head = (self.head + 1) % N;
+            self.len -= 1;
+        }
+    }
+}
+
+/// [`Groups`] without `alloc`: fixed tables (about 1 KB).
+#[cfg(not(feature = "alloc"))]
+type Groups = FixedGroups;
+
+#[cfg(any(test, not(feature = "alloc")))]
+#[derive(Debug)]
+#[cfg_attr(test, allow(dead_code))]
+struct FixedGroups {
+    capable: u64,
+    joined: [Group; FIXED_GROUPS],
+    n: usize,
+    inbox: Slots<FIXED_IN>,
+    out: Slots<FIXED_OUT>,
+}
+
+#[cfg(any(test, not(feature = "alloc")))]
+impl FixedGroups {
+    const fn new() -> FixedGroups {
+        FixedGroups {
+            capable: 0,
+            joined: [[0; GROUP_LEN]; FIXED_GROUPS],
+            n: 0,
+            inbox: Slots::new(),
+            out: Slots::new(),
+        }
+    }
+    fn joined(&self, g: &Group) -> bool {
+        self.joined[..self.n].contains(g)
+    }
+    fn join(&mut self, g: &Group) -> bool {
+        if self.joined(g) {
+            return true;
+        }
+        if self.n >= FIXED_GROUPS {
+            return false;
+        }
+        self.joined[self.n] = *g;
+        self.n += 1;
+        true
+    }
+    fn leave(&mut self, g: &Group) {
+        if let Some(i) = self.joined[..self.n].iter().position(|x| x == g) {
+            self.joined[i] = self.joined[self.n - 1];
+            self.n -= 1;
+        }
+    }
+    fn in_len(&self) -> usize {
+        self.inbox.len
+    }
+    fn push_in(&mut self, iface: IfaceId, g: &Group, payload: &[u8]) -> bool {
+        if payload.len() > GROUP_SLOT {
+            return false; // can't keep it: as if not heard
+        }
+        let (s, dropped) = self.inbox.push();
+        s.0 = iface;
+        s.1 = *g;
+        s.2 = payload.len() as u16;
+        s.3[..payload.len()].copy_from_slice(payload);
+        dropped
+    }
+    fn pop_in(&mut self, buf: &mut [u8]) -> Option<(IfaceId, Group, usize)> {
+        let (iface, g, n, data) = self.inbox.front()?;
+        let n = usize::from(*n);
+        buf.get_mut(..n)?.copy_from_slice(&data[..n]);
+        let r = (*iface, *g, n);
+        self.inbox.pop();
+        Some(r)
+    }
+    fn out_full(&self) -> bool {
+        self.out.len >= FIXED_OUT
+    }
+    fn push_out(&mut self, iface: IfaceId, g: &Group, payload: &[u8]) -> Option<()> {
+        if GROUP_HEADER + payload.len() > GROUP_SLOT {
+            return None;
+        }
+        let (s, _) = self.out.push();
+        let n = write_group(&mut s.3, g, payload)?;
+        s.0 = iface;
+        s.2 = n as u16;
+        Some(())
+    }
+    fn pop_out(&mut self, buf: &mut [u8]) -> Option<(IfaceId, usize)> {
+        let (iface, _, n, data) = self.out.front()?;
+        let n = usize::from(*n);
+        buf.get_mut(..n)?.copy_from_slice(&data[..n]);
+        let r = (*iface, n);
+        self.out.pop();
+        Some(r)
     }
 }
 
@@ -2042,7 +2243,6 @@ pub struct Node<
     /// with one `now`, and then only the first call scans.
     ctl_idle: Option<Instant>,
     /// Groups joined ([`Self::join_group`]), group values received for them and our own to send.
-    #[cfg(feature = "alloc")]
     groups: Groups,
     /// Cached result of [`Self::poll_timeout`], cleared whenever node state changes.
     timeout_cache: TimeoutCache,
@@ -2245,7 +2445,6 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
             own_budget: [Policer::ZERO; RELAY_IFACES],
             own_hold: [ZeroOpt::NONE; RELAY_IFACES],
             ctl_idle: None,
-            #[cfg(feature = "alloc")]
             groups: Groups::new(),
             timeout_cache: TimeoutCache::empty(),
             sessions_version: 0,
@@ -4440,23 +4639,14 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
 
     /// Receives the group values of `group` from now on ([`Event::Group`], [`Self::recv_group`]).
     /// False if [`MAX_GROUPS`] are joined already.
-    #[cfg(feature = "alloc")]
     pub fn join_group(&mut self, group: &Group) -> bool {
         self.invalidate();
-        if self.groups.joined.contains(group) {
-            return true;
-        }
-        if self.groups.joined.len() >= MAX_GROUPS {
-            return false;
-        }
-        self.groups.joined.push(*group);
-        true
+        self.groups.join(group)
     }
 
     /// Says whether every neighbour on `iface` hears one broadcast, so group values may be sent
     /// on it, for media that aren't marked [`IfaceParams::shared`] (a bus with hidden nodes, a
     /// radio channel). Shared interfaces always may.
-    #[cfg(feature = "alloc")]
     pub fn set_group_capable(&mut self, iface: IfaceId, capable: bool) {
         if usize::from(iface) < 64 {
             if capable {
@@ -4468,7 +4658,6 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
     }
 
     /// Whether group values may be sent on `iface`.
-    #[cfg(feature = "alloc")]
     pub fn group_capable(&self, iface: IfaceId) -> bool {
         usize::from(iface) < self.iface_count
             && (self.ifaces[usize::from(iface)].shared
@@ -4476,16 +4665,14 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
     }
 
     /// Stops receiving `group`'s values.
-    #[cfg(feature = "alloc")]
     pub fn leave_group(&mut self, group: &Group) {
         self.invalidate();
-        self.groups.joined.retain(|g| g != group);
+        self.groups.leave(group);
     }
 
     /// Queues `payload` as a group value for every neighbour on `iface` (graph.md §8.3). Fails
     /// if the interface doesn't exist, isn't shared (a point-to-point link), the packet is over
     /// its MTU, or [`GROUP_OUT`] values are already waiting.
-    #[cfg(feature = "alloc")]
     pub fn send_group(
         &mut self,
         iface: IfaceId,
@@ -4505,13 +4692,12 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
         if len > self.group_mtu(iface) {
             return Err(GroupError::TooLarge);
         }
-        if self.groups.out.len() >= GROUP_OUT {
+        if self.groups.out_full() {
             return Err(GroupError::Full);
         }
-        let mut packet = alloc::vec![0u8; len];
-        write_group(&mut packet, group, payload).ok_or(GroupError::TooLarge)?;
-        self.groups.out.push_back((iface, packet));
-        Ok(())
+        self.groups
+            .push_out(iface, group, payload)
+            .ok_or(GroupError::TooLarge)
     }
 
     /// The largest group value `iface` carries, header included.
@@ -4520,7 +4706,10 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
             .ifaces
             .get(usize::from(iface))
             .map_or(0, |p| usize::from(p.mtu));
-        mtu.min(self.cfg.max_packet_size)
+        let mtu = mtu.min(self.cfg.max_packet_size);
+        #[cfg(not(feature = "alloc"))]
+        let mtu = mtu.min(GROUP_SLOT);
+        mtu
     }
 
     /// Pops a received group value: the interface it came in on, its group and its payload.
@@ -4530,27 +4719,29 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
         self.groups.inbox.pop_front()
     }
 
+    /// Pops a received group value into `buf`: the interface it came in on, its group and the
+    /// payload's length. `None` if there is none, or it doesn't fit `buf` (it stays queued).
+    pub fn recv_group_into(&mut self, buf: &mut [u8]) -> Option<(IfaceId, Group, usize)> {
+        self.invalidate();
+        self.groups.pop_in(buf)
+    }
+
     /// A group value heard: kept if its group is joined.
     fn on_group(&mut self, iface: IfaceId, data: &[u8]) -> bool {
-        #[cfg(feature = "alloc")]
-        if let Some((group, payload)) = parse_group(data)
-            && self.groups.joined.contains(group)
-        {
-            if self.groups.inbox.len() >= GROUP_IN {
-                self.groups.inbox.pop_front();
-                self.stats.group_values_dropped += 1;
-            }
-            let first = self.groups.inbox.is_empty();
-            self.groups
-                .inbox
-                .push_back((iface, *group, payload.to_vec()));
-            if first {
-                self.push_event(Event::Group);
-            }
-            return true;
+        let Some((group, payload)) = parse_group(data) else {
+            return false;
+        };
+        if !self.groups.joined(group) {
+            return false;
         }
-        let _ = (iface, data);
-        false
+        let first = self.groups.in_len() == 0;
+        if self.groups.push_in(iface, group, payload) {
+            self.stats.group_values_dropped += 1;
+        }
+        if first && self.groups.in_len() > 0 {
+            self.push_event(Event::Group);
+        }
+        true
     }
 
     /// Pops a received datagram (also works while the session is closing).
@@ -9105,15 +9296,11 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
                 len,
             });
         }
-        #[cfg(feature = "alloc")]
-        if let Some((iface, packet)) = self.groups.out.pop_front()
-            && let Some(out) = buf.get_mut(..packet.len())
-        {
-            out.copy_from_slice(&packet);
+        if let Some((iface, len)) = self.groups.pop_out(buf) {
             let mut t = Transmit {
                 iface,
                 dest: Dest::Iface { except: None },
-                len: packet.len(),
+                len,
             };
             self.finish_transmit(now, &mut t, buf);
             return Some(t);
