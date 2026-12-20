@@ -16,6 +16,7 @@
 //! used twice.
 
 use kin_crypto::aead::{self, TAG_LEN, noise_nonce};
+use kin_crypto::blake2s::Blake2s;
 use kin_crypto::ed25519::{self, SigningKey};
 
 use super::codec::{Error, Reader, Writer};
@@ -28,6 +29,24 @@ pub const SIG_LEN: usize = 64;
 const STAMP_LEN: usize = 8;
 /// Largest head: three varints.
 pub const MAX_HEAD: usize = 3 * 8;
+
+/// Length of a topic's group address.
+pub const GROUP_LEN: usize = 8;
+
+/// A topic's group address on broadcast links (§8.3): the first 8 bytes of
+/// `BLAKE2s("kin/graph/group/0" ‖ node ‖ topic_id:u64 LE)`, `node` being the address of the
+/// node's `kin.graph` destination.
+pub fn group(node: &[u8; 16], topic_id: u64) -> [u8; GROUP_LEN] {
+    let mut h = Blake2s::new(32);
+    h.update(b"kin/graph/group/0");
+    h.update(node);
+    h.update(&topic_id.to_le_bytes());
+    let mut d = [0u8; 32];
+    h.finalize(&mut d);
+    let mut g = [0u8; GROUP_LEN];
+    g.copy_from_slice(&d[..GROUP_LEN]);
+    g
+}
 
 /// The clear head of a sealed value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

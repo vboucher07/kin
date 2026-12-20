@@ -182,6 +182,15 @@ fn any_hash16(_: &[u8]) -> Result<&'static [u8; 16], Error> {
     }
 }
 
+#[allow(dead_code)]
+fn any_group8(_: &[u8]) -> Result<&'static [u8; 8], Error> {
+    if kani::any() {
+        Ok(&[0; 8])
+    } else {
+        Err(Error::Invalid)
+    }
+}
+
 /// The fixed-length fields of SUBSCRIBED and TOPIC_KEY: any 0–33 bytes, accepted exactly when
 /// the length is right, and then they are those bytes.
 #[kani::proof]
@@ -198,6 +207,10 @@ fn control_fixed_fields() {
         Ok(h) => assert!(n == 16 && h[..] == buf[..16]),
         Err(_) => assert!(n != 16),
     }
+    match crate::graph::control::group8(&buf[..n]) {
+        Ok(g) => assert!(n == 8 && g[..] == buf[..8]),
+        Err(_) => assert!(n != 8),
+    }
 }
 
 /// SUBSCRIBED, 0–4 bytes, the delivery settings and fixed-length fields stubbed.
@@ -206,6 +219,7 @@ fn control_fixed_fields() {
 #[kani::stub(crate::graph::catalog::Delivery::parse, any_delivery)]
 #[kani::stub(crate::graph::control::key32, any_key32)]
 #[kani::stub(crate::graph::control::hash16, any_hash16)]
+#[kani::stub(crate::graph::control::group8, any_group8)]
 #[kani::stub(crate::wire::varint::decode, any_varint)]
 fn control_body_subscribed() {
     control_body::<{ crate::graph::control::SUBSCRIBED }, 4>();
@@ -225,6 +239,14 @@ fn control_body_unsubscribe() {
 #[kani::stub(crate::wire::varint::decode, any_varint)]
 fn control_body_refused() {
     control_body::<{ crate::graph::control::REFUSED }, 4>();
+}
+
+/// BROADCAST, 0–4 bytes.
+#[kani::proof]
+#[kani::unwind(7)]
+#[kani::stub(crate::wire::varint::decode, any_varint)]
+fn control_body_broadcast() {
+    control_body::<{ crate::graph::control::BROADCAST }, 4>();
 }
 
 /// TOPIC_KEY, 0–4 bytes.
@@ -378,5 +400,21 @@ fn sealed_any() {
         assert!(s.ciphertext.len() <= ct_end);
         assert!(s.tag[..] == buf[ct_end..ct_end + 16]);
         assert!(signed == s.signature.is_some());
+    }
+}
+
+/// Any 0–14 bytes as a group value packet (wire.md §9, hop sub-kind 6): never panics, and when
+/// it parses, the group and payload are the bytes after the 2-byte header, in order.
+#[kani::proof]
+#[kani::unwind(16)]
+fn group_packet_any() {
+    let buf: [u8; 14] = kani::any();
+    let n: usize = kani::any();
+    kani::assume(n <= buf.len());
+    if let Some((group, payload)) = crate::node::parse_group(&buf[..n]) {
+        assert!(n >= 10);
+        assert!(buf[0] == 0x37 && buf[1] == 6);
+        assert!(group[..] == buf[2..10]);
+        assert!(payload == &buf[10..n]);
     }
 }

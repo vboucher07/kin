@@ -431,4 +431,10 @@ sealed = varint(topic_id) + varint(epoch) + varint(value_seq) + seal(
 check("sealed.example", sealed)
 check("sealed.example.signed", sealed + ed25519_sign(b"\x33" * 32, sealed))
 
+# ---- Group values on broadcast links (graph.md §8.3, wire.md §9) --------------------------------
+
+group = blake2s(b"kin/graph/group/0", node, struct.pack("<Q", topic_id))[:8]
+check("group.example", group)
+check("group.example.packet", bytes([0x37, 6]) + group + sealed)
+
 print(f"{checked} vectors recomputed from the spec")

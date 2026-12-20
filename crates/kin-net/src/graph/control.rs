@@ -19,6 +19,7 @@ pub const UNSUBSCRIBE: u8 = 5;
 pub const REFUSED: u8 = 6;
 pub const TOPIC_KEY: u8 = 7;
 pub const CATALOG_CHANGED: u8 = 8;
+pub const BROADCAST: u8 = 9;
 
 /// `REFUSED` reasons (§6).
 pub mod reason {
@@ -62,7 +63,11 @@ pub enum Control<'a> {
         topic_key: Option<(u64, &'a [u8; 32])>,
         /// `seal` 2 topics: the node's Ed25519 key that signs each value.
         signer: Option<&'a [u8; 32]>,
+        /// The topic's group, when the node also sends its values by broadcast (§8.3).
+        group: Option<&'a [u8; 8]>,
     },
+    /// The peer hears the topic's group values (`hearing`), or stopped hearing them (§8.3).
+    Broadcast { topic_id: u64, hearing: bool },
     /// A new topic key for a sealed topic (§8.2).
     TopicKey {
         topic_id: u64,
@@ -133,7 +138,8 @@ pub(crate) fn body_of(kind: u8, body: &[u8]) -> Result<Control<'_>, Error> {
         }
         SUBSCRIBED => {
             let (mut id, mut granted) = (None, Delivery::default());
-            let (mut key, mut epoch, mut signer, mut type_hash) = (None, None, None, None);
+            let (mut key, mut epoch, mut signer, mut type_hash, mut group) =
+                (None, None, None, None, None);
             for f in Fields::new(body) {
                 let (k, v) = f?;
                 match k {
@@ -143,6 +149,7 @@ pub(crate) fn body_of(kind: u8, body: &[u8]) -> Result<Control<'_>, Error> {
                     4 => epoch = Some(int(v)?),
                     5 => signer = Some(key32(v)?),
                     6 => type_hash = Some(hash16(v)?),
+                    7 => group = Some(group8(v)?),
                     _ => {}
                 }
             }
@@ -156,6 +163,22 @@ pub(crate) fn body_of(kind: u8, body: &[u8]) -> Result<Control<'_>, Error> {
                     _ => return Err(Error::Invalid),
                 },
                 signer,
+                group,
+            }
+        }
+        BROADCAST => {
+            let (mut id, mut hearing) = (None, None);
+            for f in Fields::new(body) {
+                let (k, v) = f?;
+                match k {
+                    1 => id = Some(int(v)?),
+                    2 => hearing = Some(int(v)? != 0),
+                    _ => {}
+                }
+            }
+            Control::Broadcast {
+                topic_id: id.ok_or(Error::UnexpectedEnd)?,
+                hearing: hearing.ok_or(Error::UnexpectedEnd)?,
             }
         }
         TOPIC_KEY => {
@@ -262,6 +285,10 @@ pub(crate) fn hash16(v: &[u8]) -> Result<&[u8; 16], Error> {
     v.try_into().map_err(|_| Error::Invalid)
 }
 
+pub(crate) fn group8(v: &[u8]) -> Result<&[u8; 8], Error> {
+    v.try_into().map_err(|_| Error::Invalid)
+}
+
 /// `SUBSCRIBED`, with the topic's type hash, the topic key and its epoch for a sealed topic,
 /// and the node's signing key for a `seal` 2 topic.
 pub fn subscribed(
@@ -271,6 +298,7 @@ pub fn subscribed(
     type_hash: &[u8; 16],
     topic_key: Option<(u64, &[u8; 32])>,
     signer: Option<&[u8; 32]>,
+    group: Option<&[u8; 8]>,
 ) -> Result<usize, Error> {
     write(buf, SUBSCRIBED, |w| {
         put_int(w, 1, topic_id)?;
@@ -284,7 +312,18 @@ pub fn subscribed(
         if let Some(pk) = signer {
             put_bytes(w, 5, pk)?;
         }
+        if let Some(g) = group {
+            put_bytes(w, 7, g)?;
+        }
         Ok(())
+    })
+}
+
+/// `BROADCAST`: the peer hears the topic's group values, or stopped hearing them.
+pub fn broadcast(buf: &mut [u8], topic_id: u64, hearing: bool) -> Result<usize, Error> {
+    write(buf, BROADCAST, |w| {
+        put_int(w, 1, topic_id)?;
+        put_int(w, 2, u64::from(hearing))
     })
 }
 
@@ -376,10 +415,10 @@ mod tests {
         let k = catalog(&mut buf, &empty).unwrap();
         assert_eq!(parse(&buf[..k]), Ok(Some((Control::Catalog(empty), 2))));
         assert_eq!(
-            parse(&[9, 1, 7]),
+            parse(&[30, 1, 7]),
             Ok(Some((
                 Control::Other {
-                    kind: 9,
+                    kind: 30,
                     body: &[7]
                 },
                 3
@@ -428,7 +467,7 @@ mod tests {
                 _
             )))
         ));
-        let n = subscribed(&mut buf, 2, &req, &[6; 16], None, None).unwrap();
+        let n = subscribed(&mut buf, 2, &req, &[6; 16], None, None, None).unwrap();
         assert_eq!(
             parse(&buf[..n]),
             Ok(Some((
@@ -438,6 +477,7 @@ mod tests {
                     type_hash: Some(&[6; 16]),
                     topic_key: None,
                     signer: None,
+                    group: None,
                 },
                 n
             )))
@@ -449,6 +489,7 @@ mod tests {
             &[6; 16],
             Some((4, &[7; 32])),
             Some(&[8; 32]),
+            Some(&[5; 8]),
         )
         .unwrap();
         assert_eq!(
@@ -460,10 +501,24 @@ mod tests {
                     type_hash: Some(&[6; 16]),
                     topic_key: Some((4, &[7; 32])),
                     signer: Some(&[8; 32]),
+                    group: Some(&[5; 8]),
                 },
                 n
             )))
         );
+        for hearing in [true, false] {
+            let n = broadcast(&mut buf, 3, hearing).unwrap();
+            assert_eq!(
+                parse(&buf[..n]),
+                Ok(Some((
+                    Control::Broadcast {
+                        topic_id: 3,
+                        hearing
+                    },
+                    n
+                )))
+            );
+        }
         let n = topic_key(&mut buf, 2, 5, &[9; 32]).unwrap();
         assert_eq!(
             parse(&buf[..n]),

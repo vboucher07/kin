@@ -233,6 +233,7 @@ Answered by the link driver or the node that received it, never forwarded. The f
 | 3 | liveness answer | `[nonce 4]`, the probe's |
 | 4 | hop-sealed packet | `[ephemeral X25519 public key 32][ciphertext and tag]` |
 | 5 | source-routed initiation (signed path segments; not in this version) | |
+| 6 | group value (graph.md §8.3) | `[group 8][sealed value]`: for the endpoints that joined `group` |
 
 - **Hop recovery** (interfaces with `arq=on`) wraps each unicast packet sent on a lossy link with a 16-bit
   per-neighbour sequence number. The receiver unwraps and handles the packet, and acknowledges every second

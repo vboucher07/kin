@@ -103,6 +103,12 @@ fuzz_target!(|data: &[u8]| {
         }
     }
 
+    // A group value packet: the group and payload are the bytes after the header.
+    if let Some((group, payload)) = kin_net::node::parse_group(data) {
+        assert_eq!(&data[2..10], group);
+        assert_eq!(&data[10..], payload);
+    }
+
     // The generated-code codec on the same bytes.
     let mut r = Reader::new(data);
     let _ = Str::<'_, 16>::get(&mut r);

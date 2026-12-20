@@ -349,6 +349,25 @@ fn handle_event(
                 service_and_track(d, sh, c);
             }
         }
+        Event::Group => {
+            let mut st = super::lock(&ep.state);
+            while let Some((iface, group, payload)) = d.node.recv_group() {
+                let Some(rx) = st.groups.get_mut(&group) else {
+                    continue; // left meanwhile
+                };
+                for (_, q) in rx.iter_mut() {
+                    if q.len() >= super::GROUPS_CAP {
+                        q.pop_front();
+                    }
+                    q.push_back(super::GroupValue {
+                        iface,
+                        group,
+                        payload: payload.clone(),
+                    });
+                }
+            }
+            ep.notify(&st);
+        }
         // A reset stream fails its next read: let the service pass find out.
         Event::StreamReset { session: id, .. }
         | Event::StreamReadable(id)

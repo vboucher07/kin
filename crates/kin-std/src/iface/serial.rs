@@ -242,6 +242,11 @@ impl SerialIface {
         })
     }
 
+    /// A multi-drop line, where every node hears every frame.
+    pub(crate) fn is_bus(&self) -> bool {
+        self.bus.is_some()
+    }
+
     /// Placeholder source address for received packets (the link has none).
     pub(crate) fn src() -> SocketAddr {
         SocketAddr::from((Ipv4Addr::UNSPECIFIED, 0))
