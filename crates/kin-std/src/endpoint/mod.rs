@@ -89,7 +89,8 @@ use std::time::{Duration, Instant as StdInstant};
 
 use kin_net::identity::{Address, Identity, NameHash, PqId, PublicKey};
 use kin_net::node::{
-    CloseReason, DestinationId, Error as NodeError, NodeConfig, NodeStats, SessionId, TraceHop,
+    CloseReason, DestinationId, Error as NodeError, Group, GroupError, IfaceId, NodeConfig,
+    NodeStats, SessionId, TraceHop,
 };
 use kin_net::stream::{DEFAULT_URGENCY, Stats, StreamError};
 
@@ -362,6 +363,85 @@ pub struct PathStatus {
     pub repairs: u32,
     /// The UDP address the session's packets go to now (the peer, or the next relay).
     pub remote: Option<SocketAddr>,
+}
+
+/// Group values a [`GroupReceiver`] keeps; older ones are dropped first.
+pub(crate) const GROUPS_CAP: usize = 1024;
+
+/// A group value: a link-local packet for every endpoint on an interface that joined its
+/// group (`docs/spec/graph.md` §8.3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GroupValue {
+    /// The interface it arrived on.
+    pub iface: IfaceId,
+    /// Its group.
+    pub group: Group,
+    /// What it carries.
+    pub payload: Vec<u8>,
+}
+
+/// Receives the values of one joined group ([`Endpoint::join_group`]); dropping it leaves the
+/// group (once no other receiver of it is left).
+#[derive(Debug)]
+pub struct GroupReceiver {
+    ep: Arc<EpShared>,
+    group: Group,
+    id: u64,
+}
+
+impl GroupReceiver {
+    /// The group.
+    pub fn group(&self) -> Group {
+        self.group
+    }
+
+    fn pop(&self, st: &mut EpState) -> Option<io::Result<GroupValue>> {
+        st.groups
+            .get_mut(&self.group)?
+            .iter_mut()
+            .find(|(id, _)| *id == self.id)?
+            .1
+            .pop_front()
+            .map(Ok)
+    }
+
+    /// The next value, waiting up to `timeout` (`None` waits forever); `Ok(None)` on timeout.
+    pub fn recv(&self, timeout: Option<Duration>) -> io::Result<Option<GroupValue>> {
+        match self.ep.wait(deadline(timeout), false, |st| self.pop(st)) {
+            Ok(v) => Ok(Some(v)),
+            Err(e) if e.kind() == io::ErrorKind::TimedOut => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// [`Self::recv`] without waiting (`WouldBlock` if none).
+    pub fn try_recv(&self) -> io::Result<GroupValue> {
+        self.ep.wait(None, true, |st| self.pop(st))
+    }
+}
+
+impl Drop for GroupReceiver {
+    fn drop(&mut self) {
+        let last = {
+            let mut st = lock(&self.ep.state);
+            let left = st.groups.get_mut(&self.group).map(|v| {
+                v.retain(|(id, _)| *id != self.id);
+                v.is_empty()
+            });
+            if left == Some(true) {
+                st.groups.remove(&self.group);
+            }
+            left == Some(true)
+        };
+        if last {
+            let group = self.group;
+            let _ = self.ep.send(
+                0,
+                Cmd::Call(Box::new(move |cx| cx.d.node.leave_group(&group))),
+            );
+        }
+        self.ep.release();
+    }
 }
 
 /// Who a [`Connection`] is with.
@@ -776,6 +856,9 @@ impl std::fmt::Debug for EpShared {
 #[derive(Debug, Default)]
 struct EpState {
     accept: VecDeque<Arc<ConnShared>>,
+    /// Joined groups: each receiver's id and its values ([`Endpoint::join_group`]).
+    groups: HashMap<Group, Vec<(u64, VecDeque<GroupValue>)>>,
+    next_group_rx: u64,
     heard: VecDeque<Announce>,
     heard_gen: u64,
     error: Option<String>,
@@ -1859,6 +1942,73 @@ impl Endpoint {
         }
     }
 
+    /// Receives group values of `group` from now on, through the returned receiver; the
+    /// endpoint leaves the group when its last receiver is dropped. Not through a daemon
+    /// (`Unsupported`).
+    pub fn join_group(&self, group: Group) -> io::Result<GroupReceiver> {
+        self.local_only("groups")?;
+        let first = !lock(&self.ep.state).groups.contains_key(&group);
+        if first && !self.ep.call(0, move |cx| cx.d.node.join_group(&group))? {
+            return Err(io::Error::other("too many groups joined"));
+        }
+        let mut st = lock(&self.ep.state);
+        let id = st.next_group_rx;
+        st.next_group_rx += 1;
+        st.groups
+            .entry(group)
+            .or_default()
+            .push((id, VecDeque::new()));
+        self.ep.acquire();
+        Ok(GroupReceiver {
+            ep: self.ep.clone(),
+            group,
+            id,
+        })
+    }
+
+    /// Sends `payload` once to every neighbour on `iface` as a value of `group`. Only on
+    /// interfaces where everyone hears a broadcast ([`Self::group_capable`]); never forwarded.
+    pub fn send_group(&self, iface: IfaceId, group: Group, payload: &[u8]) -> io::Result<()> {
+        self.local_only("groups")?;
+        let payload = payload.to_vec();
+        let r = self
+            .ep
+            .call(0, move |cx| cx.d.node.send_group(iface, &group, &payload))?;
+        r.map_err(|e| match e {
+            GroupError::Full => io::ErrorKind::WouldBlock.into(),
+            GroupError::TooLarge => io::Error::new(io::ErrorKind::InvalidInput, "over the MTU"),
+            GroupError::NoInterface | GroupError::NotShared => io::Error::new(
+                io::ErrorKind::Unsupported,
+                "not an interface where every neighbour hears a broadcast",
+            ),
+        })
+    }
+
+    /// Whether group values can go out on `iface`, and the largest payload it carries
+    /// (`None` if it can't, or through a daemon).
+    pub fn group_capable(&self, iface: IfaceId) -> io::Result<Option<usize>> {
+        if self.ep.remote.is_some() {
+            return Ok(None);
+        }
+        self.ep.call(0, move |cx| {
+            cx.d.node.group_capable(iface).then(|| {
+                cx.d.node
+                    .group_mtu(iface)
+                    .saturating_sub(kin_net::node::GROUP_HEADER)
+            })
+        })
+    }
+
+    fn local_only(&self, what: &str) -> io::Result<()> {
+        if self.ep.remote.is_some() {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                format!("{what} aren't available through a daemon yet"),
+            ));
+        }
+        Ok(())
+    }
+
     /// [`Self::next_announce`] without waiting (`WouldBlock` if none).
     pub fn try_next_announce(&self) -> io::Result<Announce> {
         self.ep.wait(None, true, |st| st.heard.pop_front().map(Ok))
@@ -2518,6 +2668,18 @@ impl Connection {
     /// [`Self::recv_datagram`] for at most `timeout` (`TimedOut`).
     pub fn recv_datagram_timeout(&self, buf: &mut [u8], timeout: Duration) -> io::Result<usize> {
         self.recv_datagram_inner(buf, deadline(Some(timeout)), false)
+    }
+
+    /// The interface the session's packets go out on now (`None` once closed, or through a
+    /// daemon).
+    pub fn path_iface(&self) -> io::Result<Option<IfaceId>> {
+        if self.c.ep.remote.is_some() {
+            return Ok(None);
+        }
+        let id = self.c.id;
+        self.c.ep.call(self.c.shard, move |cx| {
+            cx.d.node.session_info(id).map(|i| i.iface)
+        })
     }
 
     /// Transport counters (fails once the session is gone).

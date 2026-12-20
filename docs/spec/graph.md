@@ -199,7 +199,7 @@ The node's **catalog** lists everything it offers, one entry per field:
 | Service | 2 | fields: `name` (1), `service_id` (2), `request_type` (3), `reply_type` (4) |
 | Action | 3 | fields: `name` (1), `service_id` (2), `goal_type` (3), `result_type` (4), `feedback_topic_id` (5) |
 | Type schema | 4 | canonical schema text (§3.2), for types the node defines; optional |
-| Repeated by | 5 | fields: `topic_id` (1), `repeater` (2, the repeater's `kin.graph` address) (§8.3) |
+| Repeated by | 5 | fields: `topic_id` (1), `repeater` (2, the repeater's `kin.graph` address) (§8.4) |
 
 - **Required sub-fields:** every sub-field above is required except `offer` (absent means nothing stated) and
   `seal`.
@@ -254,11 +254,12 @@ fields, except for `CATALOG`, whose body is the catalog itself. A message of an 
 | 1 `CATALOG_GET` | peer → node | empty |
 | 2 `CATALOG` | node → peer | the catalog (§4) |
 | 3 `SUBSCRIBE` | peer → node | `topic_id` (1), `request` (2, §7), `token` (3, §12), `from_seq` (4, optional) |
-| 4 `SUBSCRIBED` | node → peer | `topic_id` (1), `granted` (2, §7), `topic_key` (3) and `epoch` (4) if sealed, `signer` (5) if `seal` 2, `type_hash` (6) (§8.2) |
+| 4 `SUBSCRIBED` | node → peer | `topic_id` (1), `granted` (2, §7), `topic_key` (3) and `epoch` (4) if sealed, `signer` (5) if `seal` 2, `type_hash` (6) (§8.2), `group` (7, 8 bytes) if offered by broadcast (§8.3) |
 | 5 `UNSUBSCRIBE` | peer → node | `topic_id` (1) |
 | 6 `REFUSED` | node → peer | `topic_id` or `service_id` (1), `reason` (2, varint: 1 unknown, 2 not allowed, 3 delivery settings not met, 4 too many subscribers, 5 fell behind) |
 | 7 `TOPIC_KEY` | node → peer | `topic_id` (1), `epoch` (2), `key` (3): a new topic key (§8) |
 | 8 `CATALOG_CHANGED` | node → peer | `hash` (1): the new catalog hash; the peer fetches it if it cares |
+| 9 `BROADCAST` | peer → node | `topic_id` (1), `hearing` (2, varint: 1 the peer hears the topic's group, 0 it stopped) (§8.3) |
 
 **Answers.**
 - A node answers every `CATALOG_GET` with `CATALOG`.
@@ -357,7 +358,7 @@ Sealed values let three things deliver one ciphertext to many readers:
 - **Broadcast links.** On an interface where every node hears every frame (UDP multicast on a LAN, a CAN
   bus, a LoRa or KISS channel), the publisher sends each sealed value once, to a group address derived from
   the topic, and every subscriber on the link receives it.
-- **Repeaters** (§8.3) forward and store sealed values without being able to read them.
+- **Repeaters** (§8.4) forward and store sealed values without being able to read them.
 - **The last value** a repeater keeps for a sleeping publisher is a sealed value, so it stays end-to-end
   encrypted.
 
@@ -367,7 +368,51 @@ publisher alone sets `seal` to 2. Each sealed value then also carries an Ed25519
 bytes before it, by the node's signing key, which the node sends in `SUBSCRIBED` (`signer`). That costs about
 one signature per value, which suits slow topics (commands, configuration) and not 1 kHz streams.
 
-### 8.3 Repeaters
+### 8.3 Broadcast links
+
+On an interface where every node hears every frame (a LAN, a CAN bus, an RS-485 line, a LoRa or KISS
+channel), a node can send a sealed value once for every subscriber on it.
+
+**Group address.** Each topic of a node has one, the same on every link:
+
+```text
+group = BLAKE2s("kin/graph/group/0" ‖ node ‖ topic_id:u64 LE)[0..8]
+```
+
+`node` is the address of the node's `kin.graph` destination. Anyone with the catalog can compute it, and two
+nodes' topics don't collide in practice.
+
+**Packet.** A group value is a link-local control packet, hop sub-kind 6 (wire.md §9):
+
+```text
+[type 6 | 7][6][group 8][sealed value]
+```
+
+It is sent to every neighbour on the interface, as an announce is, and never forwarded. A link that can filter
+in hardware may map the group onto its own addressing (a multicast MAC, CAN acceptance filters); Kin's own
+links send it like any broadcast and the receiver drops groups it hasn't joined.
+
+**Who gets values this way.** Only "latest only" subscriptions of sealed topics: a lost broadcast is not
+resent, and for those topics the next value replaces it anyway.
+
+1. A node offers broadcast to a subscriber whose session runs over a shared interface: `SUBSCRIBED` carries
+   the topic's `group`. From then on, while the interface has such a subscriber, the node sends each value
+   once as a group value on it, besides what it sends each subscriber in its session.
+2. The subscriber joins the group on its endpoint. When it receives a group value of the topic that opens
+   with the topic key, it sends `BROADCAST` with `hearing` 1, and the node stops sending it the topic's
+   values in the session.
+3. A subscriber that hears no value for 10 times the granted rate's period (2 s without a rate, and at least
+   1 s) sends `hearing` 0, and gets its values in the session again.
+4. A subscriber that hasn't confirmed after 16 group values, or said `hearing` 0, isn't counted any more when
+   the node decides whether to broadcast on the interface (it is probably behind a relay, or out of range);
+   it still gets its values in the session. After 10 s the node counts it again for another 16 group values,
+   so a subscriber that can hear them again can confirm.
+5. A value too large for the interface's MTU goes in the session to every subscriber.
+
+The same value can arrive both ways while a subscriber switches; its sequence number tells the subscriber it
+already has it.
+
+### 8.4 Repeaters
 
 A **repeater** is a graph node that subscribes to a topic on behalf of others and offers it again. It is a
 role, not a separate service:
@@ -509,8 +554,6 @@ rates. Each implementation step states its flash and RAM cost in its PR, as #46 
 
 ## 16. Open questions
 
-- **Group addresses on broadcast links:** derive them from the topic, or let the publisher pick them per link.
-  CAN identifiers in particular are scarce.
 - **Topic key renewal:** how often a new epoch is needed when subscribers come and go on a busy topic.
 - **Value streams:** whether one stream per value is cheap enough on microcontrollers at high rates, or
   whether small values should use DATAGRAM frames when the topic is "latest only" with no deadline.

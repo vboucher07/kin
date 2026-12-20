@@ -88,6 +88,11 @@ struct Conn {
 }
 
 impl StreamIface {
+    /// A multi-drop line, where every node hears every frame.
+    pub(crate) fn is_bus(&self) -> bool {
+        self.bus.is_some()
+    }
+
     /// Checks the target now, so a bad command or socket path fails at startup: a listening
     /// socket is bound (replacing a stale socket file), a command must be found.
     pub(crate) fn new(target: StreamTarget, node: Option<u8>) -> io::Result<Self> {

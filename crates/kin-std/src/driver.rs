@@ -939,6 +939,8 @@ pub(crate) fn route(p: &[u8], peer: PeerId, n: usize, mut deliver: impl FnMut(us
             Some(kin_net::node::KIND_SEALED_HOP | kin_net::path_seg::KIND_SOURCE_PATH) => {
                 deliver(usize::from(peer) % n);
             }
+            // Group values: shard 0 holds the joined groups.
+            Some(kin_net::node::KIND_GROUP) => deliver(0),
             Some(3) => (0..n).for_each(deliver),
             Some(2) => deliver(0),
             Some(id) => deliver(usize::from(id) % n),
@@ -1650,6 +1652,14 @@ impl<'a> Driver<'a> {
                     prefix_depth: 0,
                 },
             );
+            // Media where every neighbour hears one frame, with or without hidden nodes.
+            let bus = match f {
+                Iface::Can(_) | Iface::Ethernet(_) | Iface::Kiss(_) => true,
+                Iface::Serial(s) => s.is_bus(),
+                Iface::Stream(s) => s.is_bus(),
+                _ => false,
+            };
+            node.set_group_capable(k as IfaceId, shared || bus);
         }
         Driver {
             node,

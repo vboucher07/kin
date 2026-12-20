@@ -27,7 +27,10 @@ use kin_net::graph::sealed;
 use kin_net::identity::Address;
 use kin_net::rng::Rng;
 
-use crate::endpoint::{Connection, Destination, Endpoint, Message, MessageOpts, Stream};
+use crate::endpoint::{
+    Connection, Destination, Endpoint, GroupReceiver, Message, MessageOpts, Stream,
+};
+use kin_net::node::IfaceId;
 
 /// How often a graph node announces itself.
 pub const ANNOUNCE_EVERY: Duration = Duration::from_secs(300);
@@ -106,6 +109,11 @@ enum OwnedControl {
         type_hash: Option<[u8; 16]>,
         key: Option<(u64, [u8; 32])>,
         signer: Option<[u8; 32]>,
+        group: Option<[u8; 8]>,
+    },
+    Broadcast {
+        topic_id: u64,
+        hearing: bool,
     },
     TopicKey {
         topic_id: u64,
@@ -143,13 +151,18 @@ impl From<Control<'_>> for OwnedControl {
                 type_hash,
                 topic_key,
                 signer,
+                group,
             } => OwnedControl::Subscribed {
                 topic_id,
                 granted,
                 type_hash: type_hash.copied(),
                 key: topic_key.map(|(e, k)| (e, *k)),
                 signer: signer.copied(),
+                group: group.copied(),
             },
+            Control::Broadcast { topic_id, hearing } => {
+                OwnedControl::Broadcast { topic_id, hearing }
+            }
             Control::TopicKey {
                 topic_id,
                 epoch,
@@ -189,6 +202,8 @@ struct Shared {
     node: [u8; 16],
     /// Signs the values of `seal` 2 topics.
     signer: SigningKey,
+    /// For group values.
+    ep: Endpoint,
 }
 
 #[derive(Debug)]
@@ -291,7 +306,30 @@ struct Sub {
     last_sent: Option<Instant>,
     /// Refusals for the session's control stream to send.
     notices: Notices,
+    /// Offered the topic's values by broadcast (§8.3).
+    bcast: Option<Bcast>,
 }
+
+/// A subscriber offered a topic's group values.
+#[derive(Debug, Clone, Copy)]
+struct Bcast {
+    iface: IfaceId,
+    /// The largest group value payload the interface carries.
+    max: usize,
+    /// It said it hears them: no values in its session meanwhile.
+    hearing: bool,
+    /// Group values sent since the offer without it saying so.
+    unconfirmed: u32,
+    /// When it last stopped counting ([`BROADCAST_GIVE_UP`]): after [`BROADCAST_RETRY`] the
+    /// node tries again.
+    gave_up: Option<Instant>,
+}
+
+/// Group values a subscriber may go without confirming before it no longer keeps the node
+/// broadcasting (§8.3).
+pub const BROADCAST_GIVE_UP: u32 = 16;
+/// How long after a subscriber stopped counting the node tries group values for it again.
+pub const BROADCAST_RETRY: Duration = Duration::from_secs(10);
 
 /// What a served session's control stream still has to send.
 #[derive(Debug, Clone)]
@@ -454,6 +492,7 @@ impl GraphNode {
                 sessions: AtomicU64::new(0),
                 node: dest.address.0,
                 signer: SigningKey::from_seed(&random_key()),
+                ep: ep.clone(),
             }),
         })
     }
@@ -593,11 +632,26 @@ fn serve_session(
                                 &ok.type_hash,
                                 ok.key.as_ref().map(|(e, k)| (*e, k)),
                                 ok.signer.as_ref(),
+                                ok.group.as_ref(),
                             )
                         },
                         256,
                     )?,
                     Err(why) => send(&mut s, |b| control::refused(b, topic_id, why), 32)?,
+                }
+            }
+            Some(OwnedControl::Broadcast { topic_id, hearing }) => {
+                if let Some(b) = crate::endpoint::lock(&shared.topics)
+                    .get_mut(&topic_id)
+                    .and_then(|st| st.subs.iter_mut().find(|s| s.session == session))
+                    .and_then(|s| s.bcast.as_mut())
+                {
+                    b.hearing = hearing;
+                    if !hearing {
+                        // Back to its session; it no longer keeps the node broadcasting.
+                        b.unconfirmed = BROADCAST_GIVE_UP;
+                        b.gave_up = Some(Instant::now());
+                    }
                 }
             }
             Some(OwnedControl::Unsubscribe(topic_id)) => {
@@ -619,6 +673,7 @@ struct Accepted {
     type_hash: [u8; 16],
     key: Option<(u64, [u8; 32])>,
     signer: Option<[u8; 32]>,
+    group: Option<[u8; 8]>,
 }
 
 /// Adds (or replaces) the session's subscription to `topic_id` and sends it the history it
@@ -632,6 +687,13 @@ fn subscribe(
     request: &Delivery,
     from_seq: Option<u64>,
 ) -> Result<Accepted, u64> {
+    // A session over an interface where everyone hears a broadcast may get group values
+    // (asked before taking the topics' lock: it waits for the endpoint's driver).
+    let bcast_iface = conn
+        .path_iface()
+        .ok()
+        .flatten()
+        .and_then(|i| Some((i, shared.ep.group_capable(i).ok()??)));
     let mut topics = crate::endpoint::lock(&shared.topics);
     let st = topics.get_mut(&topic_id).ok_or(reason::UNKNOWN)?;
     let granted = grant(&st.offer, request).ok_or(reason::DELIVERY)?;
@@ -662,6 +724,15 @@ fn subscribe(
         gap,
         last_sent: None,
         notices: notices.clone(),
+        bcast: bcast_iface
+            .filter(|_| st.seal > 0 && latest)
+            .map(|(iface, max)| Bcast {
+                iface,
+                max,
+                hearing: false,
+                unconfirmed: 0,
+                gave_up: None,
+            }),
     };
     // History first, oldest first, skipping stale values (lifespan) and those before
     // `from_seq`.
@@ -684,12 +755,14 @@ fn subscribe(
             return Err(notice.unwrap_or(reason::BEHIND));
         }
     }
+    let group = sub.bcast.map(|_| sealed::group(&shared.node, topic_id));
     st.subs.push(sub);
     Ok(Accepted {
         granted,
         type_hash: st.type_hash,
         key: (st.seal > 0).then_some((st.epoch, st.key)),
         signer: (st.seal >= 2).then(|| shared.signer.public_key()),
+        group,
     })
 }
 
@@ -712,6 +785,18 @@ impl Publisher {
         crate::endpoint::lock(&self.shared.topics)
             .get(&self.topic_id)
             .map_or(0, |t| t.subs.len())
+    }
+
+    /// Subscribers that get the values by broadcast, out of [`Self::subscribers`] (§8.3).
+    pub fn broadcast_subscribers(&self) -> usize {
+        crate::endpoint::lock(&self.shared.topics)
+            .get(&self.topic_id)
+            .map_or(0, |t| {
+                t.subs
+                    .iter()
+                    .filter(|s| s.bcast.is_some_and(|b| b.hearing))
+                    .count()
+            })
     }
 
     /// Publishes an encoded value, stamped now; returns its sequence number.
@@ -744,8 +829,41 @@ impl Publisher {
             st.epoch_values += 1;
         }
         let stream = st.stream(topic_id, seq, stamp, value, &self.shared)?;
+        // Once per interface with a subscriber that hears group values, or may yet (§8.3).
+        let mut sent_on: Vec<IfaceId> = Vec::new();
         let now = Instant::now();
+        if st.seal > 0 {
+            for b in st.subs.iter_mut().filter_map(|s| s.bcast.as_mut()) {
+                if b.gave_up
+                    .is_some_and(|t| now.duration_since(t) >= BROADCAST_RETRY)
+                {
+                    b.unconfirmed = 0;
+                    b.gave_up = None;
+                }
+            }
+            let group = sealed::group(&self.shared.node, topic_id);
+            for b in st.subs.iter().filter_map(|s| s.bcast) {
+                if (b.hearing || b.unconfirmed < BROADCAST_GIVE_UP)
+                    && !sent_on.contains(&b.iface)
+                    && stream.len() <= b.max
+                    && self.shared.ep.send_group(b.iface, group, &stream).is_ok()
+                {
+                    sent_on.push(b.iface);
+                }
+            }
+        }
         st.subs.retain_mut(|sub| {
+            if let Some(b) = sub.bcast.as_mut()
+                && sent_on.contains(&b.iface)
+            {
+                if b.hearing {
+                    return true; // it has it
+                }
+                b.unconfirmed = b.unconfirmed.saturating_add(1);
+                if b.unconfirmed == BROADCAST_GIVE_UP {
+                    b.gave_up = Some(now);
+                }
+            }
             if !sub.due(now) {
                 return true;
             }
@@ -868,6 +986,20 @@ struct SubState {
     /// The last sequence number handed on.
     last: Option<u64>,
     seal: Option<SealState>,
+    /// Group values offered (§8.3).
+    group: Option<GroupSub>,
+    /// When a value of the topic was last handed on.
+    last_at: Option<Instant>,
+}
+
+/// A subscription's group values.
+#[derive(Debug)]
+struct GroupSub {
+    rx: GroupReceiver,
+    /// We told the node we hear them.
+    hearing: bool,
+    /// With no value for this long, we tell it we stopped.
+    silence: Duration,
 }
 
 /// A sealed topic's keys.
@@ -971,6 +1103,54 @@ impl Inbox {
         }
     }
 
+    /// Takes the group values that have arrived (§8.3); returns the `BROADCAST` messages to
+    /// send: `(topic, hearing)` for each subscription that started or stopped hearing them.
+    fn drain_groups(&mut self) -> Vec<(u64, bool)> {
+        let mut said = Vec::new();
+        let topics: Vec<u64> = self
+            .subs
+            .iter()
+            .filter(|(_, s)| s.group.is_some())
+            .map(|(t, _)| *t)
+            .collect();
+        let now = Instant::now();
+        for t in topics {
+            while let Some(Ok(v)) = self
+                .subs
+                .get(&t)
+                .and_then(|s| s.group.as_ref())
+                .map(|g| g.rx.try_recv())
+            {
+                if let Opened::Value(v) = self.open(&v.payload)
+                    && v.topic_id == t
+                {
+                    if let Some(g) = self.subs.get_mut(&t).and_then(|s| s.group.as_mut())
+                        && !g.hearing
+                    {
+                        g.hearing = true;
+                        said.push((t, true));
+                    }
+                    self.hand_on(v);
+                }
+            }
+            if let Some(s) = self.subs.get_mut(&t)
+                && let Some(g) = s.group.as_mut()
+                && g.hearing
+                && s.last_at
+                    .is_none_or(|at| now.duration_since(at) > g.silence)
+            {
+                g.hearing = false;
+                said.push((t, false));
+            }
+        }
+        said
+    }
+
+    /// Whether any subscription takes group values.
+    fn has_groups(&self) -> bool {
+        self.subs.values().any(|s| s.group.is_some())
+    }
+
     /// A topic key arrived: keep it, and retry the values that waited for one.
     fn add_key(&mut self, topic_id: u64, epoch: u64, key: [u8; 32]) {
         if let Some(seal) = self.subs.get_mut(&topic_id).and_then(|s| s.seal.as_mut()) {
@@ -1029,6 +1209,7 @@ impl Inbox {
             return; // older than one already handed on
         }
         sub.last = Some(v.seq);
+        sub.last_at = Some(Instant::now());
         self.ready.push_back(v);
     }
 }
@@ -1042,6 +1223,8 @@ pub struct GraphClient {
     /// Changes heard while waiting for something else.
     changes: Vec<[u8; 16]>,
     inbox: Inbox,
+    /// For group values (§8.3).
+    ep: Endpoint,
 }
 
 impl GraphClient {
@@ -1058,6 +1241,7 @@ impl GraphClient {
                 node: addr.0,
                 ..Inbox::default()
             },
+            ep: ep.clone(),
         })
     }
 
@@ -1151,6 +1335,7 @@ impl GraphClient {
                     type_hash,
                     key,
                     signer,
+                    group,
                 }) if id == topic_id => {
                     let latest = granted.reliability == Some(Reliability::Latest);
                     let last = self.inbox.subs.get(&topic_id).and_then(|s| s.last);
@@ -1165,9 +1350,31 @@ impl GraphClient {
                         }
                         _ => None,
                     };
-                    self.inbox
-                        .subs
-                        .insert(topic_id, SubState { latest, last, seal });
+                    // Group values, if offered and this endpoint can join groups.
+                    let group = group.and_then(|g| {
+                        let rx = self.ep.join_group(g).ok()?;
+                        let silence = match granted.rate {
+                            Some(r) if r > 0 => (Duration::from_secs(10)
+                                / u32::try_from(r).unwrap_or(u32::MAX))
+                            .max(Duration::from_secs(1)),
+                            _ => Duration::from_secs(2),
+                        };
+                        Some(GroupSub {
+                            rx,
+                            hearing: false,
+                            silence,
+                        })
+                    });
+                    self.inbox.subs.insert(
+                        topic_id,
+                        SubState {
+                            latest,
+                            last,
+                            seal,
+                            group,
+                            last_at: None,
+                        },
+                    );
                     return Ok(granted);
                 }
                 Some(OwnedControl::Refused { id, reason: why }) if id == topic_id => {
@@ -1236,9 +1443,33 @@ impl GraphClient {
                     return Ok(Some(v));
                 }
             }
+            if self.inbox.has_groups() {
+                for (t, hearing) in self.inbox.drain_groups() {
+                    send(&mut self.control, |b| control::broadcast(b, t, hearing), 32)?;
+                }
+                if let Some(v) = self.inbox.ready.pop_front() {
+                    return Ok(Some(v));
+                }
+            }
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
                 return Ok(None);
+            }
+            if self.inbox.has_groups() {
+                // Wait for a message in the session or a group value, whichever comes first.
+                self.conn.clear_ready();
+                self.ep.clear_ready();
+                while let Ok(m) = self.conn.try_recv_message() {
+                    self.inbox.on_message(m);
+                }
+                if self.inbox.ready.is_empty() {
+                    let mut fds = [
+                        crate::sys::PollFd::new(self.conn.ready_handle()?, true, false),
+                        crate::sys::PollFd::new(self.ep.ready_handle()?, true, false),
+                    ];
+                    crate::sys::poll(&mut fds, left.min(CONTROL_CHECK))?;
+                }
+                continue;
             }
             match self.conn.recv_message_timeout(left.min(CONTROL_CHECK)) {
                 Ok(m) => {

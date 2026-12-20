@@ -109,7 +109,7 @@ values weighs more.
 By default the node sends each value to each subscriber on its own session. A topic whose catalog entry
 sets `seal` to 1 is **sealed** instead: the node encrypts each value once, under a topic key it hands to each
 subscriber inside the session, and every subscriber gets the same bytes. That is what lets one value go
-out once on a broadcast link, or be kept by a repeater that can't read it (both still to come, #132).
+out once on a broadcast link (below), or be kept by a repeater that can't read it (still to come, #132).
 
 Every holder of a topic key could also seal values the other subscribers would accept. A topic whose values
 must come from the node alone sets `seal` to 2: each value is then also signed by the node, and subscribers
@@ -124,6 +124,24 @@ let epoch = publisher.new_epoch()?;
 `new_epoch` gives the topic a fresh key and sends it to the current subscribers only. The node also starts a
 new epoch on its own every 2^32 values. `GraphClient::refused_values` counts sealed values that failed their
 check (wrong key, signature or bytes).
+
+## Broadcast links
+
+On a link where every node hears every frame (a LAN, a CAN bus, an RS-485 line, a LoRa or KISS channel), a
+sealed "latest only" topic goes out once per value for all its subscribers on that link, as a link-local
+packet addressed to the topic's group. Nothing needs configuring:
+
+1. A subscriber whose session runs over such a link is offered the topic's group in `SUBSCRIBED`, and its
+   endpoint joins it.
+2. The node sends each value once to the group on that link, and still in each subscriber's session.
+3. When a subscriber has received a group value, it tells the node, which then stops sending it the values
+   in its session.
+4. A subscriber that hears nothing for 10 periods of its rate (2 s without one) says so and gets its values
+   in its session again. The node offers the group values again 10 s later.
+
+"Every value" topics never go this way: a lost broadcast isn't resent. `Publisher::broadcast_subscribers`
+says how many subscribers get a topic by broadcast. Group values aren't available yet to apps that reach
+Kin through the daemon.
 
 ## A robot as a site
 
@@ -153,7 +171,6 @@ boundary is the main computer. Announces from the joint boards then stay inside 
 
 ## Not implemented yet
 
-Capability tokens on subscriptions (#46), sending sealed values once on broadcast links, and repeaters
-(#132), shared memory on one machine (#133), services and actions (#134), site time (#135; until then a
-value's time is the publisher's clock, in nanoseconds since 1970), and the `kin graph` and `kin topic`
-tools (#136).
+Capability tokens on subscriptions (#46), group values through the daemon, repeaters (#132), shared
+memory on one machine (#133), services and actions (#134), site time (#135; until then a value's time is
+the publisher's clock, in nanoseconds since 1970), and the `kin graph` and `kin topic` tools (#136).

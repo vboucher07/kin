@@ -120,10 +120,12 @@ use kin_crypto::util::{ct_eq, zeroize};
 pub use crate::stream::MessageOpts;
 
 mod arq;
+mod group;
 mod hop_seal;
 mod liveness;
 mod pq;
 pub use arq::{ArqStats, HOP_HEADER};
+pub use group::{GROUP_HEADER, GROUP_LEN, Group, KIND_GROUP, parse_group, write_group};
 pub use hop_seal::{HOP_SEAL_OVERHEAD, KIND_SEALED_HOP, unseal_hop};
 #[cfg(feature = "dht")]
 mod boundary;
@@ -1110,6 +1112,50 @@ impl CloseReason {
     }
 }
 
+/// Groups an owner may join ([`Node::join_group`]).
+pub const MAX_GROUPS: usize = 256;
+/// Group values kept until [`Node::recv_group`]; older ones are dropped first.
+pub const GROUP_IN: usize = 256;
+/// Own group values waiting to be sent.
+pub const GROUP_OUT: usize = 64;
+
+/// Why [`Node::send_group`] refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GroupError {
+    /// No such interface.
+    NoInterface,
+    /// Not an interface where every neighbour hears a broadcast
+    /// ([`Node::set_group_capable`]).
+    NotShared,
+    /// Over the interface's MTU.
+    TooLarge,
+    /// [`GROUP_OUT`] values are already waiting.
+    Full,
+}
+
+#[cfg(feature = "alloc")]
+#[derive(Debug, Default)]
+struct Groups {
+    /// Interfaces besides shared ones where every neighbour hears a broadcast
+    /// ([`Node::set_group_capable`]).
+    capable: u64,
+    joined: alloc::vec::Vec<Group>,
+    inbox: alloc::collections::VecDeque<(IfaceId, Group, alloc::vec::Vec<u8>)>,
+    out: alloc::collections::VecDeque<(IfaceId, alloc::vec::Vec<u8>)>,
+}
+
+#[cfg(feature = "alloc")]
+impl Groups {
+    const fn new() -> Groups {
+        Groups {
+            capable: 0,
+            joined: alloc::vec::Vec::new(),
+            inbox: alloc::collections::VecDeque::new(),
+            out: alloc::collections::VecDeque::new(),
+        }
+    }
+}
+
 /// Something the application should know about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Event {
@@ -1142,6 +1188,8 @@ pub enum Event {
     StreamReadable(SessionId),
     /// Datagrams are waiting: [`Node::recv_datagram`] until `None`.
     Datagram(SessionId),
+    /// Group values are waiting: [`Node::recv_group`] until `None`.
+    Group,
     /// A message from the peer started arriving and isn't complete yet; [`Event::Message`] or
     /// [`Event::MessageDropped`] follows, unless [`Node::refuse_message`] gives up on it now.
     /// Not raised for a message already complete when first seen.
@@ -1318,6 +1366,8 @@ pub struct NodeStats {
     /// Packets dropped: malformed, unsupported, unknown link ID, failed authentication,
     /// handshakes for other destinations, and so on.
     pub packets_dropped: u64,
+    /// Group values of joined groups dropped because [`GROUP_IN`] were waiting.
+    pub group_values_dropped: u64,
     /// Handshake initiations refused by the rate limiter.
     pub handshakes_rate_limited: u64,
     /// Announce events dropped because the queue was full.
@@ -1377,6 +1427,7 @@ pub struct NodeStats {
 impl NodeStats {
     const ZERO: Self = NodeStats {
         packets_dropped: 0,
+        group_values_dropped: 0,
         handshakes_rate_limited: 0,
         events_dropped: 0,
         announces_relayed: 0,
@@ -1990,6 +2041,9 @@ pub struct Node<
     /// other mutating call clears it. A driver filling a batch calls `poll_transmit` many times
     /// with one `now`, and then only the first call scans.
     ctl_idle: Option<Instant>,
+    /// Groups joined ([`Self::join_group`]), group values received for them and our own to send.
+    #[cfg(feature = "alloc")]
+    groups: Groups,
     /// Cached result of [`Self::poll_timeout`], cleared whenever node state changes.
     timeout_cache: TimeoutCache,
     /// Bumped when a session is established or removed ([`Self::sessions_version`]).
@@ -2191,6 +2245,8 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
             own_budget: [Policer::ZERO; RELAY_IFACES],
             own_hold: [ZeroOpt::NONE; RELAY_IFACES],
             ctl_idle: None,
+            #[cfg(feature = "alloc")]
+            groups: Groups::new(),
             timeout_cache: TimeoutCache::empty(),
             sessions_version: 0,
             #[cfg(feature = "alloc")]
@@ -4382,6 +4438,121 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
             .map_err(Error::Datagram)
     }
 
+    /// Receives the group values of `group` from now on ([`Event::Group`], [`Self::recv_group`]).
+    /// False if [`MAX_GROUPS`] are joined already.
+    #[cfg(feature = "alloc")]
+    pub fn join_group(&mut self, group: &Group) -> bool {
+        self.invalidate();
+        if self.groups.joined.contains(group) {
+            return true;
+        }
+        if self.groups.joined.len() >= MAX_GROUPS {
+            return false;
+        }
+        self.groups.joined.push(*group);
+        true
+    }
+
+    /// Says whether every neighbour on `iface` hears one broadcast, so group values may be sent
+    /// on it, for media that aren't marked [`IfaceParams::shared`] (a bus with hidden nodes, a
+    /// radio channel). Shared interfaces always may.
+    #[cfg(feature = "alloc")]
+    pub fn set_group_capable(&mut self, iface: IfaceId, capable: bool) {
+        if usize::from(iface) < 64 {
+            if capable {
+                self.groups.capable |= 1 << iface;
+            } else {
+                self.groups.capable &= !(1 << iface);
+            }
+        }
+    }
+
+    /// Whether group values may be sent on `iface`.
+    #[cfg(feature = "alloc")]
+    pub fn group_capable(&self, iface: IfaceId) -> bool {
+        usize::from(iface) < self.iface_count
+            && (self.ifaces[usize::from(iface)].shared
+                || (usize::from(iface) < 64 && self.groups.capable & (1 << iface) != 0))
+    }
+
+    /// Stops receiving `group`'s values.
+    #[cfg(feature = "alloc")]
+    pub fn leave_group(&mut self, group: &Group) {
+        self.invalidate();
+        self.groups.joined.retain(|g| g != group);
+    }
+
+    /// Queues `payload` as a group value for every neighbour on `iface` (graph.md §8.3). Fails
+    /// if the interface doesn't exist, isn't shared (a point-to-point link), the packet is over
+    /// its MTU, or [`GROUP_OUT`] values are already waiting.
+    #[cfg(feature = "alloc")]
+    pub fn send_group(
+        &mut self,
+        iface: IfaceId,
+        group: &Group,
+        payload: &[u8],
+    ) -> Result<(), GroupError> {
+        self.invalidate();
+        let p = self
+            .ifaces
+            .get(usize::from(iface))
+            .filter(|_| usize::from(iface) < self.iface_count)
+            .ok_or(GroupError::NoInterface)?;
+        if !p.shared && self.groups.capable & (1 << iface) == 0 {
+            return Err(GroupError::NotShared);
+        }
+        let len = GROUP_HEADER + payload.len();
+        if len > self.group_mtu(iface) {
+            return Err(GroupError::TooLarge);
+        }
+        if self.groups.out.len() >= GROUP_OUT {
+            return Err(GroupError::Full);
+        }
+        let mut packet = alloc::vec![0u8; len];
+        write_group(&mut packet, group, payload).ok_or(GroupError::TooLarge)?;
+        self.groups.out.push_back((iface, packet));
+        Ok(())
+    }
+
+    /// The largest group value `iface` carries, header included.
+    pub fn group_mtu(&self, iface: IfaceId) -> usize {
+        let mtu = self
+            .ifaces
+            .get(usize::from(iface))
+            .map_or(0, |p| usize::from(p.mtu));
+        mtu.min(self.cfg.max_packet_size)
+    }
+
+    /// Pops a received group value: the interface it came in on, its group and its payload.
+    #[cfg(feature = "alloc")]
+    pub fn recv_group(&mut self) -> Option<(IfaceId, Group, alloc::vec::Vec<u8>)> {
+        self.invalidate();
+        self.groups.inbox.pop_front()
+    }
+
+    /// A group value heard: kept if its group is joined.
+    fn on_group(&mut self, iface: IfaceId, data: &[u8]) -> bool {
+        #[cfg(feature = "alloc")]
+        if let Some((group, payload)) = parse_group(data)
+            && self.groups.joined.contains(group)
+        {
+            if self.groups.inbox.len() >= GROUP_IN {
+                self.groups.inbox.pop_front();
+                self.stats.group_values_dropped += 1;
+            }
+            let first = self.groups.inbox.is_empty();
+            self.groups
+                .inbox
+                .push_back((iface, *group, payload.to_vec()));
+            if first {
+                self.push_event(Event::Group);
+            }
+            return true;
+        }
+        let _ = (iface, data);
+        false
+    }
+
     /// Pops a received datagram (also works while the session is closing).
     pub fn recv_datagram(&mut self, id: SessionId, buf: &mut [u8]) -> Option<usize> {
         self.invalidate();
@@ -4567,6 +4738,11 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
                         self.stats.packets_dropped += 1;
                     }
                 } else {
+                    self.stats.packets_dropped += 1;
+                }
+            }
+            Some(group::KIND_GROUP) => {
+                if !self.on_group(iface, data) {
                     self.stats.packets_dropped += 1;
                 }
             }
@@ -8928,6 +9104,19 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
                 dest: Dest::Unicast(peer),
                 len,
             });
+        }
+        #[cfg(feature = "alloc")]
+        if let Some((iface, packet)) = self.groups.out.pop_front()
+            && let Some(out) = buf.get_mut(..packet.len())
+        {
+            out.copy_from_slice(&packet);
+            let mut t = Transmit {
+                iface,
+                dest: Dest::Iface { except: None },
+                len: packet.len(),
+            };
+            self.finish_transmit(now, &mut t, buf);
+            return Some(t);
         }
         let mut t = self.next_control(now, buf)?;
         self.finish_transmit(now, &mut t, buf);

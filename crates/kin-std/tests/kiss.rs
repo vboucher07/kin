@@ -134,3 +134,53 @@ fn slow_channel() {
     exchange(a, &b, 8 << 10, t);
     eprintln!("8 KiB each way at 9600 bit/s: {:?}", start.elapsed());
 }
+
+/// Group values (graph.md §8.3): one frame on the channel reaches every station that joined
+/// the group, and no other.
+#[test]
+fn group_values_reach_who_joined() {
+    let ch = channel(4, 0);
+    let a = station(61, &ch, Some(1), 10_000_000, None);
+    let b = station(62, &ch, Some(2), 10_000_000, None);
+    let c = station(63, &ch, Some(3), 10_000_000, None);
+    let d = station(64, &ch, Some(4), 10_000_000, None);
+    let g = [9u8; 8];
+    let rb = b.join_group(g).unwrap();
+    let rc = c.join_group(g).unwrap();
+    // A second receiver of the same group on one endpoint gets its own copy.
+    let rc2 = c.join_group(g).unwrap();
+    let rd = d.join_group([8u8; 8]).unwrap();
+    let max = a
+        .group_capable(0)
+        .unwrap()
+        .expect("a radio channel carries group values");
+    assert!(max >= 200, "{max}");
+    for i in 0..5u8 {
+        a.send_group(0, g, &[i; 40]).unwrap();
+    }
+    for r in [&rb, &rc, &rc2] {
+        for i in 0..5u8 {
+            let v = r
+                .recv(Some(Duration::from_secs(5)))
+                .unwrap()
+                .expect("a group value");
+            assert_eq!((v.iface, v.group, v.payload), (0, g, vec![i; 40]));
+        }
+    }
+    assert_eq!(rd.recv(Some(Duration::from_millis(300))).unwrap(), None);
+    // Too large for the interface.
+    let err = a.send_group(0, g, &vec![0; max + 1]).unwrap_err();
+    assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+    // Once its last receiver is gone, the endpoint has left the group.
+    drop(rb);
+    let rb = b.join_group([7u8; 8]).unwrap();
+    a.send_group(0, g, b"late").unwrap();
+    assert_eq!(
+        rc.recv(Some(Duration::from_secs(5)))
+            .unwrap()
+            .map(|v| v.payload),
+        Some(b"late".to_vec())
+    );
+    assert_eq!(rb.recv(Some(Duration::from_millis(300))).unwrap(), None);
+    assert!(b.stats().unwrap().node.packets_dropped > 0);
+}

@@ -229,7 +229,7 @@ pub enum Entry<'a> {
     Action(Action<'a>),
     /// Canonical schema text (graph.md §3.2) of types the node defines.
     Schema(&'a str),
-    /// A repeater offering one of this node's topics again (§8.3).
+    /// A repeater offering one of this node's topics again (§8.4).
     RepeatedBy {
         topic_id: u64,
         repeater: Address,
