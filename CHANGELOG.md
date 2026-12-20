@@ -15,6 +15,15 @@ to the wire format) is a new minor version; see [CONTRIBUTING.md](CONTRIBUTING.m
   values without generated code and imports ROS 2 `.msg` files. `kin types` checks schemas,
   generates code, decodes values and converts `.msg` files. Test vectors are in
   `docs/spec/graph-vectors.txt`.
+- Graph nodes and catalogs (`docs/spec/graph.md` §4–§6): a node's `kin.graph` destination
+  announces the hash of its catalog (its topics, services and actions), and serves the catalog
+  over a session's control stream, saying when it changes. `kin_net::graph::catalog` and
+  `control` are `no_std`; `kin_std::graph` has `GraphNode`, `GraphClient` and a
+  `CatalogCache` kept by hash. Topic patterns (`*`, `**`) match without backtracking.
+- Site records list a site's graph nodes with their roles, its time source and the hash of
+  its type bundle (`graph`, `time` and `types` lines for `kin site sign`;
+  `kin types bundle`). Book: "The graph: typed topics".
+
 - Book: running Kin through web proxies and firewalls over WebSocket and HTTPS, with a
   `stream` interface, websocat and a web server.
 
@@ -46,7 +55,8 @@ to the wire format) is a new minor version; see [CONTRIBUTING.md](CONTRIBUTING.m
 - `TunDevice::open_offload`, `TunDevice::offload` and `run_tun_bridge`.
 
 ### Changed
-
+- `kin_std::endpoint::Announce` has the announce's app data (`app_data`), and the daemon
+  protocol is version 4 to carry it. Clients of version 3 or older still work, without it.
 - The outgoing datagram queue finds the next datagram to send in constant time when none has
   a deadline, instead of scanning the whole queue for every packet. With many datagrams queued
   (`kin tun` with offload) this lowers the sender's CPU per GB by about 12 %.

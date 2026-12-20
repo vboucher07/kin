@@ -51,3 +51,186 @@ fn bool_any() {
     let r = bool::get(&mut Reader::new(&[b]));
     assert!(r.is_ok() == (b <= 1));
 }
+
+#[allow(dead_code)] // Used through `kani::stub`.
+/// The wire varint decoder (proven in `proofs::varint`) over-approximated: the real prefix
+/// length and the same failure on a short buffer, but any value.
+fn any_varint(buf: &[u8]) -> Result<(u64, usize), crate::wire::Error> {
+    let &first = buf.first().ok_or(crate::wire::Error::UnexpectedEnd)?;
+    let len = 1usize << (first >> 6);
+    if buf.len() < len {
+        return Err(crate::wire::Error::UnexpectedEnd);
+    }
+    Ok((kani::any(), len))
+}
+
+#[allow(dead_code)]
+/// [`any_varint`] limited to byte values: for a 4-byte catalog whose entries are stubbed, a
+/// varint is only a field id or a length, and every value over 255 acts like 255.
+fn byte_varint(buf: &[u8]) -> Result<(u64, usize), crate::wire::Error> {
+    let (_, len) = any_varint(buf)?;
+    Ok((kani::any::<u8>() as u64, len))
+}
+
+#[allow(dead_code)]
+fn any_delivery(_: &[u8]) -> Result<crate::graph::catalog::Delivery, Error> {
+    if kani::any() {
+        Ok(crate::graph::catalog::Delivery::default())
+    } else {
+        Err(Error::Invalid)
+    }
+}
+
+#[allow(dead_code)]
+fn any_catalog<'a>(b: &'a [u8]) -> Result<crate::graph::catalog::Catalog<'a>, Error>
+where
+    'a: 'a, // Early-bound, as `kani::stub` needs to match `Catalog<'a>::parse`.
+{
+    if kani::any() {
+        Ok(crate::graph::catalog::Catalog::unchecked(b))
+    } else {
+        Err(Error::Invalid)
+    }
+}
+
+#[allow(dead_code)]
+fn any_entry<'a>(_: u64, _: &'a [u8]) -> Result<Option<crate::graph::catalog::Entry<'a>>, Error> {
+    use crate::graph::catalog::{Delivery, Entry, Topic};
+    match kani::any::<u8>() {
+        0 => Err(Error::Invalid),
+        1 => Ok(None),
+        _ => Ok(Some(Entry::Topic(Topic {
+            name: "",
+            topic_id: kani::any::<u8>() as u64,
+            type_hash: [0; 16],
+            offer: Delivery::default(),
+            seal: 0,
+        }))),
+    }
+}
+
+/// Any 0–8 input bytes as a control message: parsing never panics, never reports more bytes
+/// used than given, and a complete message uses its header plus its body. The catalog
+/// inside a CATALOG message is stubbed (any verdict); `entry_any` and `catalog_any` cover it.
+#[kani::proof]
+#[kani::unwind(11)]
+#[kani::stub(crate::graph::catalog::Catalog::parse, any_catalog)]
+fn control_any() {
+    let buf: [u8; 8] = kani::any();
+    let n: usize = kani::any();
+    kani::assume(n <= buf.len());
+    if let Ok(Some((_, used))) = crate::graph::control::parse(&buf[..n]) {
+        assert!(used <= n);
+        assert!(used >= 2);
+    }
+}
+
+#[allow(dead_code)]
+fn any_name(_: &[u8]) -> Result<&'static str, Error> {
+    if kani::any() {
+        Ok("a")
+    } else {
+        Err(Error::Invalid)
+    }
+}
+
+/// Any 0–6 bytes as a name: the check never panics, and an accepted name is ASCII (so
+/// decoding it as UTF-8 cannot fail).
+#[kani::proof]
+#[kani::unwind(8)]
+fn name_any() {
+    let buf: [u8; 6] = kani::any();
+    let n: usize = kani::any();
+    kani::assume(n <= buf.len());
+    if crate::graph::catalog::valid_name_bytes(&buf[..n]) {
+        assert!(n >= 1);
+        assert!(buf[..n].iter().all(|c| c.is_ascii()));
+    }
+}
+
+/// Any 0–`N` bytes as the value of an entry of kind `k`, at every length: parsing never panics.
+/// Lengths are concrete, so each one is checked on its own; varints are modelled by
+/// `any_varint` in the harnesses that call this.
+fn entry_of_kind<const N: usize>(k: u64) {
+    let buf: [u8; N] = kani::any();
+    for n in 0..=buf.len() {
+        let _ = crate::graph::catalog::parse_entry(k, &buf[..n]);
+    }
+}
+
+/// Delivery settings (a topic's offer, a subscription's request) from any 0–4 bytes, at every
+/// length: parsing never panics.
+#[kani::proof]
+#[kani::unwind(7)]
+#[kani::stub(crate::wire::varint::decode, any_varint)]
+fn delivery_any() {
+    let buf: [u8; 4] = kani::any();
+    for n in 0..=buf.len() {
+        let _ = crate::graph::catalog::Delivery::parse(&buf[..n]);
+    }
+}
+
+/// A topic entry, 0–5 bytes (names and delivery settings stubbed; `name_any` and
+/// `delivery_any` cover them).
+#[kani::proof]
+#[kani::unwind(8)]
+#[kani::stub(crate::graph::catalog::name, any_name)]
+#[kani::stub(crate::graph::catalog::Delivery::parse, any_delivery)]
+#[kani::stub(crate::wire::varint::decode, any_varint)]
+fn entry_topic() {
+    entry_of_kind::<5>(1);
+}
+
+/// A service entry, 0–5 bytes (names stubbed).
+#[kani::proof]
+#[kani::unwind(8)]
+#[kani::stub(crate::graph::catalog::name, any_name)]
+#[kani::stub(crate::wire::varint::decode, any_varint)]
+fn entry_service() {
+    entry_of_kind::<5>(2);
+}
+
+/// An action entry, 0–4 bytes (names stubbed).
+#[kani::proof]
+#[kani::unwind(8)]
+#[kani::stub(crate::graph::catalog::name, any_name)]
+#[kani::stub(crate::wire::varint::decode, any_varint)]
+fn entry_action() {
+    entry_of_kind::<4>(3);
+}
+
+/// A repeated-by entry and an unknown kind (skipped), 0–5 bytes. A schema entry is only UTF-8 decoding.
+#[kani::proof]
+#[kani::unwind(8)]
+#[kani::stub(crate::wire::varint::decode, any_varint)]
+fn entry_repeated_unknown() {
+    entry_of_kind::<5>(5);
+    entry_of_kind::<5>(9);
+}
+
+/// Any 4 bytes as a catalog (two empty entries at most, so the duplicate-id check compares
+/// two), with each entry stubbed (any verdict, any small topic id): the field walk and the
+/// duplicate-id check never panic, and an accepted catalog's entries iterate. Shorter and
+/// truncated field walks are covered by the `entry_*` proofs.
+#[kani::proof]
+#[kani::unwind(6)]
+#[kani::stub(crate::wire::varint::decode, byte_varint)]
+#[kani::stub(crate::graph::catalog::parse_entry, any_entry)]
+fn catalog_any() {
+    let buf: [u8; 4] = kani::any();
+    if let Ok(c) = crate::graph::catalog::Catalog::parse(&buf) {
+        for _ in c.entries() {}
+    }
+}
+
+/// Announce app data: a hash comes back only from `1 ‖ hash ‖ anything`, and is those 16 bytes.
+#[kani::proof]
+fn app_data_any() {
+    let buf: [u8; 18] = kani::any();
+    let n: usize = kani::any();
+    kani::assume(n <= buf.len());
+    if let Some(h) = crate::graph::catalog::hash_from_app_data(&buf[..n]) {
+        assert!(n >= 17 && buf[0] == 1);
+        assert!(h[..] == buf[1..17]);
+    }
+}

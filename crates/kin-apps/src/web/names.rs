@@ -175,6 +175,31 @@ pub struct SiteRecord {
     /// A rename: the site now goes by this global name, and clients that
     /// resolve one of its old names follow to it with a notice.
     pub moved_to: Option<String>,
+    /// The site's graph nodes (a robot's computers and boards, `docs/spec/graph.md` §5).
+    pub graph: Vec<GraphMember>,
+    /// The address of the site's `kin.time` service (`graph.md` §11).
+    pub time_source: Option<[u8; 16]>,
+    /// The hash of the site's type bundle (`kin_apps::types::Schema::bundle_hash`).
+    pub types: Option<[u8; 16]>,
+}
+
+/// A graph node of a site: its `kin.graph` address and, optionally, the part it plays
+/// (`arm`, `base`): one segment of a topic name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GraphMember {
+    pub address: [u8; 16],
+    pub role: Option<String>,
+}
+
+/// A 16-byte value: an address or a type bundle hash.
+fn addr_value(v: &[u8]) -> Result<[u8; 16], RecordError> {
+    v.try_into()
+        .map_err(|_| RecordError::Malformed("expected 16 bytes"))
+}
+
+/// A graph role: one segment of a topic name (`graph.md` §2).
+pub fn valid_role(r: &str) -> bool {
+    !r.contains('/') && kin_net::graph::catalog::valid_name(r)
 }
 
 /// Longest display name, in characters.
@@ -224,6 +249,12 @@ mod id {
     pub const ROTATED_FROM: u64 = 8;
     pub const DISPLAY: u64 = 9;
     pub const MOVED_TO: u64 = 10;
+    pub const GRAPH: u64 = 11;
+    pub const TIME: u64 = 12;
+    pub const TYPES: u64 = 13;
+    // Inside a graph entry.
+    pub const G_ADDRESS: u64 = 1;
+    pub const G_ROLE: u64 = 2;
     // Inside a label.
     pub const L_NAME: u64 = 1;
     pub const L_SERVE: u64 = 2;
@@ -292,6 +323,20 @@ impl SiteRecord {
         if let Some(m) = &self.moved_to {
             o.bytes(id::MOVED_TO, m.as_bytes());
         }
+        for g in &self.graph {
+            let mut go = Out::default();
+            go.bytes(id::G_ADDRESS, &g.address);
+            if let Some(r) = &g.role {
+                go.bytes(id::G_ROLE, r.as_bytes());
+            }
+            o.bytes(id::GRAPH, &go.0);
+        }
+        if let Some(t) = &self.time_source {
+            o.bytes(id::TIME, t);
+        }
+        if let Some(t) = &self.types {
+            o.bytes(id::TYPES, t);
+        }
         o.0
     }
 
@@ -354,6 +399,9 @@ impl SiteRecord {
             rotated_from: None,
             display: None,
             moved_to: None,
+            graph: Vec::new(),
+            time_source: None,
+            types: None,
         };
         let mut have_site = false;
         for (fid, v) in fields(body)? {
@@ -437,6 +485,28 @@ impl SiteRecord {
                 }
                 id::DISPLAY => r.display = Some(str_value(v, fid)?),
                 id::MOVED_TO => r.moved_to = Some(str_value(v, fid)?),
+                id::GRAPH => {
+                    let mut address = None;
+                    let mut role = None;
+                    for (gid, gv) in fields(v)? {
+                        match gid {
+                            id::G_ADDRESS => address = Some(addr_value(gv)?),
+                            id::G_ROLE => {
+                                let r = str_value(gv, gid)?;
+                                if !valid_role(&r) {
+                                    return Err(RecordError::Malformed("bad graph role"));
+                                }
+                                role = Some(r);
+                            }
+                            _ => {}
+                        }
+                    }
+                    let address =
+                        address.ok_or(RecordError::Malformed("graph entry without an address"))?;
+                    r.graph.push(GraphMember { address, role });
+                }
+                id::TIME => r.time_source = Some(addr_value(v)?),
+                id::TYPES => r.types = Some(addr_value(v)?),
                 _ => {}
             }
         }
@@ -870,6 +940,18 @@ mod tests {
             rotated_from: None,
             display: None,
             moved_to: None,
+            graph: vec![
+                GraphMember {
+                    address: [3; 16],
+                    role: Some("arm".into()),
+                },
+                GraphMember {
+                    address: [4; 16],
+                    role: None,
+                },
+            ],
+            time_source: Some([5; 16]),
+            types: Some([6; 16]),
         }
     }
 

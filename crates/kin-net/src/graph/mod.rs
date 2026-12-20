@@ -1,6 +1,10 @@
 //! The graph (`docs/spec/graph.md`): typed topics, services and actions between devices.
 //!
-//! [`codec`] encodes and decodes typed values; the code for each message type is generated from
-//! its schema by `kin types gen`.
+//! - [`codec`]: typed values; the code for each message type is generated from its schema by
+//!   `kin types gen`.
+//! - [`catalog`]: what a graph node offers, its hash, names and delivery settings.
+//! - [`control`]: the control messages of a `kin.graph` session.
 
+pub mod catalog;
 pub mod codec;
+pub mod control;

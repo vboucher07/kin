@@ -868,7 +868,10 @@ fn raw_protocol_limits_and_versions() {
     h[5 + 4] = 9;
     s.write_all(&h).unwrap();
     let (ty, body) = read_frame(&mut s).unwrap();
-    assert_eq!((ty, u16::from_le_bytes([body[0], body[1]])), (0x02, 3));
+    assert_eq!(
+        (ty, u16::from_le_bytes([body[0], body[1]])),
+        (0x02, kin_std::daemon::proto::VERSION)
+    );
     drop((_client, server));
     cleanup(da);
     cleanup(db);
@@ -907,7 +910,7 @@ fn falls_back_to_version_1() {
     });
     let ep = Endpoint::connect_daemon(&path).unwrap();
     assert_eq!(ep.public_key().0, [7u8; 32]);
-    assert_eq!(h.join().unwrap(), vec![3, 1]);
+    assert_eq!(h.join().unwrap(), vec![kin_std::daemon::proto::VERSION, 1]);
     drop(ep);
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
 }

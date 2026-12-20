@@ -166,7 +166,7 @@ commands:
   emergency   (who answers calls for help here: the town this area names, or one remembered)
   link <SOCKET>   (join stdin/stdout to a stream interface's listen= socket: the far end of `iface NAME stream -- ssh HOST kin link SOCKET`)
   dump <FILE.pcap> [--udp-port P] [--label-len N] [--hex] [--max N]   (decode the Kin packets in a capture)
-  types check|canonical|gen|decode <SCHEMA>... | types ros <PATH>...   (graph message types)
+  types check|canonical|bundle|gen|decode <SCHEMA>... | types ros <PATH>...   (graph message types)
   tun [--dev kin0] [--mtu 1280] [--idle 120] [--no-setup] [--no-dns] [--dns-port N] [--no-offload] | tun addr [ADDRESS]   (IPv6 over Kin TUN on Linux)
   serve-web --dir DIR [--allow-file PATH] [--open] [--site RECORD] [--zone ZONEDIR]   (pages built by `web build`, at kin://<node>/)
   fetch <kin://node/path> [--out FILE] [--aliases PATH] [--watch] [--event NAME[=VALUE]]...

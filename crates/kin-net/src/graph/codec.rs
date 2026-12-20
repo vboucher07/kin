@@ -27,6 +27,9 @@ pub enum Error {
     BadUtf8,
     /// Bytes left after the value.
     Trailing,
+    /// A field holds a value its format doesn't allow (a bad name, an id used twice, an
+    /// urgency over 7…).
+    Invalid,
 }
 
 impl core::fmt::Display for Error {
@@ -38,6 +41,7 @@ impl core::fmt::Display for Error {
             Error::BadBool => "bool other than 0 or 1",
             Error::BadUtf8 => "string isn't UTF-8",
             Error::Trailing => "bytes after the value",
+            Error::Invalid => "a field holds a value its format doesn't allow",
         })
     }
 }
@@ -70,6 +74,18 @@ impl<'a> Reader<'a> {
         let mut a = [0u8; N];
         a.copy_from_slice(b);
         Ok(a)
+    }
+
+    /// A varint (wire.md §2).
+    pub fn varint(&mut self) -> Result<u64, Error> {
+        let (v, used) = varint::decode(self.buf).map_err(|_| Error::UnexpectedEnd)?;
+        self.take(used)?;
+        Ok(v)
+    }
+
+    /// Whether every byte was consumed.
+    pub fn is_empty(&self) -> bool {
+        self.buf.is_empty()
     }
 
     /// A length prefix, refused over `bound`.
@@ -131,6 +147,44 @@ impl<'a> Writer<'a> {
         dst.copy_from_slice(data);
         self.pos = end;
         Ok(())
+    }
+
+    /// A varint (wire.md §2).
+    pub fn varint(&mut self, v: u64) -> Result<(), Error> {
+        let dst = self.buf.get_mut(self.pos..).ok_or(Error::BufferTooSmall)?;
+        self.pos += varint::encode(v, dst).map_err(|_| Error::BufferTooSmall)?;
+        Ok(())
+    }
+
+    /// `len:varint ‖ body`, where `body` is whatever `f` writes: written 8 bytes ahead (room
+    /// for any length), then moved back to close the gap. So the buffer needs up to 8 bytes
+    /// more room than the result takes.
+    pub fn nested(
+        &mut self,
+        f: impl FnOnce(&mut Writer<'_>) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        let start = self.pos;
+        let body_at = start.checked_add(8).ok_or(Error::BufferTooSmall)?;
+        let tail = self.buf.get_mut(body_at..).ok_or(Error::BufferTooSmall)?;
+        let mut inner = Writer::new(tail);
+        f(&mut inner)?;
+        let n = inner.len();
+        let mut prefix = [0u8; 8];
+        let p = varint::encode(n as u64, &mut prefix).map_err(|_| Error::BufferTooSmall)?;
+        self.buf.copy_within(body_at..body_at + n, start + p);
+        self.buf[start..start + p].copy_from_slice(&prefix[..p]);
+        self.pos = start + p + n;
+        Ok(())
+    }
+
+    /// The bytes written so far.
+    pub fn written(&self) -> &[u8] {
+        &self.buf[..self.pos]
+    }
+
+    /// The whole buffer back, for a caller that knows [`Self::len`].
+    pub fn into_inner(self) -> &'a mut [u8] {
+        self.buf
     }
 
     /// A length prefix, refused over `bound`.

@@ -179,38 +179,60 @@ The ROS 2 bridge (§14) uses the same mapping, so a ROS type and its Kin type co
 
 ## 4. Graph nodes and catalogs
 
+Implemented: `kin_net::graph::catalog` and `control` (`no_std`), and `kin_std::graph` over sessions.
+
 A node that publishes topics or offers services adds the destination `kin.graph` to its identity: one
 destination however many topics it has, so announces stay small.
 
-The node's **catalog** lists everything it offers. It is fields (names.md §1), one entry per field:
+**Fields.** Catalogs and the control messages of §6 are made of fields shaped like names.md §1's,
+`id:varint len:varint value[len]`, but with wire.md §2 varints, like the rest of the graph:
+- unknown ids are skipped;
+- an integer field holds one varint and nothing else;
+- a hash or type field holds 16 bytes, and an address field 16 bytes;
+- text is UTF-8.
+
+The node's **catalog** lists everything it offers, one entry per field:
 
 | Field | Id | Value |
 |---|---|---|
-| Topic | 1 | fields: `name` (1), `topic_id` (2, varint), `type_hash` (3), `offer` (4, §7), `history` (5, varint), `seal` (6, varint, §8) |
-| Service | 2 | fields: `name` (1), `service_id` (2, varint), `request_type` (3), `reply_type` (4) |
-| Action | 3 | fields: `name` (1), `service_id` (2, varint), `goal_type` (3), `result_type` (4), `feedback_topic_id` (5) |
+| Topic | 1 | fields: `name` (1), `topic_id` (2), `type_hash` (3), `offer` (4, delivery settings, §7.1), `seal` (5: 0, 1 or 2, §8; absent is 0) |
+| Service | 2 | fields: `name` (1), `service_id` (2), `request_type` (3), `reply_type` (4) |
+| Action | 3 | fields: `name` (1), `service_id` (2), `goal_type` (3), `result_type` (4), `feedback_topic_id` (5) |
 | Type schema | 4 | canonical schema text (§3.2), for types the node defines; optional |
 | Repeated by | 5 | fields: `topic_id` (1), `repeater` (2, the repeater's `kin.graph` address) (§8.3) |
 
-`topic_id` and `service_id` are small integers that identify the entry on the wire (§6). They stay the same
-for as long as the entry exists.
+- **Required sub-fields:** every sub-field above is required except `offer` (absent means nothing stated) and
+  `seal`.
+- **Names** follow §2.
+- **Ids:** `topic_id` is unique among a catalog's topics, and `service_id` among its services and actions
+  together. They identify the entry on the wire (§6) and stay the same for as long as the entry exists.
+- **Refused:** a catalog over 65 536 bytes, or one that breaks any of these rules, is refused as a whole.
 
-The **catalog hash** is `BLAKE2s("kin/catalog/1" ‖ catalog)[..16]`. The `kin.graph` announce carries it as
-its app data, so the hash propagates with the announce and changes whenever the catalog changes. A peer
-fetches the catalog over a session (§6) only when it doesn't already have that hash, and can cache it by
-hash.
+The **catalog hash** is `BLAKE2s("kin/catalog/1" ‖ catalog)[..16]`, over the bytes as sent.
+
+The `kin.graph` announce's app data is `1 ‖ catalog_hash`: 17 bytes, the first being the format. A reader
+ignores anything a later version adds after the hash, and app data of another format. So the
+hash propagates with the announce and changes whenever the catalog changes. A peer fetches the catalog over a
+session (§6) only when it doesn't already have that hash, and can cache it by hash. A node re-announces as
+soon as its catalog changes.
 
 ## 5. Sites as robots
 
 A robot, a lab or any group of graph nodes that belong together is a **site** (names.md): a key of its own
 whose signed site record lists the destinations that make it up. For the graph, the site record gains these
-fields:
+fields (names.md §16):
 
-| Field | Value |
-|---|---|
-| Graph node | the address of a `kin.graph` destination in the site, with an optional role name (`arm`, `base`) |
-| Time source | the address of the site's `kin.time` service (§11) |
-| Types | the hash of a bundle of the site's type schemas, fetched from any of its graph nodes |
+| Id | Field | Value |
+|---|---|---|
+| 11 | graph node | fields: `address` (1, the address of a `kin.graph` destination in the site), `role` (2, optional: one name segment, §2, such as `arm` or `base`); repeated |
+| 12 | time source | the address of the site's `kin.time` service (§11) |
+| 13 | types | the hash of the site's type bundle |
+
+- **The type bundle** is every type of the site written as in its canonical form (§3.2), but each type only
+  once and on its own: `type NAME` and its members, in type-name order.
+- **Its hash** is `BLAKE2s("kin/types/1" ‖ bundle)[..16]` (`kin types bundle`).
+- **Where the types come from:** a tool gets the types from the schema entries of the site's catalogs, and
+  checks them against this hash.
 
 The record is signed by the site key and goes where the site goes. Tools resolve a robot by name (an alias,
 `arm1.lab.example`) to its site record, then to its graph nodes and their catalogs.
@@ -222,19 +244,25 @@ visible to the fleet network.
 ## 6. The `kin.graph` session
 
 A peer reaches a graph node by opening a session to its `kin.graph` destination, which is an ordinary Kin
-session. The first bidirectional stream the peer opens is the **control stream**. It carries requests and
-answers, each `type:u8 ‖ len:varint ‖ fields[len]`:
+session. The first bidirectional stream the peer opens is the **control stream**.
 
-| Type | Direction | Fields |
+**Messages.** Each is `type:u8 ‖ len:varint ‖ body[len]`, with a body of at most 65 536 bytes. The body is
+fields, except for `CATALOG`, whose body is the catalog itself. A message of an unknown type is ignored.
+
+| Type | Direction | Body |
 |---|---|---|
-| 1 `CATALOG_GET` | peer → node | none |
+| 1 `CATALOG_GET` | peer → node | empty |
 | 2 `CATALOG` | node → peer | the catalog (§4) |
 | 3 `SUBSCRIBE` | peer → node | `topic_id` (1), `request` (2, §7), `token` (3, §12), `from_seq` (4, optional) |
 | 4 `SUBSCRIBED` | node → peer | `topic_id` (1), `granted` (2, §7), `topic_key` (3, §8, if sealed) |
 | 5 `UNSUBSCRIBE` | peer → node | `topic_id` (1) |
 | 6 `REFUSED` | node → peer | `topic_id` or `service_id` (1), `reason` (2, varint: 1 unknown, 2 not allowed, 3 delivery settings not met, 4 too many subscribers) |
 | 7 `TOPIC_KEY` | node → peer | `topic_id` (1), `epoch` (2), `key` (3): a new topic key (§8) |
-| 8 `CATALOG_CHANGED` | node → peer | the new catalog hash; the peer fetches it if it cares |
+| 8 `CATALOG_CHANGED` | node → peer | `hash` (1): the new catalog hash; the peer fetches it if it cares |
+
+**Answers.**
+- A node answers every `CATALOG_GET` with `CATALOG`.
+- It sends `CATALOG_CHANGED` on each open control stream when its catalog changes.
 
 **Values** travel on unidirectional streams the node opens, one per value. A value stream starts with
 `topic_id:varint ‖ seq:varint ‖ stamp:i64 LE`, followed by the encoded value (§3.3). For values sealed under a

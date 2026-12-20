@@ -23,6 +23,7 @@ pub mod clock;
 pub mod daemon;
 pub mod driver;
 pub mod endpoint;
+pub mod graph;
 pub mod identity_file;
 pub mod iface;
 pub mod pair;

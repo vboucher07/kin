@@ -119,6 +119,9 @@ fn record_pq(
         rotated_from: None,
         display: None,
         moved_to: None,
+        graph: Vec::new(),
+        time_source: None,
+        types: None,
     };
     (r.id(), r.sign(&[seed; 32]))
 }

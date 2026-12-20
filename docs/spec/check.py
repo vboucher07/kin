@@ -397,4 +397,24 @@ check(
     + seq([b"\xde", b"\xad"]) + struct.pack("<dddd", 0.5, -1.0, 2.0, 0.0),
 )
 
+
+# ---- Catalogs and control messages (graph.md §4, §6, §7.1) --------------------------------------
+
+
+def field(fid, value):  # §4: id:varint len:varint value
+    return varint(fid) + varint(len(value)) + value
+
+
+JOINT_HASH = blake2s(b"kin/type/1", JOINT.encode())[:16]
+offer = field(1, varint(1)) + field(4, varint(100))  # reliability: latest; rate 100/s
+topic = field(1, b"arm/joint3/state") + field(2, varint(1)) + field(3, JOINT_HASH) + field(4, offer)
+service = field(1, b"arm/home") + field(2, varint(2)) + field(3, JOINT_HASH) + field(4, JOINT_HASH)
+catalog = field(1, topic) + field(2, service) + field(4, JOINT.encode())
+check("catalog.example", catalog)
+cat_hash = blake2s(b"kin/catalog/1", catalog)[:16]
+check("catalog.example.hash", cat_hash)
+check("catalog.example.app_data", b"\x01" + cat_hash)
+body = field(1, cat_hash)
+check("control.catalog_changed", bytes([8]) + varint(len(body)) + body)
+
 print(f"{checked} vectors recomputed from the spec")

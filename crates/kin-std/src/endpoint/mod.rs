@@ -75,6 +75,7 @@
 //! return `WouldBlock`.
 
 use std::collections::{HashMap, VecDeque};
+use std::fmt;
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, SocketAddr};
 #[cfg(unix)]
@@ -304,6 +305,50 @@ pub struct Announce {
     /// The announcer's post-quantum ID, when its addresses are version 2: its other services'
     /// addresses are `Address::derive_any(public_key, pq_id, name)`.
     pub pq_id: Option<PqId>,
+    /// The announce's app data, e.g. a graph node's catalog hash. Empty when there was none,
+    /// or through a daemon older than protocol version 4.
+    pub app_data: AppData,
+}
+
+/// An announce's app data: at most [`kin_net::node::MAX_APP_DATA`] bytes, kept inline so an
+/// [`Announce`] stays `Copy`. Reads as a byte slice.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct AppData {
+    len: u8,
+    buf: [u8; kin_net::node::MAX_APP_DATA],
+}
+
+impl AppData {
+    /// `data`, cut to the largest size app data can have.
+    pub fn new(data: &[u8]) -> AppData {
+        let mut a = AppData::default();
+        let n = data.len().min(a.buf.len());
+        a.buf[..n].copy_from_slice(&data[..n]);
+        a.len = n as u8;
+        a
+    }
+}
+
+impl Default for AppData {
+    fn default() -> Self {
+        AppData {
+            len: 0,
+            buf: [0; kin_net::node::MAX_APP_DATA],
+        }
+    }
+}
+
+impl std::ops::Deref for AppData {
+    type Target = [u8];
+    fn deref(&self) -> &[u8] {
+        &self.buf[..usize::from(self.len)]
+    }
+}
+
+impl fmt::Debug for AppData {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(&**self, f)
+    }
 }
 
 /// The state of a [`Connection`]'s path.
@@ -600,7 +645,7 @@ impl Readiness {
     }
 }
 
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
