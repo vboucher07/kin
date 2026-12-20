@@ -513,6 +513,6 @@ fixed, test vectors added):
 7. Site time (§11)
 8. Tools: `kin graph`, `kin topic`, `kin call`, `kin action`, `kin bag` (§13)
 9. ROS 2 bridge (§14)
-10. Firmware: a microcontroller graph node, with the joint-encoder board as the first one (§15)
+10. Firmware: a microcontroller graph node (§15)
 
 Permissions come from capability tokens (#46); the mailbox (#48) shares §8's sealed storage.
