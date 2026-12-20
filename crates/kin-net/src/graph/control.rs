@@ -142,7 +142,7 @@ pub(crate) fn body_of(kind: u8, body: &[u8]) -> Result<Control<'_>, Error> {
                     3 => key = Some(key32(v)?),
                     4 => epoch = Some(int(v)?),
                     5 => signer = Some(key32(v)?),
-                    6 => type_hash = Some(v.try_into().map_err(|_| Error::Invalid)?),
+                    6 => type_hash = Some(hash16(v)?),
                     _ => {}
                 }
             }
@@ -254,7 +254,11 @@ pub fn subscribe(
     })
 }
 
-fn key32(v: &[u8]) -> Result<&[u8; 32], Error> {
+pub(crate) fn key32(v: &[u8]) -> Result<&[u8; 32], Error> {
+    v.try_into().map_err(|_| Error::Invalid)
+}
+
+pub(crate) fn hash16(v: &[u8]) -> Result<&[u8; 16], Error> {
     v.try_into().map_err(|_| Error::Invalid)
 }
 
