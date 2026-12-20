@@ -352,3 +352,98 @@ fn signed_sealed_values() {
     assert_eq!((v.seq, v.data.as_slice()), (1, &b"stop"[..]));
     assert_eq!(c.refused_values(), 0);
 }
+
+/// Three endpoints that each know the others' sockets.
+fn three(seed: u8) -> (Endpoint, Endpoint, Endpoint) {
+    let a = bind(seed, Vec::new());
+    let b = bind(seed + 1, vec![lo(&a)]);
+    let c = bind(seed + 2, vec![lo(&a), lo(&b)]);
+    a.add_peer(lo(&b)).unwrap();
+    a.add_peer(lo(&c)).unwrap();
+    b.add_peer(lo(&c)).unwrap();
+    (a, b, c)
+}
+
+fn running(ep: &Endpoint, catalog: Vec<u8>) -> GraphNode {
+    let node = GraphNode::new(ep, catalog).unwrap();
+    let serving = node.clone();
+    thread::spawn(move || serving.run());
+    node
+}
+
+/// A repeater passes a sealed topic on unchanged (§8.4): its subscribers get every value in
+/// order, opened with keys from the publisher, including history kept by the repeater, values
+/// after a new epoch and a signed topic.
+#[test]
+fn a_repeater_passes_sealed_values_on() {
+    let (o, r, s) = three(160);
+    let cat = offering_sealed(&[("a/x", EVERY, 1), ("a/y", EVERY, 2)]);
+    let origin = running(&o, cat.clone());
+    let repeater = running(&r, cat);
+    for e in [&r, &s] {
+        e.wait_announce(&origin.address(), T).unwrap();
+    }
+    s.wait_announce(&repeater.address(), T).unwrap();
+    for t in [0, 1] {
+        repeater.repeat(&origin.address(), t, T).unwrap();
+    }
+    let (x, y) = (origin.publisher(0).unwrap(), origin.publisher(1).unwrap());
+    // The repeater is a subscriber at the publisher, not given the keys.
+    assert_eq!(x.subscribers(), 1);
+    assert!(repeater.publisher(0).unwrap().publish(b"no").is_err());
+    for i in 0u64..5 {
+        x.publish(&i.to_le_bytes()).unwrap();
+    }
+    // Give the values time to reach the repeater, which keeps the last 3.
+    let rx = repeater.publisher(0).unwrap();
+    thread::sleep(Duration::from_millis(500));
+    let mut c = GraphClient::connect(&s, &repeater.address(), T).unwrap();
+    c.subscribe(0, &EVERY, T).unwrap();
+    c.subscribe(1, &EVERY, T).unwrap();
+    // History from the repeater: the last 3 values of `x`.
+    let mut got = Vec::new();
+    while got.len() < 3 {
+        let v = c.recv(T).unwrap().expect("history");
+        assert_eq!(v.topic_id, 0);
+        assert_eq!(v.data, v.seq.to_le_bytes());
+        got.push(v.seq);
+    }
+    assert_eq!(got, [2, 3, 4]);
+    // Live values, a new epoch, and a signed topic.
+    for i in 5u64..10 {
+        x.publish(&i.to_le_bytes()).unwrap();
+        y.publish(&(i - 5).to_le_bytes()).unwrap();
+        if i == 7 {
+            x.new_epoch().unwrap();
+        }
+    }
+    let mut seen = [Vec::new(), Vec::new()];
+    while seen.iter().any(|v| v.len() < 5) {
+        let v = c.recv(T).unwrap().expect("live value");
+        assert_eq!(v.data, v.seq.to_le_bytes());
+        seen[v.topic_id as usize].push(v.seq);
+    }
+    assert_eq!(seen[0], [5, 6, 7, 8, 9]);
+    assert_eq!(seen[1], [0, 1, 2, 3, 4]);
+    assert_eq!(c.refused_values(), 0);
+    // The publisher sent each value once, to the repeater; the subscriber's session there only
+    // carries keys.
+    assert_eq!(x.subscribers(), 1);
+    assert_eq!(rx.subscribers(), 1);
+}
+
+/// Only sealed topics are repeated.
+#[test]
+fn only_sealed_topics_are_repeated() {
+    let (o, r, s) = three(170);
+    let cat = offering_sealed(&[("a/x", EVERY, 1), ("a/plain", EVERY, 0)]);
+    let origin = running(&o, cat.clone());
+    let repeater = running(&r, cat);
+    r.wait_announce(&origin.address(), T).unwrap();
+    let e = repeater.repeat(&origin.address(), 1, T).unwrap_err();
+    assert_eq!(e.kind(), std::io::ErrorKind::InvalidInput);
+    repeater.repeat(&origin.address(), 0, T).unwrap();
+    s.wait_announce(&repeater.address(), T).unwrap();
+    let c = GraphClient::connect(&s, &repeater.address(), T).unwrap();
+    drop(c);
+}

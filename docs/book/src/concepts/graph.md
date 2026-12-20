@@ -109,7 +109,7 @@ values weighs more.
 By default the node sends each value to each subscriber on its own session. A topic whose catalog entry
 sets `seal` to 1 is **sealed** instead: the node encrypts each value once, under a topic key it hands to each
 subscriber inside the session, and every subscriber gets the same bytes. That is what lets one value go
-out once on a broadcast link (below), or be kept by a repeater that can't read it (still to come, #132).
+out once on a broadcast link, or be kept by a repeater that can't read it (both below).
 
 Every holder of a topic key could also seal values the other subscribers would accept. A topic whose values
 must come from the node alone sets `seal` to 2: each value is then also signed by the node, and subscribers
@@ -143,6 +143,23 @@ packet addressed to the topic's group. Nothing needs configuring:
 says how many subscribers get a topic by broadcast. It works the same for apps that reach Kin through
 the daemon.
 
+## Repeaters
+
+A small publisher, such as a sensor board on a radio link, shouldn't send each value once per subscriber. A
+**repeater** subscribes to its sealed topics and offers them again: the board sends each value once, to the
+repeater, and the repeater sends it on to everyone else, sealed and unchanged.
+
+```rust
+// The repeater's catalog lists the topic under the publisher's topic ID, type and seal.
+let repeater = GraphNode::new(&ep, catalog)?;
+repeater.repeat(&board_address, topic_id, Duration::from_secs(10))?;
+```
+
+The repeater never has the topic's keys. Its subscribers subscribe at the repeater as at any graph node, and
+`GraphClient` fetches the keys from the publisher on its own, with a small subscription there that carries
+only keys. The repeater keeps the topic's history, still sealed, so a new subscriber can catch up while the
+board sleeps. Only sealed topics are repeated.
+
 ## A robot as a site
 
 A robot is usually several graph nodes: a main computer, boards for the joints, a camera. A
@@ -171,6 +188,6 @@ boundary is the main computer. Announces from the joint boards then stay inside 
 
 ## Not implemented yet
 
-Capability tokens on subscriptions (#46), repeaters (#132), shared memory on one machine (#133), services
-and actions (#134), site time (#135; until then a value's time is the publisher's clock, in nanoseconds
-since 1970), and the `kin graph` and `kin topic` tools (#136).
+Capability tokens on subscriptions (#46), shared memory on one machine (#133), services and actions
+(#134), site time (#135; until then a value's time is the publisher's clock, in nanoseconds since 1970), and
+the `kin graph` and `kin topic` tools (#136).

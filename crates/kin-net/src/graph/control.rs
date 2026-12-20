@@ -35,6 +35,33 @@ pub mod reason {
     pub const BEHIND: u64 = 5;
 }
 
+/// What a subscription carries (`SUBSCRIBE` field 5, §8.4).
+pub mod mode {
+    /// The topic's values, and its key if sealed.
+    pub const VALUES: u64 = 0;
+    /// A repeater's: the sealed values unchanged, without the key.
+    pub const REPEAT: u64 = 1;
+    /// A subscriber of a repeater's: the key and its changes, without the values.
+    pub const KEYS: u64 = 2;
+}
+
+/// `SUBSCRIBED`'s fields.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Subscribed<'a> {
+    pub topic_id: u64,
+    pub granted: Delivery,
+    /// The topic's type hash.
+    pub type_hash: Option<&'a [u8; 16]>,
+    /// Sealed topics (§8.2): the current topic key and its epoch.
+    pub topic_key: Option<(u64, &'a [u8; 32])>,
+    /// `seal` 2 topics: the publisher's Ed25519 key that signs each value.
+    pub signer: Option<&'a [u8; 32]>,
+    /// The topic's group, when the node also sends its values by broadcast (§8.3).
+    pub group: Option<&'a [u8; 8]>,
+    /// A repeated topic (§8.4): the graph node that publishes it, whose keys open its values.
+    pub origin: Option<&'a [u8; 16]>,
+}
+
 /// One control message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Control<'a> {
@@ -52,20 +79,11 @@ pub enum Control<'a> {
         token: Option<&'a [u8]>,
         /// The first sequence number wanted from history.
         from_seq: Option<u64>,
+        /// What the subscription carries ([`mode`]).
+        mode: u64,
     },
     /// The node accepted a subscription with these settings.
-    Subscribed {
-        topic_id: u64,
-        granted: Delivery,
-        /// The topic's type hash.
-        type_hash: Option<&'a [u8; 16]>,
-        /// Sealed topics (§8.2): the current topic key and its epoch.
-        topic_key: Option<(u64, &'a [u8; 32])>,
-        /// `seal` 2 topics: the node's Ed25519 key that signs each value.
-        signer: Option<&'a [u8; 32]>,
-        /// The topic's group, when the node also sends its values by broadcast (§8.3).
-        group: Option<&'a [u8; 8]>,
-    },
+    Subscribed(Subscribed<'a>),
     /// The peer hears the topic's group values (`hearing`), or stopped hearing them (§8.3).
     Broadcast { topic_id: u64, hearing: bool },
     /// A new topic key for a sealed topic (§8.2).
@@ -117,8 +135,8 @@ pub(crate) fn body_of(kind: u8, body: &[u8]) -> Result<Control<'_>, Error> {
             Control::CatalogChanged(hash.ok_or(Error::UnexpectedEnd)?)
         }
         SUBSCRIBE => {
-            let (mut id, mut request, mut token, mut from_seq) =
-                (None, Delivery::default(), None, None);
+            let (mut id, mut request, mut token, mut from_seq, mut mode) =
+                (None, Delivery::default(), None, None, mode::VALUES);
             for f in Fields::new(body) {
                 let (k, v) = f?;
                 match k {
@@ -126,6 +144,7 @@ pub(crate) fn body_of(kind: u8, body: &[u8]) -> Result<Control<'_>, Error> {
                     2 => request = Delivery::parse(v)?,
                     3 => token = Some(v),
                     4 => from_seq = Some(int(v)?),
+                    5 => mode = int(v)?,
                     _ => {}
                 }
             }
@@ -134,12 +153,13 @@ pub(crate) fn body_of(kind: u8, body: &[u8]) -> Result<Control<'_>, Error> {
                 request,
                 token,
                 from_seq,
+                mode,
             }
         }
         SUBSCRIBED => {
             let (mut id, mut granted) = (None, Delivery::default());
-            let (mut key, mut epoch, mut signer, mut type_hash, mut group) =
-                (None, None, None, None, None);
+            let (mut key, mut epoch, mut signer, mut type_hash, mut group, mut origin) =
+                (None, None, None, None, None, None);
             for f in Fields::new(body) {
                 let (k, v) = f?;
                 match k {
@@ -150,10 +170,11 @@ pub(crate) fn body_of(kind: u8, body: &[u8]) -> Result<Control<'_>, Error> {
                     5 => signer = Some(key32(v)?),
                     6 => type_hash = Some(hash16(v)?),
                     7 => group = Some(group8(v)?),
+                    8 => origin = Some(hash16(v)?),
                     _ => {}
                 }
             }
-            Control::Subscribed {
+            Control::Subscribed(Subscribed {
                 topic_id: id.ok_or(Error::UnexpectedEnd)?,
                 granted,
                 type_hash,
@@ -164,7 +185,8 @@ pub(crate) fn body_of(kind: u8, body: &[u8]) -> Result<Control<'_>, Error> {
                 },
                 signer,
                 group,
-            }
+                origin,
+            })
         }
         BROADCAST => {
             let (mut id, mut hearing) = (None, None);
@@ -262,6 +284,7 @@ pub fn subscribe(
     request: &Delivery,
     token: Option<&[u8]>,
     from_seq: Option<u64>,
+    mode: u64,
 ) -> Result<usize, Error> {
     write(buf, SUBSCRIBE, |w| {
         put_int(w, 1, topic_id)?;
@@ -272,6 +295,9 @@ pub fn subscribe(
         }
         if let Some(s) = from_seq {
             put_int(w, 4, s)?;
+        }
+        if mode != self::mode::VALUES {
+            put_int(w, 5, mode)?;
         }
         Ok(())
     })
@@ -291,29 +317,26 @@ pub(crate) fn group8(v: &[u8]) -> Result<&[u8; 8], Error> {
 
 /// `SUBSCRIBED`, with the topic's type hash, the topic key and its epoch for a sealed topic,
 /// and the node's signing key for a `seal` 2 topic.
-pub fn subscribed(
-    buf: &mut [u8],
-    topic_id: u64,
-    granted: &Delivery,
-    type_hash: &[u8; 16],
-    topic_key: Option<(u64, &[u8; 32])>,
-    signer: Option<&[u8; 32]>,
-    group: Option<&[u8; 8]>,
-) -> Result<usize, Error> {
+pub fn subscribed(buf: &mut [u8], m: &Subscribed<'_>) -> Result<usize, Error> {
     write(buf, SUBSCRIBED, |w| {
-        put_int(w, 1, topic_id)?;
+        put_int(w, 1, m.topic_id)?;
         w.varint(2)?;
-        w.nested(|w| granted.put(w))?;
-        put_bytes(w, 6, type_hash)?;
-        if let Some((epoch, k)) = topic_key {
+        w.nested(|w| m.granted.put(w))?;
+        if let Some(h) = m.type_hash {
+            put_bytes(w, 6, h)?;
+        }
+        if let Some((epoch, k)) = m.topic_key {
             put_bytes(w, 3, k)?;
             put_int(w, 4, epoch)?;
         }
-        if let Some(pk) = signer {
+        if let Some(pk) = m.signer {
             put_bytes(w, 5, pk)?;
         }
-        if let Some(g) = group {
+        if let Some(g) = m.group {
             put_bytes(w, 7, g)?;
+        }
+        if let Some(o) = m.origin {
+            put_bytes(w, 8, o)?;
         }
         Ok(())
     })
@@ -431,14 +454,14 @@ mod tests {
     #[test]
     fn subscription_messages_round_trip() {
         use crate::graph::catalog::Reliability;
-        let mut buf = [0u8; 128];
+        let mut buf = [0u8; 160];
         let req = Delivery {
             reliability: Some(Reliability::Latest),
             rate: Some(10),
             history: Some(3),
             ..Delivery::default()
         };
-        let n = subscribe(&mut buf, 300, &req, Some(b"tok"), Some(7)).unwrap();
+        let n = subscribe(&mut buf, 300, &req, Some(b"tok"), Some(7), mode::KEYS).unwrap();
         for k in 0..n {
             assert_eq!(parse(&buf[..k]), Ok(None), "{k} bytes");
         }
@@ -449,12 +472,13 @@ mod tests {
                     topic_id: 300,
                     request: req,
                     token: Some(b"tok"),
-                    from_seq: Some(7)
+                    from_seq: Some(7),
+                    mode: mode::KEYS,
                 },
                 n
             )))
         );
-        let n = subscribe(&mut buf, 1, &Delivery::default(), None, None).unwrap();
+        let n = subscribe(&mut buf, 1, &Delivery::default(), None, None, mode::VALUES).unwrap();
         assert!(matches!(
             parse(&buf[..n]),
             Ok(Some((
@@ -462,50 +486,29 @@ mod tests {
                     topic_id: 1,
                     token: None,
                     from_seq: None,
+                    mode: mode::VALUES,
                     ..
                 },
                 _
             )))
         ));
-        let n = subscribed(&mut buf, 2, &req, &[6; 16], None, None, None).unwrap();
-        assert_eq!(
-            parse(&buf[..n]),
-            Ok(Some((
-                Control::Subscribed {
-                    topic_id: 2,
-                    granted: req,
-                    type_hash: Some(&[6; 16]),
-                    topic_key: None,
-                    signer: None,
-                    group: None,
-                },
-                n
-            )))
-        );
-        let n = subscribed(
-            &mut buf,
-            2,
-            &req,
-            &[6; 16],
-            Some((4, &[7; 32])),
-            Some(&[8; 32]),
-            Some(&[5; 8]),
-        )
-        .unwrap();
-        assert_eq!(
-            parse(&buf[..n]),
-            Ok(Some((
-                Control::Subscribed {
-                    topic_id: 2,
-                    granted: req,
-                    type_hash: Some(&[6; 16]),
-                    topic_key: Some((4, &[7; 32])),
-                    signer: Some(&[8; 32]),
-                    group: Some(&[5; 8]),
-                },
-                n
-            )))
-        );
+        let plain = Subscribed {
+            topic_id: 2,
+            granted: req,
+            type_hash: Some(&[6; 16]),
+            ..Subscribed::default()
+        };
+        let all = Subscribed {
+            topic_key: Some((4, &[7; 32])),
+            signer: Some(&[8; 32]),
+            group: Some(&[5; 8]),
+            origin: Some(&[3; 16]),
+            ..plain
+        };
+        for m in [plain, all] {
+            let n = subscribed(&mut buf, &m).unwrap();
+            assert_eq!(parse(&buf[..n]), Ok(Some((Control::Subscribed(m), n))));
+        }
         for hearing in [true, false] {
             let n = broadcast(&mut buf, 3, hearing).unwrap();
             assert_eq!(

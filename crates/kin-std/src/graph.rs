@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 use kin_crypto::ed25519::SigningKey;
 use kin_net::graph::catalog::{self, Catalog, Delivery, Entry, Reliability};
 use kin_net::graph::codec::{self, Message as TypedMessage};
-use kin_net::graph::control::{self, Control, ValueHead, reason};
+use kin_net::graph::control::{self, Control, ValueHead, mode, reason};
 use kin_net::graph::sealed;
 use kin_net::identity::Address;
 use kin_net::rng::Rng;
@@ -102,6 +102,7 @@ enum OwnedControl {
         topic_id: u64,
         request: Delivery,
         from_seq: Option<u64>,
+        mode: u64,
     },
     Subscribed {
         topic_id: u64,
@@ -110,6 +111,7 @@ enum OwnedControl {
         key: Option<(u64, [u8; 32])>,
         signer: Option<[u8; 32]>,
         group: Option<[u8; 8]>,
+        origin: Option<[u8; 16]>,
     },
     Broadcast {
         topic_id: u64,
@@ -139,26 +141,22 @@ impl From<Control<'_>> for OwnedControl {
                 topic_id,
                 request,
                 from_seq,
+                mode,
                 ..
             } => OwnedControl::Subscribe {
                 topic_id,
                 request,
                 from_seq,
+                mode,
             },
-            Control::Subscribed {
-                topic_id,
-                granted,
-                type_hash,
-                topic_key,
-                signer,
-                group,
-            } => OwnedControl::Subscribed {
-                topic_id,
-                granted,
-                type_hash: type_hash.copied(),
-                key: topic_key.map(|(e, k)| (e, *k)),
-                signer: signer.copied(),
-                group: group.copied(),
+            Control::Subscribed(m) => OwnedControl::Subscribed {
+                topic_id: m.topic_id,
+                granted: m.granted,
+                type_hash: m.type_hash.copied(),
+                key: m.topic_key.map(|(e, k)| (e, *k)),
+                signer: m.signer.copied(),
+                group: m.group.copied(),
+                origin: m.origin.copied(),
             },
             Control::Broadcast { topic_id, hearing } => {
                 OwnedControl::Broadcast { topic_id, hearing }
@@ -217,9 +215,19 @@ struct TopicState {
     key: [u8; 32],
     epoch_values: u64,
     next_seq: u64,
-    /// The latest values (`offer.history` of them): `(seq, stamp, value)`.
+    /// The latest values (`offer.history` of them): `(seq, stamp, value)`. For a repeated
+    /// topic, the sealed value as received, stamped when it arrived.
     history: VecDeque<(u64, i64, Vec<u8>)>,
     subs: Vec<Sub>,
+    /// A topic this node repeats (§8.4): the publisher's values pass through unchanged.
+    origin: Option<Origin>,
+}
+
+/// The graph node a repeated topic comes from.
+#[derive(Debug, Clone, Copy)]
+struct Origin {
+    node: [u8; 16],
+    signer: Option<[u8; 32]>,
 }
 
 impl TopicState {
@@ -234,6 +242,7 @@ impl TopicState {
             next_seq: 0,
             history: VecDeque::new(),
             subs: Vec::new(),
+            origin: None,
         }
     }
 
@@ -285,7 +294,7 @@ impl TopicState {
         self.epoch += 1;
         self.key = random_key();
         self.epoch_values = 0;
-        for s in &self.subs {
+        for s in self.subs.iter().filter(|s| s.mode != mode::REPEAT) {
             crate::endpoint::lock(&s.notices)
                 .push(Notice::TopicKey(topic_id, self.epoch, self.key));
         }
@@ -296,6 +305,8 @@ impl TopicState {
 #[derive(Debug)]
 struct Sub {
     session: u64,
+    /// What the subscription carries ([`mode`]).
+    mode: u64,
     conn: Connection,
     granted: Delivery,
     /// Every value: send one value in `every` (the subscriber's rate).
@@ -556,6 +567,69 @@ impl GraphNode {
         });
     }
 
+    /// Repeats topic `topic_id` of the graph node at `origin` (§8.4): subscribes to it there
+    /// and passes its values on, sealed and unchanged, to this node's subscribers, and keeps
+    /// its history. This node's catalog must list the topic under the same `topic_id`, with
+    /// the publisher's type and `seal` (only sealed topics are repeated: this node never has
+    /// their keys). Subscribers get the keys from the publisher. A background thread keeps
+    /// the subscription, reconnecting if the session ends, while this node is alive.
+    pub fn repeat(&self, origin: &Address, topic_id: u64, timeout: Duration) -> io::Result<()> {
+        let (request, type_hash) = {
+            let topics = crate::endpoint::lock(&self.shared.topics);
+            let st = topics.get(&topic_id).ok_or_else(|| {
+                io::Error::new(io::ErrorKind::NotFound, "topic not in this node's catalog")
+            })?;
+            if st.seal == 0 {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "only sealed topics are repeated",
+                ));
+            }
+            if st.origin.is_some() {
+                return Err(io::Error::new(
+                    io::ErrorKind::AlreadyExists,
+                    "topic already repeated",
+                ));
+            }
+            (st.offer, st.type_hash)
+        };
+        let c = repeat_session(&self.ep, origin, topic_id, &request, &type_hash, timeout)?;
+        let signer = c
+            .inbox
+            .subs
+            .get(&topic_id)
+            .and_then(|s| s.seal.as_ref())
+            .and_then(|s| s.signer);
+        if let Some(st) = crate::endpoint::lock(&self.shared.topics).get_mut(&topic_id) {
+            st.origin = Some(Origin {
+                node: origin.0,
+                signer,
+            });
+        }
+        let weak = Arc::downgrade(&self.shared);
+        let (ep, origin) = (self.ep.clone(), *origin);
+        std::thread::spawn(move || {
+            let mut c = Some(c);
+            loop {
+                let Some(shared) = weak.upgrade() else {
+                    return; // the node is gone
+                };
+                match c.as_mut().map(|c| c.recv(POLL)) {
+                    Some(Ok(Some(v))) => forward(&shared, topic_id, v.seq, v.data),
+                    Some(Ok(None)) => {}
+                    Some(Err(_)) | None => {
+                        drop(shared);
+                        drop(c.take()); // ends the old session before waiting
+                        std::thread::sleep(REPEAT_RETRY);
+                        c = repeat_session(&ep, &origin, topic_id, &request, &type_hash, timeout)
+                            .ok();
+                    }
+                }
+            }
+        });
+        Ok(())
+    }
+
     /// Accepts sessions on the endpoint and serves those to `kin.graph`, until the endpoint
     /// shuts down. For a process whose only destination is the graph node's; one with others
     /// accepts itself and passes graph sessions to [`Self::serve`].
@@ -618,21 +692,30 @@ fn serve_session(
                 topic_id,
                 request,
                 from_seq,
+                mode,
             }) => {
-                let answer =
-                    subscribe(conn, shared, session, notices, topic_id, &request, from_seq);
+                let req = SubscribeReq {
+                    topic_id,
+                    request,
+                    from_seq,
+                    mode,
+                };
+                let answer = subscribe(conn, shared, session, notices, &req);
                 match answer {
                     Ok(ok) => send(
                         &mut s,
                         |b| {
                             control::subscribed(
                                 b,
-                                topic_id,
-                                &ok.granted,
-                                &ok.type_hash,
-                                ok.key.as_ref().map(|(e, k)| (*e, k)),
-                                ok.signer.as_ref(),
-                                ok.group.as_ref(),
+                                &control::Subscribed {
+                                    topic_id,
+                                    granted: ok.granted,
+                                    type_hash: Some(&ok.type_hash),
+                                    topic_key: ok.key.as_ref().map(|(e, k)| (*e, k)),
+                                    signer: ok.signer.as_ref(),
+                                    group: ok.group.as_ref(),
+                                    origin: ok.origin.as_ref(),
+                                },
                             )
                         },
                         256,
@@ -667,6 +750,14 @@ fn serve_session(
     }
 }
 
+/// What a `SUBSCRIBE` asks.
+struct SubscribeReq {
+    topic_id: u64,
+    request: Delivery,
+    from_seq: Option<u64>,
+    mode: u64,
+}
+
 /// What `SUBSCRIBED` says.
 struct Accepted {
     granted: Delivery,
@@ -674,6 +765,7 @@ struct Accepted {
     key: Option<(u64, [u8; 32])>,
     signer: Option<[u8; 32]>,
     group: Option<[u8; 8]>,
+    origin: Option<[u8; 16]>,
 }
 
 /// Adds (or replaces) the session's subscription to `topic_id` and sends it the history it
@@ -683,10 +775,14 @@ fn subscribe(
     shared: &Shared,
     session: u64,
     notices: &Notices,
-    topic_id: u64,
-    request: &Delivery,
-    from_seq: Option<u64>,
+    req: &SubscribeReq,
 ) -> Result<Accepted, u64> {
+    let SubscribeReq {
+        topic_id,
+        ref request,
+        from_seq,
+        mode,
+    } = *req;
     // A session over an interface where everyone hears a broadcast may get group values
     // (asked before taking the topics' lock: it waits for the endpoint's driver).
     let bcast_iface = conn
@@ -697,6 +793,14 @@ fn subscribe(
     let mut topics = crate::endpoint::lock(&shared.topics);
     let st = topics.get_mut(&topic_id).ok_or(reason::UNKNOWN)?;
     let granted = grant(&st.offer, request).ok_or(reason::DELIVERY)?;
+    match mode {
+        mode::VALUES => {}
+        // Repeating passes sealed values on unread: only sealed topics.
+        mode::REPEAT if st.seal > 0 => {}
+        // The keys are the publisher's to hand out, not a repeater's.
+        mode::KEYS if st.seal > 0 && st.origin.is_none() => {}
+        _ => return Err(reason::NOT_ALLOWED),
+    }
     st.subs.retain(|s| s.session != session);
     if st.subs.len() >= MAX_SUBSCRIBERS {
         return Err(reason::TOO_MANY);
@@ -717,6 +821,7 @@ fn subscribe(
     };
     let sub = Sub {
         session,
+        mode,
         conn: conn.clone(),
         granted,
         every,
@@ -725,7 +830,7 @@ fn subscribe(
         last_sent: None,
         notices: notices.clone(),
         bcast: bcast_iface
-            .filter(|_| st.seal > 0 && latest)
+            .filter(|_| st.seal > 0 && latest && mode == mode::VALUES)
             .map(|(iface, max)| Bcast {
                 iface,
                 max,
@@ -736,7 +841,11 @@ fn subscribe(
     };
     // History first, oldest first, skipping stale values (lifespan) and those before
     // `from_seq`.
-    let want = usize::try_from(granted.history.unwrap_or(0)).unwrap_or(usize::MAX);
+    let want = if mode == mode::KEYS {
+        0
+    } else {
+        usize::try_from(granted.history.unwrap_or(0)).unwrap_or(usize::MAX)
+    };
     let stale_before = granted.lifespan_ms.filter(|&ms| ms > 0).map(|ms| {
         now_stamp().saturating_sub(i64::try_from(ms.saturating_mul(1_000_000)).unwrap_or(i64::MAX))
     });
@@ -746,9 +855,15 @@ fn subscribe(
         if from_seq.is_some_and(|f| *seq < f) || stale_before.is_some_and(|t| *stamp < t) {
             continue;
         }
-        // Sealed history goes out under the current key, so a new subscriber can read it.
-        let Ok(stream) = st.stream(topic_id, *seq, *stamp, value, shared) else {
-            continue;
+        // Sealed history goes out under the current key, so a new subscriber can read it; a
+        // repeater passes on what it holds.
+        let stream = if st.origin.is_some() {
+            value.clone()
+        } else {
+            let Ok(stream) = st.stream(topic_id, *seq, *stamp, value, shared) else {
+                continue;
+            };
+            stream
         };
         if !sub.send(topic_id, &stream, &mut notice) {
             conn.discard_queued_messages(topic_id);
@@ -757,13 +872,125 @@ fn subscribe(
     }
     let group = sub.bcast.map(|_| sealed::group(&shared.node, topic_id));
     st.subs.push(sub);
+    let (key, signer, origin) = match st.origin {
+        Some(o) => (None, o.signer, Some(o.node)),
+        None => (
+            (st.seal > 0 && mode != mode::REPEAT).then_some((st.epoch, st.key)),
+            (st.seal >= 2).then(|| shared.signer.public_key()),
+            None,
+        ),
+    };
     Ok(Accepted {
         granted,
         type_hash: st.type_hash,
-        key: (st.seal > 0).then_some((st.epoch, st.key)),
-        signer: (st.seal >= 2).then(|| shared.signer.public_key()),
+        key,
+        signer,
         group,
+        origin,
     })
+}
+
+/// Sends one value's stream (plain or sealed) to the topic's subscribers, by broadcast where
+/// it can (§8.3), dropping those that fell behind.
+fn fan_out(shared: &Shared, st: &mut TopicState, topic_id: u64, stream: &[u8]) {
+    // Once per interface with a subscriber that hears group values, or may yet (§8.3).
+    let mut sent_on: Vec<IfaceId> = Vec::new();
+    let now = Instant::now();
+    if st.seal > 0 {
+        for b in st.subs.iter_mut().filter_map(|s| s.bcast.as_mut()) {
+            if b.gave_up
+                .is_some_and(|t| now.duration_since(t) >= BROADCAST_RETRY)
+            {
+                b.unconfirmed = 0;
+                b.gave_up = None;
+            }
+        }
+        let group = sealed::group(&shared.node, topic_id);
+        for b in st.subs.iter().filter_map(|s| s.bcast) {
+            if (b.hearing || b.unconfirmed < BROADCAST_GIVE_UP)
+                && !sent_on.contains(&b.iface)
+                && stream.len() <= b.max
+                && shared.ep.send_group(b.iface, group, stream).is_ok()
+            {
+                sent_on.push(b.iface);
+            }
+        }
+    }
+    st.subs.retain_mut(|sub| {
+        if sub.mode == mode::KEYS {
+            return true; // keys only
+        }
+        if let Some(b) = sub.bcast.as_mut()
+            && sent_on.contains(&b.iface)
+        {
+            if b.hearing {
+                return true; // it has it
+            }
+            b.unconfirmed = b.unconfirmed.saturating_add(1);
+            if b.unconfirmed == BROADCAST_GIVE_UP {
+                b.gave_up = Some(now);
+            }
+        }
+        if !sub.due(now) {
+            return true;
+        }
+        let mut notice = None;
+        let keep = sub.send(topic_id, stream, &mut notice);
+        if let Some(why) = notice {
+            crate::endpoint::lock(&sub.notices).push(Notice::Refused(topic_id, why));
+        }
+        if !keep {
+            sub.conn.discard_queued_messages(topic_id);
+        }
+        keep
+    });
+}
+
+/// How long a repeater waits before subscribing at the publisher again.
+const REPEAT_RETRY: Duration = Duration::from_secs(1);
+
+/// A repeater's session to a topic's publisher, subscribed with `mode` 1 (§8.4).
+fn repeat_session(
+    ep: &Endpoint,
+    origin: &Address,
+    topic_id: u64,
+    request: &Delivery,
+    type_hash: &[u8; 16],
+    timeout: Duration,
+) -> io::Result<GraphClient> {
+    let mut c = GraphClient::connect(ep, origin, timeout)?;
+    c.subscribe_mode(topic_id, request, None, mode::REPEAT, timeout)?;
+    let theirs = c
+        .inbox
+        .subs
+        .get(&topic_id)
+        .and_then(|s| s.seal.as_ref())
+        .map(|s| s.type_hash);
+    if theirs != Some(*type_hash) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "the publisher's topic has another type",
+        ));
+    }
+    Ok(c)
+}
+
+/// A repeated topic's value from its publisher: passed on unchanged (§8.4), and kept in its
+/// history stamped with when it arrived (the stamp inside is sealed).
+fn forward(shared: &Shared, topic_id: u64, seq: u64, stream: Vec<u8>) {
+    let mut topics = crate::endpoint::lock(&shared.topics);
+    let Some(st) = topics.get_mut(&topic_id).filter(|st| st.origin.is_some()) else {
+        return;
+    };
+    st.next_seq = seq.saturating_add(1);
+    fan_out(shared, st, topic_id, &stream);
+    let keep = usize::try_from(st.offer.history.unwrap_or(0)).unwrap_or(usize::MAX);
+    if keep > 0 {
+        if st.history.len() == keep {
+            st.history.pop_front();
+        }
+        st.history.push_back((seq, now_stamp(), stream));
+    }
 }
 
 /// Publishes one topic of a [`GraphNode`]. Cheap to clone; every clone publishes the same
@@ -784,7 +1011,9 @@ impl Publisher {
     pub fn subscribers(&self) -> usize {
         crate::endpoint::lock(&self.shared.topics)
             .get(&self.topic_id)
-            .map_or(0, |t| t.subs.len())
+            .map_or(0, |t| {
+                t.subs.iter().filter(|s| s.mode != mode::KEYS).count()
+            })
     }
 
     /// Subscribers that get the values by broadcast, out of [`Self::subscribers`] (§8.3).
@@ -819,6 +1048,12 @@ impl Publisher {
         let st = topics
             .get_mut(&self.topic_id)
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "topic left the catalog"))?;
+        if st.origin.is_some() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "a repeated topic: its values come from its publisher",
+            ));
+        }
         let seq = st.next_seq;
         st.next_seq += 1;
         let topic_id = self.topic_id;
@@ -829,54 +1064,7 @@ impl Publisher {
             st.epoch_values += 1;
         }
         let stream = st.stream(topic_id, seq, stamp, value, &self.shared)?;
-        // Once per interface with a subscriber that hears group values, or may yet (§8.3).
-        let mut sent_on: Vec<IfaceId> = Vec::new();
-        let now = Instant::now();
-        if st.seal > 0 {
-            for b in st.subs.iter_mut().filter_map(|s| s.bcast.as_mut()) {
-                if b.gave_up
-                    .is_some_and(|t| now.duration_since(t) >= BROADCAST_RETRY)
-                {
-                    b.unconfirmed = 0;
-                    b.gave_up = None;
-                }
-            }
-            let group = sealed::group(&self.shared.node, topic_id);
-            for b in st.subs.iter().filter_map(|s| s.bcast) {
-                if (b.hearing || b.unconfirmed < BROADCAST_GIVE_UP)
-                    && !sent_on.contains(&b.iface)
-                    && stream.len() <= b.max
-                    && self.shared.ep.send_group(b.iface, group, &stream).is_ok()
-                {
-                    sent_on.push(b.iface);
-                }
-            }
-        }
-        st.subs.retain_mut(|sub| {
-            if let Some(b) = sub.bcast.as_mut()
-                && sent_on.contains(&b.iface)
-            {
-                if b.hearing {
-                    return true; // it has it
-                }
-                b.unconfirmed = b.unconfirmed.saturating_add(1);
-                if b.unconfirmed == BROADCAST_GIVE_UP {
-                    b.gave_up = Some(now);
-                }
-            }
-            if !sub.due(now) {
-                return true;
-            }
-            let mut notice = None;
-            let keep = sub.send(topic_id, &stream, &mut notice);
-            if let Some(why) = notice {
-                crate::endpoint::lock(&sub.notices).push(Notice::Refused(topic_id, why));
-            }
-            if !keep {
-                sub.conn.discard_queued_messages(topic_id);
-            }
-            keep
-        });
+        fan_out(&self.shared, st, topic_id, &stream);
         let keep = usize::try_from(st.offer.history.unwrap_or(0)).unwrap_or(usize::MAX);
         if keep > 0 {
             if st.history.len() == keep {
@@ -983,6 +1171,8 @@ struct Inbox {
 #[derive(Debug)]
 struct SubState {
     latest: bool,
+    /// A repeater's subscription: values are handed on sealed, as received.
+    raw: bool,
     /// The last sequence number handed on.
     last: Option<u64>,
     seal: Option<SealState>,
@@ -1005,6 +1195,9 @@ struct GroupSub {
 /// A sealed topic's keys.
 #[derive(Debug)]
 struct SealState {
+    /// The graph node whose values these are: the one subscribed to, or a repeated topic's
+    /// publisher (§8.4).
+    node: [u8; 16],
     type_hash: [u8; 16],
     /// The latest epochs' keys.
     keys: BTreeMap<u64, [u8; 32]>,
@@ -1056,6 +1249,18 @@ impl Inbox {
         let Some(sub) = self.subs.get(&topic_id) else {
             return Opened::Drop; // not (or no longer) subscribed
         };
+        if sub.raw {
+            let signed = sub.seal.as_ref().is_some_and(|s| s.signer.is_some());
+            return match sealed::parse(data, signed) {
+                Ok(s) => Opened::Value(Value {
+                    topic_id,
+                    seq: s.head.seq,
+                    stamp: now_stamp(),
+                    data: data.to_vec(),
+                }),
+                Err(_) => Opened::Drop,
+            };
+        }
         let Some(seal) = &sub.seal else {
             return match ValueHead::parse(data) {
                 Ok((head, value)) => Opened::Value(Value {
@@ -1081,7 +1286,7 @@ impl Inbox {
         };
         let mut out = vec![0u8; s.ciphertext.len()];
         match s.open(
-            &self.node,
+            &seal.node,
             &seal.type_hash,
             key,
             seal.signer.as_ref(),
@@ -1223,8 +1428,10 @@ pub struct GraphClient {
     /// Changes heard while waiting for something else.
     changes: Vec<[u8; 16]>,
     inbox: Inbox,
-    /// For group values (§8.3).
+    /// For group values (§8.3), and sessions to publishers for repeated topics' keys.
     ep: Endpoint,
+    /// Sessions to the publishers of repeated topics, for their keys (§8.4).
+    key_sources: HashMap<[u8; 16], GraphClient>,
 }
 
 impl GraphClient {
@@ -1242,6 +1449,7 @@ impl GraphClient {
                 ..Inbox::default()
             },
             ep: ep.clone(),
+            key_sources: HashMap::new(),
         })
     }
 
@@ -1321,9 +1529,20 @@ impl GraphClient {
         from_seq: Option<u64>,
         timeout: Duration,
     ) -> io::Result<Delivery> {
+        self.subscribe_mode(topic_id, request, from_seq, mode::VALUES, timeout)
+    }
+
+    fn subscribe_mode(
+        &mut self,
+        topic_id: u64,
+        request: &Delivery,
+        from_seq: Option<u64>,
+        mode: u64,
+        timeout: Duration,
+    ) -> io::Result<Delivery> {
         send(
             &mut self.control,
-            |b| control::subscribe(b, topic_id, request, None, from_seq),
+            |b| control::subscribe(b, topic_id, request, None, from_seq, mode),
             256,
         )?;
         let deadline = Instant::now() + timeout;
@@ -1336,19 +1555,24 @@ impl GraphClient {
                     key,
                     signer,
                     group,
+                    origin,
                 }) if id == topic_id => {
                     let latest = granted.reliability == Some(Reliability::Latest);
                     let last = self.inbox.subs.get(&topic_id).and_then(|s| s.last);
-                    let seal = match (key, type_hash) {
-                        (Some((epoch, k)), Some(type_hash)) => Some(SealState {
+                    let raw = mode == mode::REPEAT;
+                    // Sealed: with its key, or (a repeated topic, or repeating) without it.
+                    let sealed = key.is_some() || origin.is_some() || raw;
+                    let seal = match (sealed, type_hash) {
+                        (true, Some(type_hash)) => Some(SealState {
+                            node: origin.unwrap_or(self.inbox.node),
                             type_hash,
-                            keys: BTreeMap::from([(epoch, k)]),
+                            keys: key.into_iter().collect(),
                             signer,
                         }),
-                        (Some(_), None) => {
+                        (true, None) => {
                             return Err(bad("a sealed topic's SUBSCRIBED without its type"));
                         }
-                        _ => None,
+                        (false, _) => None,
                     };
                     // Group values, if offered and this endpoint can join groups.
                     let group = group.and_then(|g| {
@@ -1369,12 +1593,24 @@ impl GraphClient {
                         topic_id,
                         SubState {
                             latest,
+                            raw,
                             last,
                             seal,
                             group,
                             last_at: None,
                         },
                     );
+                    // A repeater's values open with their publisher's keys.
+                    if let Some(o) = origin
+                        && !raw
+                    {
+                        let left = deadline.saturating_duration_since(Instant::now());
+                        if let Err(e) = self.fetch_keys(o, topic_id, left) {
+                            self.inbox.subs.remove(&topic_id);
+                            let _ = self.unsubscribe(topic_id);
+                            return Err(e);
+                        }
+                    }
                     return Ok(granted);
                 }
                 Some(OwnedControl::Refused { id, reason: why }) if id == topic_id => {
@@ -1395,8 +1631,67 @@ impl GraphClient {
         }
     }
 
+    /// Subscribes to a repeated topic's keys at its publisher `origin` (§8.4), and keeps them
+    /// for the repeater's values.
+    fn fetch_keys(&mut self, origin: [u8; 16], topic_id: u64, timeout: Duration) -> io::Result<()> {
+        if !self.key_sources.contains_key(&origin) {
+            let c = GraphClient::connect(&self.ep, &Address(origin), timeout)?;
+            self.key_sources.insert(origin, c);
+        }
+        let src = self.key_sources.get_mut(&origin).expect("just inserted");
+        src.subscribe_mode(topic_id, &Delivery::default(), None, mode::KEYS, timeout)?;
+        self.take_keys();
+        Ok(())
+    }
+
+    /// Reads the key sources' control messages and takes the keys they brought.
+    fn pump_keys(&mut self) {
+        if self.key_sources.is_empty() {
+            return;
+        }
+        for src in self.key_sources.values_mut() {
+            let _ = src.poll_control();
+        }
+        self.take_keys();
+    }
+
+    fn take_keys(&mut self) {
+        let mut found = Vec::new();
+        for (origin, src) in &self.key_sources {
+            for (t, sub) in &src.inbox.subs {
+                if let Some(seal) = &sub.seal {
+                    for (e, k) in &seal.keys {
+                        found.push((*origin, *t, *e, *k));
+                    }
+                }
+            }
+        }
+        for (origin, t, epoch, key) in found {
+            let mine = self
+                .inbox
+                .subs
+                .get(&t)
+                .and_then(|s| s.seal.as_ref())
+                .is_some_and(|s| s.node == origin && !s.keys.contains_key(&epoch));
+            if mine {
+                self.inbox.add_key(t, epoch, key);
+            }
+        }
+    }
+
     /// Ends the subscription to `topic_id`; values of it still arriving are discarded.
     pub fn unsubscribe(&mut self, topic_id: u64) -> io::Result<()> {
+        if let Some(origin) = self
+            .inbox
+            .subs
+            .get(&topic_id)
+            .and_then(|s| s.seal.as_ref())
+            .map(|s| s.node)
+            .filter(|o| *o != self.inbox.node)
+            && let Some(src) = self.key_sources.get_mut(&origin)
+        {
+            let _ = src.unsubscribe(topic_id);
+        }
         self.inbox.subs.remove(&topic_id);
         self.inbox.ready.retain(|v| v.topic_id != topic_id);
         send(&mut self.control, |b| control::unsubscribe(b, topic_id), 32)
@@ -1437,6 +1732,7 @@ impl GraphClient {
                 return Ok(Some(v));
             }
             self.poll_control()?;
+            self.pump_keys();
             if !self.inbox.pending.is_empty() {
                 self.inbox.retry(true);
                 if let Some(v) = self.inbox.ready.pop_front() {

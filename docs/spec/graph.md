@@ -253,8 +253,8 @@ fields, except for `CATALOG`, whose body is the catalog itself. A message of an 
 |---|---|---|
 | 1 `CATALOG_GET` | peer → node | empty |
 | 2 `CATALOG` | node → peer | the catalog (§4) |
-| 3 `SUBSCRIBE` | peer → node | `topic_id` (1), `request` (2, §7), `token` (3, §12), `from_seq` (4, optional) |
-| 4 `SUBSCRIBED` | node → peer | `topic_id` (1), `granted` (2, §7), `topic_key` (3) and `epoch` (4) if sealed, `signer` (5) if `seal` 2, `type_hash` (6) (§8.2), `group` (7, 8 bytes) if offered by broadcast (§8.3) |
+| 3 `SUBSCRIBE` | peer → node | `topic_id` (1), `request` (2, §7), `token` (3, §12), `from_seq` (4, optional), `mode` (5, varint, §8.4: 0 values, the default; 1 repeat; 2 keys only) |
+| 4 `SUBSCRIBED` | node → peer | `topic_id` (1), `granted` (2, §7), `topic_key` (3) and `epoch` (4) if sealed, `signer` (5) if `seal` 2, `type_hash` (6) (§8.2), `group` (7, 8 bytes) if offered by broadcast (§8.3), `origin` (8, 16 bytes) for a repeated topic (§8.4) |
 | 5 `UNSUBSCRIBE` | peer → node | `topic_id` (1) |
 | 6 `REFUSED` | node → peer | `topic_id` or `service_id` (1), `reason` (2, varint: 1 unknown, 2 not allowed, 3 delivery settings not met, 4 too many subscribers, 5 fell behind) |
 | 7 `TOPIC_KEY` | node → peer | `topic_id` (1), `epoch` (2), `key` (3): a new topic key (§8) |
@@ -414,17 +414,35 @@ already has it.
 
 ### 8.4 Repeaters
 
-A **repeater** is a graph node that subscribes to a topic on behalf of others and offers it again. It is a
-role, not a separate service:
+A **repeater** is a graph node that subscribes to a sealed topic on behalf of others and offers it again,
+passing each sealed value on unchanged. It never has the topic's keys: it forwards and stores values it can't
+read. A microcontroller then sends each value once, to its repeater, however many subscribers there are.
 
-- A node becomes a repeater for a topic when it has a token allowing it (§12) and is configured to repeat it,
-  or, on a site, when the site record names it as the repeater for a graph node.
-- It forwards sealed values unchanged. For unsealed topics it can only forward on behalf of subscribers it
-  holds a session with, and it can read them; this is stated where it is configured.
-- It keeps the topic's history and last value, still sealed, for sleeping publishers. A microcontroller sends
-  each value once to its repeater, however many subscribers there are.
-- Subscribers find repeaters through the catalog's `repeated_by` entries and the site record, and pick by
-  path cost, as for any destination.
+1. **Listing.** The repeater's catalog lists the repeated topic under the **publisher's** `topic_id`, with its
+   type and `seal`, so the sealed values (whose head and additional data hold that `topic_id`) pass through
+   unchanged. A repeater can't repeat two topics with the same `topic_id`. The publisher's catalog may list it
+   with a `repeated_by` entry (§4), and a site record may name it; subscribers pick a repeater or the
+   publisher by path cost, as for any destination.
+2. **The repeater's subscription.** It subscribes at the publisher with `mode` 1. The publisher answers
+   `SUBSCRIBED` without the key and sends no `TOPIC_KEY` to it, and sends the values as to any subscriber
+   (§7). `mode` 1 is refused (reason 2) for a topic that isn't sealed.
+3. **Subscribing at a repeater.** A subscriber subscribes at the repeater as at any node. The repeater's
+   `SUBSCRIBED` carries no key, but carries `origin`: the publisher's `kin.graph` address, and the publisher's
+   `signer` for `seal` 2. The values open with `node` = `origin` (§8.2).
+4. **Keys.** The subscriber gets the keys from the publisher itself, subscribing there with `mode` 2: the
+   publisher answers `SUBSCRIBED` with the current key and sends `TOPIC_KEY` on each new epoch, but no values.
+   That session is idle except when the key changes. A repeater refuses `mode` 2 (reason 2): the keys are the
+   publisher's to give. Until capability tokens (§12), a publisher gives keys to any subscriber.
+5. **History.** The repeater keeps the topic's history (its catalog entry's `history`) as the sealed values
+   it received, and sends them to a new subscriber, oldest first. Values from before the current epoch open
+   only with keys the subscriber still holds, so after a new epoch a new subscriber may refuse older ones.
+6. **Lifespan.** The stamp inside a sealed value can't be read by the repeater, so it counts lifespan (§7)
+   from when the value arrived.
+7. **Broadcast.** A repeater's subscribers on a broadcast link get the values by broadcast as from any node
+   (§8.3), under the repeater's own group address.
+
+A repeater keeps its subscription at the publisher, subscribing again when the session ends. Unsealed topics
+aren't repeated: a repeater would have to read them.
 
 The store-and-forward mailbox (#48) is the same mechanism with one recipient: a sealed message stored by a
 repeater until the recipient asks for it.
