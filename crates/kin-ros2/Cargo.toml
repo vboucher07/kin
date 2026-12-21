@@ -1,0 +1,34 @@
+[package]
+name = "kin-ros2"
+description = "A bridge between ROS 2 and the Kin graph: topics, services and actions, both ways, with types learned from ROS message files at run time."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+# Not published yet: it depends on a DDS stack the other crates don't need.
+publish = false
+
+[[bin]]
+name = "kin-ros2"
+path = "src/main.rs"
+
+[dependencies]
+kin-apps = { workspace = true }
+kin-net = { workspace = true, features = ["std"] }
+kin-std = { workspace = true }
+# Without the default mio 0.6 integration, which doesn't build on FreeBSD.
+ros2-client = { version = "0.12.1", default-features = false, features = ["dds", "jazzy", "mio_1"] }
+# The version ros2-client uses, for its mio 1 integration.
+rustdds = { version = "0.15.1", default-features = false, features = ["mio_1"] }
+serde = "1"
+futures = "0.3"
+cdr-encoding = "0.11"
+byteorder = "1"
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+serde = { version = "1", features = ["derive"] }
