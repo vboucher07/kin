@@ -60,9 +60,27 @@ impl Drop for Dir {
     }
 }
 
+/// The `kin` binary, started through cargo's target runner when there is one: in a
+/// cross build (such as `CARGO_TARGET_RISCV64GC_UNKNOWN_LINUX_MUSL_RUNNER=qemu-riscv64`)
+/// only the test harness is run through it, not the programs the test starts.
+fn kin_command() -> Command {
+    let bin = env!("CARGO_BIN_EXE_kin");
+    let runner = std::env::vars()
+        .find(|(k, v)| k.starts_with("CARGO_TARGET_") && k.ends_with("_RUNNER") && !v.is_empty());
+    match runner {
+        Some((_, runner)) => {
+            let mut words = runner.split_whitespace();
+            let mut c = Command::new(words.next().unwrap());
+            c.args(words).arg(bin);
+            c
+        }
+        None => Command::new(bin),
+    }
+}
+
 /// `kin` with an identity of its own (`who`), on `port`, peering with `peer`, no daemon.
 fn kin(dir: &Path, who: &str, port: u16, peer: u16) -> Command {
-    let mut c = Command::new(env!("CARGO_BIN_EXE_kin"));
+    let mut c = kin_command();
     c.arg("--identity")
         .arg(dir.join(format!("{who}.id")))
         .args(["--no-daemon", "--port", &port.to_string()])
