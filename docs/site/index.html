@@ -61,6 +61,23 @@ picture{display:block}
 .row.kin span{color:var(--ink);font-weight:500}
 .row span{color:var(--soft)}
 .row b{font-weight:500;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+#overlays{margin-top:28px}
+#overlays header{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:8px}
+#overlays select{max-width:100%;color:var(--ink);font:inherit;padding:8px 12px;background:var(--card);border:1px solid var(--dusk);border-radius:8px}
+#overlays table{width:100%;border-collapse:collapse;text-align:right;font-variant-numeric:tabular-nums}
+#overlays td,#overlays th{padding:10px 8px;border-bottom:1px solid var(--line);font-weight:400}
+#overlays th:first-child{text-align:left;padding-left:0}
+#overlays thead{color:var(--mute);font-size:14px}
+#overlays tbody tr:first-child{color:var(--rose)}
+@media(max-width:760px){
+  #overlays{padding:16px}
+  #overlays thead{position:absolute;clip-path:inset(50%);width:1px;overflow:hidden}
+  #overlays tbody,#overlays tr{display:block}
+  #overlays th[scope=row]{display:block;font-weight:600;margin-top:10px}
+  #overlays td{display:flex;justify-content:space-between;padding:4px 0;border:none;font-size:14px}
+  #overlays td::before{content:attr(data-label);color:var(--mute)}
+  #overlays select{font-size:14px;width:100%}
+}
 .big{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:28px;margin-top:40px}
 .big div{display:grid;gap:6px}
 .big strong{font:300 clamp(34px,4vw,50px)/1 "Inter Tight",sans-serif;color:var(--rose);white-space:nowrap}
@@ -125,6 +142,18 @@ footer a{color:var(--soft)}
     <p>Two Linux network namespaces on one 6-core machine, with link conditions set by <code>tc netem</code>. Higher is better for throughput, lower for latency and CPU time. <a href="book/comparison.html">Full results and how to reproduce them</a>.</p>
   </div>
   <div class="tests" id="tests"></div>
+  <div class="test" id="overlays">
+    <header>
+      <h3 id="overlay-title">TCP through a tunnel</h3>
+      <select id="link-profile" aria-label="Tunnel comparison link profile"></select>
+    </header>
+    <p class="note">One iperf3 stream over an established tunnel. Select a link to compare the median of three 10-second runs.</p>
+    <table aria-labelledby="overlay-title">
+      <thead><tr><th scope="col">Tunnel</th><th scope="col">MB/s</th><th scope="col">Connect (ms)</th><th scope="col">Sender s/GB</th><th scope="col">Receiver s/GB</th><th scope="col">Total s/GB</th></tr></thead>
+      <tbody id="tunnel-rows" aria-live="polite"></tbody>
+    </table>
+    <p class="foot">CPU time counts the tunnel processes only. Kernel WireGuard has no userspace tunnel process. Connection time measures a new TCP connection. <a href="book/comparison.html#tcp-through-a-tunnel">Method and full results</a>.</p>
+  </div>
   <div class="big">
     <div><strong>2 222 MB/s</strong><span>one AES-256-GCM session with no link limit</span></div>
     <div><strong>186 Mbit/s</strong><span>one transfer over two 100 Mbit/s links at once</span></div>
@@ -189,6 +218,31 @@ footer a{color:var(--soft)}
     ${t.rows.map(([n, v, l]) => `<div class="row${n === "Kin" ? " kin" : ""}"><span>${n}</span><div><div class="bar" style="width:${Math.max(1.5, v / t.max * 100)}%"></div></div><b>${l ?? fmt(v)} ${t.unit}</b></div>`).join("")}
     ${t.foot ? `<p class="foot">${t.foot}</p>` : ""}
     </div>`).join("");
+  // overlays begin
+  const overlays = [
+    ["1 Gbit/s, 0.25 ms RTT", [["Kin TUN", "112", "0.520", "1.44", "1.28", "2.73"], ["Kernel WireGuard", "114", "0.503", "—", "—", "—"], ["wireguard-go", "114", "0.454", "1.96", "2.27", "4.22"], ["Nebula", "114", "0.447", "4.18", "5.01", "9.19"], ["Yggdrasil", "119", "0.550", "2.27", "2.21", "4.49"]]],
+    ["No link limit", [["Kin TUN", "207", "0.231", "1.88", "1.48", "3.36"], ["Kernel WireGuard", "633", "0.210", "—", "—", "—"], ["wireguard-go", "1150", "0.191", "1.89", "2.11", "4.00"], ["Nebula", "374", "0.211", "4.40", "4.25", "8.66"], ["Yggdrasil", "744", "0.295", "2.23", "2.22", "4.45"]]],
+    ["No limit, 9,000-byte veth MTU", [["Kin TUN", "212", "0.241", "1.85", "1.46", "3.31"], ["Kernel WireGuard", "647", "0.174", "—", "—", "—"], ["wireguard-go", "1148", "0.218", "1.90", "2.12", "4.02"], ["Nebula", "368", "0.201", "4.46", "4.29", "8.75"], ["Yggdrasil", "745", "0.314", "2.23", "2.22", "4.45"]]],
+    ["100 Mbit/s, 40 ms RTT", [["Kin TUN", "2.57", "40.3", "19.7", "20.6", "40.3"], ["Kernel WireGuard", "11.2", "40.3", "—", "—", "—"], ["wireguard-go", "11.2", "40.3", "3.87", "4.18", "8.05"], ["Nebula", "11.1", "40.3", "5.08", "6.71", "11.8"], ["Yggdrasil", "11.7", "40.4", "2.60", "2.65", "5.25"]]],
+    ["100 Mbit/s, 40 ms RTT, 1% loss", [["Kin TUN", "0.326", "40.4", "19.8", "18.8", "38.7"], ["Kernel WireGuard", "0.431", "40.6", "—", "—", "—"], ["wireguard-go", "0.483", "40.3", "18.9", "18.3", "37.2"], ["Nebula", "0.522", "40.3", "12.9", "14.4", "27.3"], ["Yggdrasil", "1.64", "40.5", "4.46", "4.87", "9.33"]]],
+    ["100 Mbit/s, 40 ms RTT, 5% loss", [["Kin TUN", "0.170", "40.4", "24.4", "22.9", "47.2"], ["Kernel WireGuard", "0.131", "40.4", "—", "—", "—"], ["wireguard-go", "0.170", "40.3", "26.2", "26.9", "53.1"], ["Nebula", "0.117", "40.2", "28.1", "32.0", "60.0"], ["Yggdrasil", "0.295", "120", "7.92", "10.2", "18.0"]]],
+    ["100 Mbit/s, 40 ms RTT, 10% loss", [["Kin TUN", "0.0783", "40.4", "40.2", "38.6", "78.8"], ["Kernel WireGuard", "0.0633", "40.3", "—", "—", "—"], ["wireguard-go", "0.0902", "40.4", "31.9", "33.1", "65.0"], ["Nebula", "0.0653", "40.2", "47.2", "46.2", "95.4"], ["Yggdrasil", "0.102", "40.5", "12.0", "18.2", "30.2"]]],
+    ["0–10 ms jitter each way", [["Kin TUN", "9.29", "6.69", "6.02", "6.48", "12.5"], ["Kernel WireGuard", "1.58", "12.8", "—", "—", "—"], ["wireguard-go", "29.7", "14.5", "2.19", "2.41", "4.60"], ["Nebula", "5.02", "9.44", "7.38", "8.55", "15.9"], ["Yggdrasil", "0.832", "10.7", "4.95", "7.45", "12.4"]]],
+    ["1 Mbit/s, 100 ms RTT, 2% loss", [["Kin TUN", "0.0778", "103", "46.6", "46.9", "93.4"], ["Kernel WireGuard", "0.0778", "103", "—", "—", "—"], ["wireguard-go", "0.104", "103", "33.6", "35.7", "69.4"], ["Nebula", "0.0908", "102", "39.8", "44.3", "84.1"], ["Yggdrasil", "0.103", "461", "14.4", "16.5", "31.0"]]],
+    ["First path, 100 Mbit/s, 10 ms RTT", [["Kin TUN", "10.7", "10.4", "7.42", "8.68", "16.1"], ["Kernel WireGuard", "11.4", "10.3", "—", "—", "—"], ["wireguard-go", "11.4", "10.2", "4.07", "4.40", "8.47"], ["Nebula", "11.3", "10.4", "5.03", "6.74", "11.8"], ["Yggdrasil", "11.8", "10.4", "2.64", "2.67", "5.32"]]],
+  ];
+  // overlays end
+  const profile = document.getElementById("link-profile");
+  const labels = Array.from(document.querySelectorAll("#overlays thead th"), th => th.textContent);
+  overlays.forEach(([name], i) => profile.add(new Option(name, i)));
+  function showTunnels() {
+    document.getElementById("tunnel-rows").innerHTML = overlays[profile.selectedIndex][1].map(
+      ([name, ...values]) => `<tr><th scope="row">${name}</th>${values.map((v, i) =>
+        `<td data-label="${labels[i+1]}">${v}</td>`).join("")}</tr>`
+    ).join("");
+  }
+  profile.addEventListener("change", showTunnels);
+  showTunnels();
   const btn = document.getElementById("copy");
   btn.addEventListener("click", async () => {
     try { await navigator.clipboard.writeText(document.getElementById("cmd").textContent); btn.textContent = "Copied"; }
