@@ -72,57 +72,56 @@ figure considerably.
 
 | Profile | Kin TUN | Kernel WireGuard | wireguard-go | Nebula | Yggdrasil |
 |---|---:|---:|---:|---:|---:|
-| 1 Gbit/s, 0.25 ms RTT | 112 | 114 | 114 | 114 | 119 |
-| No link limit | 1464 | 633 | 1150 | 374 | 744 |
-| No limit, 9,000-byte veth MTU | 1451 | 647 | 1148 | 368 | 745 |
+| 1 Gbit/s, 0.25 ms RTT | 115 | 114 | 114 | 114 | 119 |
+| No link limit | 1478 | 633 | 1117 | 374 | 744 |
+| No limit, 9,000-byte veth MTU | 1489 | 647 | 1120 | 368 | 745 |
 | 100 Mbit/s, 40 ms RTT | 10.8 | 11.2 | 11.2 | 11.1 | 11.7 |
-| 100 Mbit/s, 40 ms RTT, 1% loss | 0.574 | 0.431 | 0.483 | 0.522 | 1.64 |
-| 100 Mbit/s, 40 ms RTT, 5% loss | 0.170 | 0.131 | 0.170 | 0.117 | 0.295 |
-| 100 Mbit/s, 40 ms RTT, 10% loss | 0.0914 | 0.0633 | 0.0902 | 0.0653 | 0.102 |
-| 0–10 ms jitter each way | 23.0 | 1.58 | 29.7 | 5.02 | 0.832 |
-| 1 Mbit/s, 100 ms RTT, 2% loss | 0.0778 | 0.0778 | 0.104 | 0.0908 | 0.103 |
-| First path, 100 Mbit/s, 10 ms RTT | 10.9 | 11.4 | 11.4 | 11.3 | 11.8 |
+| 100 Mbit/s, 40 ms RTT, 1% loss | 0.627 | 0.431 | 1.32 | 0.522 | 1.64 |
+| 100 Mbit/s, 40 ms RTT, 5% loss | 0.209 | 0.131 | 0.183 | 0.117 | 0.295 |
+| 100 Mbit/s, 40 ms RTT, 10% loss | 0.0914 | 0.0633 | 0.102 | 0.0653 | 0.102 |
+| 0–10 ms jitter each way | 34.1 | 1.58 | 20.4 | 5.02 | 0.832 |
+| 1 Mbit/s, 100 ms RTT, 2% loss | 0.0905 | 0.0778 | 0.103 | 0.0908 | 0.103 |
+| First path, 100 Mbit/s, 10 ms RTT | 11.0 | 11.4 | 11.4 | 11.3 | 11.8 |
 
 #### TCP connect time in ms
 
 | Profile | Kin TUN | Kernel WireGuard | wireguard-go | Nebula | Yggdrasil |
 |---|---:|---:|---:|---:|---:|
-| 1 Gbit/s, 0.25 ms RTT | 0.513 | 0.503 | 0.454 | 0.447 | 0.550 |
-| No link limit | 0.227 | 0.210 | 0.191 | 0.211 | 0.295 |
-| No limit, 9,000-byte veth MTU | 0.274 | 0.174 | 0.218 | 0.201 | 0.314 |
-| 100 Mbit/s, 40 ms RTT | 40.3 | 40.3 | 40.3 | 40.3 | 40.4 |
-| 100 Mbit/s, 40 ms RTT, 1% loss | 40.6 | 40.6 | 40.3 | 40.3 | 40.5 |
-| 100 Mbit/s, 40 ms RTT, 5% loss | 40.5 | 40.4 | 40.3 | 40.2 | 120 |
+| 1 Gbit/s, 0.25 ms RTT | 0.515 | 0.503 | 0.482 | 0.447 | 0.550 |
+| No link limit | 0.281 | 0.210 | 0.236 | 0.211 | 0.295 |
+| No limit, 9,000-byte veth MTU | 0.258 | 0.174 | 0.211 | 0.201 | 0.314 |
+| 100 Mbit/s, 40 ms RTT | 40.4 | 40.3 | 40.4 | 40.3 | 40.4 |
+| 100 Mbit/s, 40 ms RTT, 1% loss | 40.3 | 40.6 | 40.3 | 40.3 | 40.5 |
+| 100 Mbit/s, 40 ms RTT, 5% loss | 40.3 | 40.4 | 40.4 | 40.2 | 120 |
 | 100 Mbit/s, 40 ms RTT, 10% loss | 40.4 | 40.3 | 40.4 | 40.2 | 40.5 |
-| 0–10 ms jitter each way | 12.3 | 12.8 | 14.5 | 9.44 | 10.7 |
-| 1 Mbit/s, 100 ms RTT, 2% loss | 103 | 103 | 103 | 102 | 461 |
-| First path, 100 Mbit/s, 10 ms RTT | 10.4 | 10.3 | 10.2 | 10.4 | 10.4 |
+| 0–10 ms jitter each way | 11.5 | 12.8 | 14.2 | 9.44 | 10.7 |
+| 1 Mbit/s, 100 ms RTT, 2% loss | 102 | 103 | 103 | 102 | 461 |
+| First path, 100 Mbit/s, 10 ms RTT | 10.3 | 10.3 | 10.3 | 10.4 | 10.4 |
 
 #### CPU seconds per GB at the sender / receiver / both ends
 
 | Profile | Kin TUN | wireguard-go | Nebula | Yggdrasil |
 |---|---:|---:|---:|---:|
-| 1 Gbit/s, 0.25 ms RTT | 1.50 / 1.34 / 2.84 | 1.96 / 2.27 / 4.22 | 4.18 / 5.01 / 9.19 | 2.27 / 2.21 / 4.49 |
-| No link limit | 1.30 / 0.965 / 2.26 | 1.89 / 2.11 / 4.00 | 4.40 / 4.25 / 8.66 | 2.23 / 2.22 / 4.45 |
-| No limit, 9,000-byte veth MTU | 1.33 / 0.970 / 2.30 | 1.90 / 2.12 / 4.02 | 4.46 / 4.29 / 8.75 | 2.23 / 2.22 / 4.45 |
-| 100 Mbit/s, 40 ms RTT | 8.65 / 9.40 / 18.1 | 3.87 / 4.18 / 8.05 | 5.08 / 6.71 / 11.8 | 2.60 / 2.65 / 5.25 |
-| 100 Mbit/s, 40 ms RTT, 1% loss | 26.7 / 24.8 / 51.5 | 18.9 / 18.3 / 37.2 | 12.9 / 14.4 / 27.3 | 4.46 / 4.87 / 9.33 |
-| 100 Mbit/s, 40 ms RTT, 5% loss | 47.6 / 44.3 / 91.9 | 26.2 / 26.9 / 53.1 | 28.1 / 32.0 / 60.0 | 7.92 / 10.2 / 18.0 |
-| 100 Mbit/s, 40 ms RTT, 10% loss | 64.7 / 64.2 / 129 | 31.9 / 33.1 / 65.0 | 47.2 / 46.2 / 95.4 | 12.0 / 18.2 / 30.2 |
-| 0–10 ms jitter each way | 3.44 / 2.92 / 6.36 | 2.19 / 2.41 / 4.60 | 7.38 / 8.55 / 15.9 | 4.95 / 7.45 / 12.4 |
-| 1 Mbit/s, 100 ms RTT, 2% loss | 53.2 / 51.5 / 104 | 33.6 / 35.7 / 69.4 | 39.8 / 44.3 / 84.1 | 14.4 / 16.5 / 31.0 |
-| First path, 100 Mbit/s, 10 ms RTT | 7.58 / 8.77 / 16.4 | 4.07 / 4.40 / 8.47 | 5.03 / 6.74 / 11.8 | 2.64 / 2.67 / 5.32 |
+| 1 Gbit/s, 0.25 ms RTT | 1.40 / 1.34 / 2.74 | 2.03 / 2.29 / 4.32 | 4.18 / 5.01 / 9.19 | 2.27 / 2.21 / 4.49 |
+| No link limit | 1.29 / 1.17 / 2.46 | 1.88 / 2.09 / 3.97 | 4.40 / 4.25 / 8.66 | 2.23 / 2.22 / 4.45 |
+| No limit, 9,000-byte veth MTU | 1.29 / 1.16 / 2.46 | 1.88 / 2.10 / 3.97 | 4.46 / 4.29 / 8.75 | 2.23 / 2.22 / 4.45 |
+| 100 Mbit/s, 40 ms RTT | 8.45 / 9.48 / 17.9 | 3.86 / 4.19 / 8.05 | 5.08 / 6.71 / 11.8 | 2.60 / 2.65 / 5.25 |
+| 100 Mbit/s, 40 ms RTT, 1% loss | 11.1 / 11.4 / 22.6 | 11.7 / 11.5 / 23.2 | 12.9 / 14.4 / 27.3 | 4.46 / 4.87 / 9.33 |
+| 100 Mbit/s, 40 ms RTT, 5% loss | 22.7 / 20.8 / 43.5 | 25.9 / 27.1 / 53.1 | 28.1 / 32.0 / 60.0 | 7.92 / 10.2 / 18.0 |
+| 100 Mbit/s, 40 ms RTT, 10% loss | 37.2 / 34.5 / 71.6 | 37.5 / 40.5 / 78.1 | 47.2 / 46.2 / 95.4 | 12.0 / 18.2 / 30.2 |
+| 0–10 ms jitter each way | 2.91 / 2.56 / 5.47 | 2.25 / 2.46 / 4.73 | 7.38 / 8.55 / 15.9 | 4.95 / 7.45 / 12.4 |
+| 1 Mbit/s, 100 ms RTT, 2% loss | 53.0 / 59.0 / 112 | 41.0 / 45.0 / 86.0 | 39.8 / 44.3 / 84.1 | 14.4 / 16.5 / 31.0 |
+| First path, 100 Mbit/s, 10 ms RTT | 7.36 / 8.99 / 16.4 | 3.92 / 4.25 / 8.17 | 5.03 / 6.74 / 11.8 | 2.64 / 2.67 / 5.32 |
 
 <!-- overlays end -->
 
 What the tunnel tables show:
 
-- With no link limit, Kin TUN moves 1460 MB/s, against 1150 for wireguard-go, 744 for Yggdrasil and 633
-  for kernel WireGuard, and uses the least CPU per GB of the userspace tunnels (2.3 s/GB, against 4.0 for
-  wireguard-go).
-- On links with a rate limit, every tunnel reaches about the same throughput. Kin TUN is 3 to 8% below
-  WireGuard there because its packets carry less data: Kin's packets are at most 1400 bytes, so the
-  tunnel's MTU is 1280 (at most 1343) against WireGuard's 1420.
+- With no link limit, Kin TUN moves 1478 MB/s, against 1117 for wireguard-go, 744 for Yggdrasil and 633
+  for kernel WireGuard, and uses less CPU per GB than wireguard-go (2.5 vs 4.0 s/GB).
+- On the rate-limited LAN profile, Kin TUN reaches 114.6 MB/s against wireguard-go's 114.4. Kin's
+  compressed tunnel header raises its default MTU to 1377 (from 1280); WireGuard uses 1420. On the
+  longer 40 ms WAN profile, Kin reaches 10.8 MB/s against 11.2 for wireguard-go.
 - With jitter, packets arrive out of order and the TCP inside the tunnel slows down. wireguard-go does best
   there (29.7 MB/s), then Kin TUN (23.0), which puts packets back in order before the TUN device. Kin's
   own loss detection still counts some late packets as lost there, which holds it back.

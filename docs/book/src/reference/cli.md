@@ -49,7 +49,7 @@ kin [GLOBAL OPTIONS] <COMMAND> [ARGS...]
 
 | Command | Description |
 |---|---|
-| `kin tun [--dev kin0] [--mtu 1280] [--idle 120] [--no-setup] [--no-dns] [--dns-port N] [--no-offload]` | Run the Linux IPv6 TUN bridge (`fd00::/8`, default MTU 1,280 B, max 1,343 B, optional local DNS for global names). On Linux the TUN device uses segmentation offload (64 KB TCP packets per read and write) when the kernel allows it; `--no-offload` turns it off. |
+| `kin tun [--dev kin0] [--mtu 1377] [--idle 120] [--no-setup] [--no-dns] [--dns-port N] [--no-offload]` | Run the Linux IPv6 TUN bridge (`fd00::/8`, MTU 1,280 to 1,377 B, default 1,377 B, optional local DNS for global names). On Linux the TUN device uses segmentation offload (64 KB TCP packets per read and write) when the kernel allows it; `--no-offload` turns it off. |
 | `kin tun addr [ADDRESS]` | Print this node's (or a given destination's) Kin `fd00::/8` IPv6 address. |
 | `kin serve-forward [--allow-file PATH]` | Serve `kin.forward` (default-deny `~/.config/kin/forward_allow`). |
 | `kin forward [--aliases PATH] (-L\|-U [bind:]lport:<addr\|alias>:host:port)...` | Forward local TCP (`-L`) or UDP (`-U`) ports through a peer's `kin.forward`. |

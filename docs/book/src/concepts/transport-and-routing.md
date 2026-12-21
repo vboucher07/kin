@@ -8,7 +8,8 @@ A session carries frames similar to QUIC's:
   one stream does not block the others.
 - **Datagrams**: unreliable messages. `kin tun` sends IPv6 packets as datagrams, so TCP inside the tunnel does
   not run over a second reliable layer. Each carries a sequence number, and the receiving side puts packets
-  back in order before they reach the TUN device, briefly holding those that arrive early.
+  back in order before they reach the TUN device, briefly holding those that arrive early. The packets'
+  source and destination addresses aren't sent: the session already identifies both ends.
 - **Messages with a deadline and an urgency** (0 to 7). If a message cannot be delivered before its deadline,
   it is dropped rather than retransmitted, and more urgent messages are sent before bulk data on the same
   session. `kin pipe` uses this for live video, for example with a 200 ms deadline for ordinary frames and
