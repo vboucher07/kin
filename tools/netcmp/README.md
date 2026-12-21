@@ -91,7 +91,7 @@ Each overlay needs only its own tools in addition to Python 3, iproute2, ping an
 ### Versions and settings
 
 The recorded runs used six cores on Debian 13.7, kernel `7.0.2-6-pve`, iperf3 3.18
-(`3.18-2+deb13u2`) and Kin revision `a1e1cc4`. Debian package versions are included
+(`3.18-2+deb13u2`) and, for Kin TUN, the commit that last changed `overlay-results.jsonl`. Debian package versions are included
 because the wireguard-go binary reports an older upstream version.
 
 | Overlay | Package | Tunnel settings |

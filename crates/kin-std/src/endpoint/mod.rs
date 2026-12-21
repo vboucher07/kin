@@ -124,8 +124,9 @@ const RECV_BULK_GAP: Duration = Duration::from_millis(5);
 const SLICE: usize = 32 * 1024;
 /// Datagrams queued for sending before senders wait.
 const DGRAM_OUT_CAP: usize = 256;
-/// Received datagrams kept before the oldest are dropped.
-const DGRAM_IN_CAP: usize = 1024;
+/// Received datagrams kept before the oldest are dropped: a tunnel at several Gbit/s receives
+/// thousands between two reads.
+const DGRAM_IN_CAP: usize = 4096;
 /// Bytes of messages queued for sending before senders wait.
 const MSG_OUT_CAP: usize = 16 << 20;
 /// Bytes of received messages queued for the application before the driver stops reading
