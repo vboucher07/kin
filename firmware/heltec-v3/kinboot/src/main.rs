@@ -160,8 +160,12 @@ impl CoreFlash for RomFlash {
         if !offset.is_multiple_of(4) || !data.len().is_multiple_of(4) {
             return Err(());
         }
-        for (index, word) in data.chunks_exact(4).enumerate() {
-            let value = u32::from_le_bytes(word.try_into().map_err(|_| ())?);
+        let (words, remainder) = data.as_chunks::<4>();
+        if !remainder.is_empty() {
+            return Err(());
+        }
+        for (index, word) in words.iter().enumerate() {
+            let value = u32::from_le_bytes(*word);
             if !flash_write_word(offset + index as u32 * 4, value) {
                 return Err(());
             }
