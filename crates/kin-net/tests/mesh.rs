@@ -2051,3 +2051,28 @@ fn pq_small_mtu_path_falls_back_or_fragments_when_required() {
     assert_eq!(si, sr);
     assert!(si.is_pq(), "expected direct fragmented PQ, got {si:?}");
 }
+
+#[test]
+fn rebooted_endpoint_refreshes_two_hop_route() {
+    let mut m = Mesh::line(3, 1);
+    m.run_for(60_000);
+    m.announce(2);
+    m.run_for(1000);
+    let sequence = |m: &Mesh| {
+        m.nodes[0]
+            .announces()
+            .find(|e| e.address == m.addrs[2])
+            .unwrap()
+            .sequence
+    };
+    let old = sequence(&m);
+    m.cfgs[2].announce_epoch = 1 << 40;
+    m.restart(2);
+    // The MCU's local clock starts over even though the mesh clock keeps running.
+    m.nodes[2]
+        .announce(Instant(1), m.dests[2], b"back")
+        .unwrap();
+    m.run_for(1000);
+    assert!(sequence(&m) > old);
+    m.connect(0, 2, 0);
+}
