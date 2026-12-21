@@ -13,6 +13,7 @@
 //!   Varints are big-endian, as in QUIC, because the length prefix lives in the first byte.
 
 pub mod can;
+pub mod capability;
 mod error;
 pub mod frame;
 pub mod kiss;

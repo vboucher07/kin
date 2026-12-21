@@ -2,6 +2,7 @@
 //! (`docs/proofs/README.md`). Built only by `cargo kani`; each harness states its input bound.
 
 mod area;
+mod capability;
 #[cfg(feature = "dht")]
 mod dht;
 mod frame;
