@@ -8,6 +8,10 @@ to the wire format) is a new minor version; see [CONTRIBUTING.md](CONTRIBUTING.m
 ## [Unreleased]
 
 ### Added
+
+- Issue, narrow and inspect signed offline grants with `kin token`. Protect named
+  TCP and UDP forwards with a trusted issuer and signed revocation snapshots.
+  Existing allow-file listeners keep their original protocol.
 - Bridge ROS 2 topics, services and actions in either direction with `kin-ros2`. The bridge
   reads ROS interface files at startup. See the book for a microcontroller example (#137).
 - Graph tools (`docs/spec/graph.md` §13): `kin graph`, `kin topic echo|hz|bw|pub`,

@@ -1,7 +1,8 @@
 # Offline capability tokens
 
-**Draft for #46.** This specifies proposed bytes and acceptance tests. Existing services
-do not yet enforce these permissions. A token names a holder. Copying the bytes gives
+Version 1 is implemented in `kin-net`, the token CLI and protected forwarding.
+Graph and mailbox presentation below describe integration requirements.
+A token names a holder. Copying the bytes gives
 another identity no permission.
 
 ## 1. Trust and scope
@@ -89,8 +90,14 @@ highest generation and list together and reject rollback. Start with a provision
 list (possibly empty) for each issuer. Reject unknown list state. Never reuse a
 serial or remove a revoked serial while its grant could still be accepted.
 Offline devices learn about new revocations only at the next list update. Prefer
-short expiries where time is available. Distribution and the signed time extension
-still need implementation.
+short expiries where time is available. The issuer exports snapshots for offline
+distribution. The administrator installs them with `kin token install`.
+
+A signed time sample is a `kin.clock` announce with exactly eight application
+bytes carrying little-endian Unix milliseconds. `kin token clock` exports one
+such announce. Persist the highest accepted sequence per trusted home node.
+`home_time` adds the caller's bound on age and clock error before converting
+to seconds. A valid signature alone cannot establish freshness.
 
 ## 5. Presentation
 

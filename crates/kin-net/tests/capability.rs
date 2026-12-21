@@ -109,3 +109,148 @@ fn token_limit_includes_header_and_signatures() {
     assert!(encode(&links, &mut out).is_err());
     assert!(decode(&out, &mut [Link::EMPTY; MAX_LINKS]).is_err());
 }
+
+use kin_net::capability::{Grant, Policy, home_time, inspect, issue, revocations};
+use kin_net::identity::{Identity, NameHash};
+
+#[test]
+fn signed_delegation_and_policy() {
+    let root = Identity::from_seed(&[1; 32]);
+    let delegate = Identity::from_seed(&[2; 32]);
+    let caller = Identity::from_seed(&[3; 32]);
+    let audience = core::array::from_fn(|i| i as u8);
+    let parent = Grant {
+        holder: &delegate.public_key().0,
+        resource: b"graph:arm/**",
+        actions: 3,
+        depth: 1,
+        expires: 2_000_000_000,
+        serial: &[0x11; 16],
+    };
+    let mut buf = [0; MAX_LEN];
+    let n = issue(&root, &audience, parent, None, &mut buf).unwrap();
+    let token = &buf[..n];
+    assert_eq!(token, vector("cap.root = "));
+    let child = Grant {
+        holder: &caller.public_key().0,
+        resource: b"graph:arm/joint",
+        actions: 2,
+        depth: 0,
+        expires: 1_900_000_000,
+        serial: &[0x22; 16],
+    };
+    let mut out = [0; MAX_LEN];
+    for denied in [
+        Grant {
+            resource: b"graph:arm2/joint",
+            ..child
+        },
+        Grant {
+            expires: 0,
+            ..child
+        },
+        Grant {
+            expires: 2_000_000_001,
+            ..child
+        },
+        Grant { depth: 1, ..child },
+        Grant {
+            actions: 4,
+            ..child
+        },
+    ] {
+        assert!(issue(&delegate, &audience, denied, Some(token), &mut out).is_err());
+    }
+    assert!(issue(&caller, &audience, child, Some(token), &mut out).is_err());
+    let n = issue(&delegate, &audience, child, Some(token), &mut out).unwrap();
+    let chain = &mut out[..n];
+    assert_eq!(chain, vector("cap.delegated = "));
+    let policy = Policy {
+        issuer: &root.public_key().0,
+        audience: &audience,
+        resource: parent.resource,
+        actions: 3,
+    };
+    let peer = caller.public_key().x25519().unwrap();
+    let now = Some(child.expires - 1);
+    let allow = |_: &[u8; 32], _: &[u8; 16]| true;
+    assert_eq!(
+        policy.authorize(chain, &peer, child.resource, 2, now, allow),
+        Ok(child.expires)
+    );
+    for time in [None, Some(child.expires)] {
+        assert!(
+            policy
+                .authorize(chain, &peer, child.resource, 2, time, allow)
+                .is_err()
+        );
+    }
+    for p in [
+        Policy {
+            issuer: &[0; 32],
+            ..policy
+        },
+        Policy {
+            audience: &[0; 16],
+            ..policy
+        },
+        Policy {
+            actions: 2,
+            ..policy
+        },
+    ] {
+        assert!(
+            p.authorize(chain, &peer, child.resource, 2, now, allow)
+                .is_err()
+        );
+    }
+    assert!(
+        policy
+            .authorize(chain, &[0; 32], child.resource, 2, now, allow)
+            .is_err()
+    );
+    assert!(
+        policy
+            .authorize(chain, &peer, child.resource, 1, now, allow)
+            .is_err()
+    );
+    assert!(
+        policy
+            .authorize(chain, &peer, child.resource, 2, now, |_, s| s
+                != parent.serial)
+            .is_err()
+    );
+    assert!(inspect(&vector("cap.broader = "), &mut [Link::EMPTY; MAX_LINKS]).is_err());
+    chain[n - 1] ^= 1;
+    assert!(inspect(chain, &mut [Link::EMPTY; MAX_LINKS]).is_err());
+}
+
+#[test]
+fn snapshots_and_home_clock() {
+    let root = Identity::from_seed(&[1; 32]);
+    let mut out = [0; 256];
+    let signed = revocations::sign(&root, 1, &[[0x11; 16]], &mut out).unwrap();
+    assert_eq!(signed, vector("cap.revoked = "));
+    let mut scratch = [0; 256];
+    let list = revocations::verify(signed, &mut scratch).unwrap();
+    assert!(list.contains(&[0x11; 16]));
+    assert!(!list.accepts(&list));
+    let mut bad = signed.to_vec();
+    bad[42] ^= 1;
+    assert!(revocations::verify(&bad, &mut scratch).is_err());
+    let n = kin_net::announce::build_announce(
+        &root,
+        &NameHash::of("kin.clock"),
+        9,
+        &1500u64.to_le_bytes(),
+        &mut out,
+    )
+    .unwrap();
+    let a = &out[..n];
+    assert_eq!(home_time(a, &root.public_key(), 8, 500), Some((9, 2)));
+    assert_eq!(home_time(a, &root.public_key(), 9, 500), None);
+    assert_eq!(
+        home_time(a, &Identity::from_seed(&[2; 32]).public_key(), 8, 500),
+        None
+    );
+}

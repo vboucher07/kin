@@ -9,6 +9,7 @@ publish = false
 [workspace]
 
 [features]
+capability = []
 # Build against the end-of-M1 API (no messages, urgency, resets, `send_datagram_with`).
 m1 = []
 # Build against the end-of-M2 API (no interfaces, path requests, remove_destination, min rate).

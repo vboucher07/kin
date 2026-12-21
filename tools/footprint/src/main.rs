@@ -177,6 +177,24 @@ pub extern "C" fn _start() -> ! {
                 }
                 let _ = (node.relay_labels(), node.relayed(now).count());
             }
+            #[cfg(feature = "capability")]
+            {
+                use core::hint::black_box;
+                let policy = kin_net::capability::Policy {
+                    issuer: black_box(&[1; 32]),
+                    audience: black_box(&[2; 16]),
+                    resource: b"forward:camera",
+                    actions: 16,
+                };
+                let _ = black_box(policy.authorize(
+                    black_box(&buf[..n]),
+                    black_box(&[3; 32]),
+                    policy.resource,
+                    16,
+                    Some(now.0),
+                    |_, serial| serial != black_box(&[4; 16]),
+                ));
+            }
             node.handle_packet(now, 0, 0, &mut buf[..n]);
         }
     }

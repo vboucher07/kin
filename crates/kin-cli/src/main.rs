@@ -124,6 +124,7 @@ mod pipe;
 mod serve_web;
 mod site;
 mod socks;
+mod token;
 mod transfer;
 mod tun;
 mod tun_dns;
@@ -135,6 +136,10 @@ const USAGE: &str =
     "usage: kin [-V|--version] [--identity PATH] [--config PATH] [--port P] [--peer IP:PORT]... [--threads N] [--no-gso] [--gso-loopback] <command>
 commands:
   id new | id show
+  token issue AUDIENCE HOLDER RESOURCE ACTIONS EXPIRES DEPTH --out FILE
+  token narrow PARENT HOLDER RESOURCE ACTIONS EXPIRES DEPTH --out FILE
+  token inspect FILE | token revocations GENERATION --out FILE [SERIAL ...] | token install DIR FILE
+  token clock SEQUENCE --out FILE
   listen [--name kin.files] [--dir DIR]
   peers [--wait SECS]
   msg <address> <text>
@@ -151,6 +156,8 @@ commands:
   dht status | dht lookup <address> [--wait SECS]   (a boundary's DHT node; look a destination up)
   bench [--conns N] [--size MiB] [--client-threads N] [--relay]
   serve-forward [--allow-file PATH]
+  serve-forward --issuer KEY --revocations DIR --grant NAME=tcp@HOST:PORT (tcp, udp or tcp,udp)
+  forward --token FILE (-L|-U [bind:]local_port)...
   serve-files --dir DIR [--allow-file PATH]
   serve-http --to HOST:PORT [--allow-file PATH] [--open]   (an existing web app at kin://<node>/)
   site new <KEYFILE> | site sign <SPEC> --key <KEYFILE> [--out FILE] [--rotate-from KEYFILE] | site show|txt <RECORD>
@@ -319,6 +326,10 @@ fn parse_args() -> Result<Opts> {
             // Options of serve-forward / forward / socks / alias / pipe: parsed by their
             // modules.
             "--allow-file"
+            | "--token"
+            | "--issuer"
+            | "--grant"
+            | "--revocations"
             | "--to"
             | "--site"
             | "--key"
@@ -506,6 +517,7 @@ fn main() -> ExitCode {
             ["netkey", "new", file] => netkey_new(Path::new(file)),
             ["pair", rest @ ..] => pairing::home(&o, rest),
             ["serve-forward", rest @ ..] => forward::serve(&o, rest),
+            ["token", rest @ ..] => token::run(&o, rest),
             ["serve-files", rest @ ..] => files::serve(&o, rest),
             ["serve-http", rest @ ..] => http::serve(&o, rest),
             ["fetch", rest @ ..] => http::fetch(&o, rest),
