@@ -35,7 +35,8 @@ Each GitHub release attaches ready-to-flash images and `.sha256` checksums for e
 | `kin-<ver>-heltec-v3-app.bin` | Update without touching identity or config: `kin fw push <addr> <file>` (OTA) or `espflash write-bin --chip esp32s3 0x200000 <file>` |
 | `kin-<ver>-esp32c6.bin` | `espflash write-bin --chip esp32c6 0x0 <file>` |
 
-`scripts/build-firmware.sh <board> <out-dir> [prefix]` builds the same images from source.
+`scripts/build-firmware.sh <board> <out-dir> [prefix]` builds the same images from source. For Heltec it
+also emits separate app and updater binaries alongside the full flash image.
 
 ## Setup
 

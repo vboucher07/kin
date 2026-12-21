@@ -10,8 +10,8 @@ case ",$features," in
   *) echo "link-uart is required for the Heltec updater" >&2; exit 1 ;;
 esac
 
-source "${ESP_ENV:-$HOME/export-esp.sh}"
-cargo build --release -p kin-heltec-v3 --bin updater --no-default-features --features "updater,$features"
+source "${ESP_ENV:-${ESPUP_EXPORT_FILE:-$HOME/export-esp.sh}}"
+cargo build --release --locked -p kin-heltec-v3 --bin updater --no-default-features --features "updater,$features"
 elf=target/xtensa-esp32s3-none-elf/release/updater
 image=target/kin-updater-heltec-v3.bin
 espflash save-image --chip esp32s3 --flash-size 8mb --flash-mode dio --flash-freq 80mhz \
