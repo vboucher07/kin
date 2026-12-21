@@ -196,6 +196,46 @@ Measured with the `graph_frames` example (30 values a second for 10 s, two proce
 In a session, "latest only" drops a value when the next one is ready before it has been delivered, which is
 why 87 of the 4 MB values never arrived.
 
+## Services and actions
+
+A **service** answers requests: each call is a stream of its own in the session, so calls run at once and
+don't wait on topics. A node answers with a handler that gets the encoded request and returns the encoded
+reply, or why not:
+
+```rust
+node.serve_service(HOME, |req| {
+    let speed = Speed::decode(req).map_err(|_| Failure::BadRequest)?;
+    home_all_joints(speed).map_err(|e| Failure::Failed(e.to_string()))?;
+    Ok(Vec::new()) // an empty reply
+})?;
+
+let reply = client.call(HOME, &encoded_speed, timeout)?;
+```
+
+An **action** is a task that takes a while: a goal starts it, it publishes feedback on a topic as it goes,
+and it ends with a result. The caller can ask it to stop.
+
+```rust
+node.serve_action(MOVE, |goal| reachable(goal), |goal, task| {
+    for step in plan(goal) {
+        if task.is_canceled() {
+            return Ok(position());
+        }
+        move_to(step);
+        task.feedback(&position())?;
+    }
+    Ok(position())
+})?;
+
+client.subscribe(MOVE_FEEDBACK, &Delivery::default(), timeout)?;
+let id = client.send_goal(MOVE, &goal, timeout)?.expect("refused");
+// … feedback values come with `recv`; `action_feedback` splits off the action ID.
+let outcome = client.action_result(MOVE, id, Duration::from_secs(60))?;
+```
+
+The node keeps the outcomes of its last 64 finished actions, so the result can be asked for after the
+action ended. Tokens on calls (#46) aren't checked yet.
+
 ## A robot as a site
 
 A robot is usually several graph nodes: a main computer, boards for the joints, a camera. A
@@ -224,6 +264,6 @@ boundary is the main computer. Announces from the joint boards then stay inside 
 
 ## Not implemented yet
 
-Capability tokens on subscriptions (#46), the local path on systems other than Linux, services and actions
-(#134), site time (#135; until then a value's time is the publisher's clock, in nanoseconds since 1970), and
-the `kin graph` and `kin topic` tools (#136).
+Capability tokens on subscriptions and calls (#46), the local path on systems other than Linux, site time
+(#135; until then a value's time is the publisher's clock, in nanoseconds since 1970), and the `kin graph`
+and `kin topic` tools (#136).

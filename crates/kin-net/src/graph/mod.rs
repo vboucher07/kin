@@ -10,3 +10,4 @@ pub mod catalog;
 pub mod codec;
 pub mod control;
 pub mod sealed;
+pub mod service;

@@ -25,10 +25,12 @@ use kin_net::graph::codec::{self, Message as TypedMessage};
 use kin_net::graph::control::{self, Control, ValueHead, mode, reason};
 
 mod local;
+mod service;
 use kin_net::graph::sealed;
 use kin_net::identity::Address;
 use kin_net::rng::Rng;
 pub use local::{Data, INLINE as LOCAL_INLINE};
+pub use service::{ActionOutcome, ActionTask, CallError, Failure};
 
 use crate::endpoint::{
     Connection, Destination, Endpoint, GroupReceiver, Message, MessageOpts, Stream,
@@ -220,6 +222,8 @@ struct Shared {
     ep: Endpoint,
     /// The local path (§9), on systems that have it.
     local: Option<LocalNode>,
+    /// What answers calls, by `service_id` (§10).
+    services: Mutex<HashMap<u64, service::Handler>>,
 }
 
 /// A node's local path: its socket, the tickets it gave out and the sessions bound to it.
@@ -756,6 +760,7 @@ impl GraphNode {
             signer: SigningKey::from_seed(&random_key()),
             ep: ep.clone(),
             local,
+            services: Mutex::default(),
         });
         if let Some(l) = &shared.local {
             let (listener, weak) = (l.listener.clone(), Arc::downgrade(&shared));
@@ -810,6 +815,73 @@ impl GraphNode {
             shared: self.shared.clone(),
             topic_id,
         })
+    }
+
+    /// Answers calls to service `service_id` (§10) with `handler`, on a thread per call: it
+    /// gets the encoded request and returns the encoded reply. Replaces an earlier handler.
+    /// The service must be in the catalog.
+    pub fn serve_service(
+        &self,
+        service_id: u64,
+        handler: impl Fn(&[u8]) -> Result<Vec<u8>, Failure> + Send + Sync + 'static,
+    ) -> io::Result<()> {
+        let found = self.find_entry(service_id, |e| matches!(e, Entry::Service(_)))?;
+        if found.is_none() {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("service {service_id} isn't in the catalog"),
+            ));
+        }
+        crate::endpoint::lock(&self.shared.services)
+            .insert(service_id, service::Handler::Service(Arc::new(handler)));
+        Ok(())
+    }
+
+    /// Runs action `service_id` (§10): `accept` says whether to take a goal; `run` does the
+    /// task, on a thread of its own, and returns its result. While it runs it can publish
+    /// feedback ([`ActionTask::feedback`]) and should stop when [`ActionTask::is_canceled`].
+    /// The action and its feedback topic must be in the catalog.
+    pub fn serve_action(
+        &self,
+        service_id: u64,
+        accept: impl Fn(&[u8]) -> bool + Send + Sync + 'static,
+        run: impl Fn(&[u8], &ActionTask) -> Result<Vec<u8>, Failure> + Send + Sync + 'static,
+    ) -> io::Result<()> {
+        let feedback = self.find_entry(service_id, |e| matches!(e, Entry::Action(_)))?;
+        let Some(Some(feedback)) = feedback else {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("action {service_id} isn't in the catalog"),
+            ));
+        };
+        self.publisher(feedback)?;
+        crate::endpoint::lock(&self.shared.services).insert(
+            service_id,
+            service::Handler::Action(Arc::new(service::ActionServer::new(feedback, accept, run))),
+        );
+        Ok(())
+    }
+
+    /// The catalog's service or action `service_id` if `kind` matches it: `Some(None)` for a
+    /// service, `Some(Some(feedback topic))` for an action.
+    fn find_entry(
+        &self,
+        service_id: u64,
+        kind: impl Fn(&Entry<'_>) -> bool,
+    ) -> io::Result<Option<Option<u64>>> {
+        let cat = crate::endpoint::lock(&self.shared.catalog).clone();
+        let c = Catalog::parse(&cat).map_err(bad)?;
+        for e in c.entries() {
+            let id = match &e {
+                Entry::Service(s) => (s.service_id, None),
+                Entry::Action(a) => (a.service_id, Some(a.feedback_topic_id)),
+                _ => continue,
+            };
+            if id.0 == service_id && kind(&e) {
+                return Ok(Some(id.1));
+            }
+        }
+        Ok(None)
     }
 
     /// Whether `conn` is a session to this node's `kin.graph` destination.
@@ -903,10 +975,18 @@ impl GraphNode {
     }
 }
 
-fn serve_control(conn: &Connection, shared: &Shared) -> io::Result<()> {
+fn serve_control(conn: &Connection, shared: &Arc<Shared>) -> io::Result<()> {
     let session = shared.sessions.fetch_add(1, Ordering::Relaxed);
     let notices: Notices = Arc::default();
-    let r = serve_session(conn, shared, session, &notices);
+    // One thread takes the session's streams: the control stream comes back here, calls get
+    // threads of their own (§10).
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    let (c, weak) = (conn.clone(), Arc::downgrade(shared));
+    std::thread::spawn(move || service::accept_streams(c, weak, tx));
+    let r = match rx.recv_timeout(CONTROL_WAIT) {
+        Ok(s) => serve_session(conn, shared, session, &notices, s),
+        Err(_) => Err(io::ErrorKind::TimedOut.into()),
+    };
     // However it ended, the session's subscriptions end with it, and its local path.
     for st in crate::endpoint::lock(&shared.topics).values_mut() {
         st.subs.retain(|s| s.session != session);
@@ -925,8 +1005,8 @@ fn serve_session(
     shared: &Shared,
     session: u64,
     notices: &Notices,
+    mut s: Stream,
 ) -> io::Result<()> {
-    let mut s = conn.accept_stream_timeout(CONTROL_WAIT)?;
     s.set_read_timeout(Some(POLL))?;
     let mut r = ControlReader::new();
     let mut seen = shared.generation.load(Ordering::SeqCst);
@@ -1629,6 +1709,11 @@ impl Publisher {
     }
 }
 
+/// A value of an action's feedback topic: the action ID and the feedback (§10).
+pub fn action_feedback(v: &Value) -> Option<(u64, &[u8])> {
+    kin_net::graph::service::parse_feedback(&v.data).ok()
+}
+
 /// A value received from a graph node.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Value {
@@ -2003,6 +2088,49 @@ impl GraphClient {
     /// Whether values come on the local path (§9).
     pub fn is_local(&self) -> bool {
         self.local.is_some()
+    }
+
+    /// Calls service `service_id` with an encoded request; returns the encoded reply (§10).
+    /// Each call is a stream of its own, so calls don't wait on each other or on topics.
+    pub fn call(
+        &self,
+        service_id: u64,
+        request: &[u8],
+        timeout: Duration,
+    ) -> Result<Vec<u8>, CallError> {
+        service::call(&self.conn, service_id, &[request], timeout)
+    }
+
+    /// Sends a goal to action `service_id`: its action ID, or `None` if the node refused it.
+    /// Feedback comes on the action's feedback topic ([`action_feedback`]).
+    pub fn send_goal(
+        &self,
+        service_id: u64,
+        goal: &[u8],
+        timeout: Duration,
+    ) -> Result<Option<u64>, CallError> {
+        service::send_goal(&self.conn, service_id, goal, timeout)
+    }
+
+    /// Waits up to `timeout` for action `action_id`'s outcome. The node keeps the outcomes of
+    /// its latest finished actions, so this works after the action ended too.
+    pub fn action_result(
+        &self,
+        service_id: u64,
+        action_id: u64,
+        timeout: Duration,
+    ) -> Result<ActionOutcome, CallError> {
+        service::result(&self.conn, service_id, action_id, timeout)
+    }
+
+    /// Asks action `action_id` to stop; `true` if it was running.
+    pub fn cancel_action(
+        &self,
+        service_id: u64,
+        action_id: u64,
+        timeout: Duration,
+    ) -> Result<bool, CallError> {
+        service::cancel(&self.conn, service_id, action_id, timeout)
     }
 
     /// The session.

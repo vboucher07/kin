@@ -8,6 +8,12 @@ to the wire format) is a new minor version; see [CONTRIBUTING.md](CONTRIBUTING.m
 ## [Unreleased]
 
 ### Added
+- Graph services and actions (`docs/spec/graph.md` §10): each call is a bidirectional stream
+  of its own in the session. `GraphNode::serve_service` and `serve_action` (with
+  `ActionTask` for feedback and cancelling) on the node; `GraphClient::call`, `send_goal`,
+  `action_result` and `cancel_action` on the client; `action_feedback` reads feedback
+  values. The node keeps the outcomes of each action's last 64 finished tasks.
+  `kin_net::graph::service` encodes and reads requests and replies without allocating.
 - The graph's local path (`docs/spec/graph.md` §9): a subscriber on the same machine as
   the graph node gets its values over a Unix socket instead of its session, and values over
   16 KiB in shared memory (sealed `memfd` buffers) that it reads in place. Linux only;

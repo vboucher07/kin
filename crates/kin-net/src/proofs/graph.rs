@@ -426,3 +426,57 @@ fn group_packet_any() {
         assert!(payload == &buf[10..n]);
     }
 }
+
+/// Any 0–6 bytes as a service request (§10): no panic; an accepted request's token is within
+/// its bound and its body is the input's tail.
+#[kani::proof]
+#[kani::unwind(9)]
+#[kani::stub(crate::wire::varint::decode, any_varint)]
+fn service_request_any() {
+    let buf: [u8; 6] = kani::any();
+    let n: usize = kani::any();
+    kani::assume(n <= buf.len());
+    if let Ok(r) = crate::graph::service::parse_request(&buf[..n]) {
+        assert!(r.token.map_or(0, <[u8]>::len) <= crate::graph::service::MAX_TOKEN);
+        assert!(r.body.len() <= n);
+        assert!(r.body == &buf[n - r.body.len()..n]);
+    }
+}
+
+/// Any 0–6 bytes as a reply, and as each action reply value: no panic; a reason is UTF-8 by
+/// construction (`&str`).
+#[kani::proof]
+#[kani::unwind(9)]
+fn service_reply_any() {
+    use crate::graph::service as s;
+    let buf: [u8; 6] = kani::any();
+    let n: usize = kani::any();
+    kani::assume(n <= buf.len());
+    let b = &buf[..n];
+    let _ = s::parse_reply(b);
+    let _ = s::parse_outcome(b);
+    let _ = s::parse_cancel_reply(b);
+}
+
+/// Any 0–10 bytes as an action call body, a goal reply and a feedback value: no panic; result
+/// and cancel take exactly an 8-byte action ID.
+#[kani::proof]
+#[kani::unwind(13)]
+fn service_action_any() {
+    use crate::graph::service as s;
+    let buf: [u8; 10] = kani::any();
+    let n: usize = kani::any();
+    kani::assume(n <= buf.len());
+    let b = &buf[..n];
+    match s::parse_action(b) {
+        Ok(s::ActionOp::Result(_) | s::ActionOp::Cancel(_)) => assert!(n == 9),
+        Ok(s::ActionOp::Goal(g)) => assert!(g.len() + 1 == n),
+        Err(_) => {}
+    }
+    if s::parse_goal_reply(b).is_ok() {
+        assert!(n == 9);
+    }
+    if let Ok((_, f)) = s::parse_feedback(b) {
+        assert!(f.len() + 8 == n);
+    }
+}
