@@ -1,6 +1,6 @@
 # Comparison with other protocols
 
-This chapter compares Kin with TCP + TLS 1.3, QUIC, WireGuard, Reticulum, Tor and LoRaWAN: first by
+This chapter compares Kin with TCP + TLS 1.3, QUIC, WireGuard, Yggdrasil, Nebula, Reticulum, Tor and LoRaWAN: first by
 measurement, then by design.
 
 ## Measurements
@@ -8,7 +8,7 @@ measurement, then by design.
 All numbers come from [`tools/netcmp`](../../../tools/netcmp/README.md) in one Linux container with 6 cores:
 two network namespaces joined by a `veth` pair, shaped with `tc netem` on both ends. Both ends and netem share
 the same cores.
-Each value is the median of 3 runs of a 1 GB transfer (20 MB for Reticulum).
+In the first table, each value is the median of 3 runs of a 1 GB transfer (20 MB for Reticulum).
 
 | Scenario | Kin (AES-256-GCM, BBR) | TCP (CUBIC) | TCP + TLS 1.3 (AES) | QUIC (quinn, AES, BBR) | WireGuard + TCP | Reticulum (`rns` 1.6.2) |
 |---|---:|---:|---:|---:|---:|---:|
@@ -53,6 +53,84 @@ TLS used a self-signed certificate; a real certificate chain adds 2 to 4 KB to t
 - `kin tun` (IPv6 over Kin) is slower than `kin send`: `curl` over it reached 354 to 518 MB/s, because each
   packet takes a system call and TCP runs its own congestion control inside the tunnel.
 
+### TCP through a tunnel
+
+These measurements put the same application on each tunnel. One TCP stream runs from
+`iperf3` client to server. Each cell is the median of three 10-second runs. Throughput uses
+bytes received and elapsed receiver time. Connect time measures a fresh TCP connection after
+the peers have established their tunnel. It excludes daemon startup, discovery and the first
+tunnel handshake. The first-path profile uses one of the two links in the multipath benchmark.
+
+CPU time counts user and system time for each tunnel process, excluding `iperf3`. Each total
+is the median of the per-run sums, so it can differ from the sum of the two medians. There
+is no equivalent process for kernel WireGuard. The earlier table's estimate uses whole-host CPU.
+On the slowest profiles, even a few milliseconds of background work can change the per-GB
+figure considerably.
+
+<!-- overlays begin -->
+#### TCP throughput in MB/s
+
+| Profile | Kin TUN | Kernel WireGuard | wireguard-go | Nebula | Yggdrasil |
+|---|---:|---:|---:|---:|---:|
+| 1 Gbit/s, 0.25 ms RTT | 112 | 114 | 114 | 114 | 119 |
+| No link limit | 207 | 633 | 1150 | 374 | 744 |
+| No limit, 9,000-byte veth MTU | 212 | 647 | 1148 | 368 | 745 |
+| 100 Mbit/s, 40 ms RTT | 2.57 | 11.2 | 11.2 | 11.1 | 11.7 |
+| 100 Mbit/s, 40 ms RTT, 1% loss | 0.326 | 0.431 | 0.483 | 0.522 | 1.64 |
+| 100 Mbit/s, 40 ms RTT, 5% loss | 0.170 | 0.131 | 0.170 | 0.117 | 0.295 |
+| 100 Mbit/s, 40 ms RTT, 10% loss | 0.0783 | 0.0633 | 0.0902 | 0.0653 | 0.102 |
+| 0–10 ms jitter each way | 9.29 | 1.58 | 29.7 | 5.02 | 0.832 |
+| 1 Mbit/s, 100 ms RTT, 2% loss | 0.0778 | 0.0778 | 0.104 | 0.0908 | 0.103 |
+| First path, 100 Mbit/s, 10 ms RTT | 10.7 | 11.4 | 11.4 | 11.3 | 11.8 |
+
+#### TCP connect time in ms
+
+| Profile | Kin TUN | Kernel WireGuard | wireguard-go | Nebula | Yggdrasil |
+|---|---:|---:|---:|---:|---:|
+| 1 Gbit/s, 0.25 ms RTT | 0.520 | 0.503 | 0.454 | 0.447 | 0.550 |
+| No link limit | 0.231 | 0.210 | 0.191 | 0.211 | 0.295 |
+| No limit, 9,000-byte veth MTU | 0.241 | 0.174 | 0.218 | 0.201 | 0.314 |
+| 100 Mbit/s, 40 ms RTT | 40.3 | 40.3 | 40.3 | 40.3 | 40.4 |
+| 100 Mbit/s, 40 ms RTT, 1% loss | 40.4 | 40.6 | 40.3 | 40.3 | 40.5 |
+| 100 Mbit/s, 40 ms RTT, 5% loss | 40.4 | 40.4 | 40.3 | 40.2 | 120 |
+| 100 Mbit/s, 40 ms RTT, 10% loss | 40.4 | 40.3 | 40.4 | 40.2 | 40.5 |
+| 0–10 ms jitter each way | 6.69 | 12.8 | 14.5 | 9.44 | 10.7 |
+| 1 Mbit/s, 100 ms RTT, 2% loss | 103 | 103 | 103 | 102 | 461 |
+| First path, 100 Mbit/s, 10 ms RTT | 10.4 | 10.3 | 10.2 | 10.4 | 10.4 |
+
+#### CPU seconds per GB at the sender / receiver / both ends
+
+| Profile | Kin TUN | wireguard-go | Nebula | Yggdrasil |
+|---|---:|---:|---:|---:|
+| 1 Gbit/s, 0.25 ms RTT | 1.44 / 1.28 / 2.73 | 1.96 / 2.27 / 4.22 | 4.18 / 5.01 / 9.19 | 2.27 / 2.21 / 4.49 |
+| No link limit | 1.88 / 1.48 / 3.36 | 1.89 / 2.11 / 4.00 | 4.40 / 4.25 / 8.66 | 2.23 / 2.22 / 4.45 |
+| No limit, 9,000-byte veth MTU | 1.85 / 1.46 / 3.31 | 1.90 / 2.12 / 4.02 | 4.46 / 4.29 / 8.75 | 2.23 / 2.22 / 4.45 |
+| 100 Mbit/s, 40 ms RTT | 19.7 / 20.6 / 40.3 | 3.87 / 4.18 / 8.05 | 5.08 / 6.71 / 11.8 | 2.60 / 2.65 / 5.25 |
+| 100 Mbit/s, 40 ms RTT, 1% loss | 19.8 / 18.8 / 38.7 | 18.9 / 18.3 / 37.2 | 12.9 / 14.4 / 27.3 | 4.46 / 4.87 / 9.33 |
+| 100 Mbit/s, 40 ms RTT, 5% loss | 24.4 / 22.9 / 47.2 | 26.2 / 26.9 / 53.1 | 28.1 / 32.0 / 60.0 | 7.92 / 10.2 / 18.0 |
+| 100 Mbit/s, 40 ms RTT, 10% loss | 40.2 / 38.6 / 78.8 | 31.9 / 33.1 / 65.0 | 47.2 / 46.2 / 95.4 | 12.0 / 18.2 / 30.2 |
+| 0–10 ms jitter each way | 6.02 / 6.48 / 12.5 | 2.19 / 2.41 / 4.60 | 7.38 / 8.55 / 15.9 | 4.95 / 7.45 / 12.4 |
+| 1 Mbit/s, 100 ms RTT, 2% loss | 46.6 / 46.9 / 93.4 | 33.6 / 35.7 / 69.4 | 39.8 / 44.3 / 84.1 | 14.4 / 16.5 / 31.0 |
+| First path, 100 Mbit/s, 10 ms RTT | 7.42 / 8.68 / 16.1 | 4.07 / 4.40 / 8.47 | 5.03 / 6.74 / 11.8 | 2.64 / 2.67 / 5.32 |
+
+<!-- overlays end -->
+
+What the tunnel tables show:
+
+- On links with a rate limit, every tunnel reaches about the same throughput, except Kin TUN on the clean
+  100 Mbit/s links. TCP through `kin tun` takes 20 to 30 seconds to reach the link rate there: the three
+  10-second runs on the 40 ms link reached 0.73, 2.6 and 9.4 MB/s, where the other tunnels were at
+  11 MB/s from the first run. Kin's session has congestion control of its own, and the inner TCP and it
+  converge slowly ([#166](https://github.com/vboucher07/kin/issues/166)).
+- With no link limit, Kin TUN moves 210 MB/s, against 630 for kernel WireGuard and 1150 for
+  wireguard-go, which batches packets through the TUN device's offloads. Kin TUN uses the least CPU per GB
+  of the userspace tunnels there (3.3 s/GB, against 4.0 for wireguard-go).
+- On lossy links, throughput is set by the TCP inside the tunnel and is low for all of them. Yggdrasil
+  does best because it carries the tunnel over TCP, which recovers losses on the link before the inner TCP
+  sees them.
+- The CPU time per GB on the slow profiles is high for every tunnel because little data is moved; it is
+  mostly the cost of keeping the tunnel running.
+
 ### Reproducing
 
 On Linux, as root (for namespaces, `veth` and `tc netem`):
@@ -73,6 +151,11 @@ sudo tools/netcmp/bench.sh run kin 100000000   # file transfer; or kin-mem (tran
 sudo tools/netcmp/bench.sh profile lan
 sudo tools/netcmp/bench.sh cpu 5
 
+# Optional overlays require the binaries listed in tools/netcmp/README.md.
+for proto in kin-tun wg-tcp wg-go nebula yggdrasil; do
+    sudo tools/netcmp/bench.sh overlay "$proto" lan 10 3
+done
+
 # two Kin builds in alternating runs, optionally with other protocols
 sudo tools/netcmp/compare.sh wan5 10000000 6 /path/to/kin-a /path/to/kin-b quic-bbr tls-aes
 ```
@@ -88,8 +171,14 @@ TLS and QUIC have years of deployment, several independent implementations, form
 one implementation and no audit.
 
 **WireGuard** is a point-to-point tunnel between peers configured by hand. It uses the same Noise IK pattern as
-Kin. It has no relaying, routing or discovery; Kin has all three. WireGuard runs in the kernel and has been
-audited and formally analyzed.
+Kin. It has no relaying, routing or discovery; Kin has all three. The Linux kernel and wireguard-go provide two implementations.
+The WireGuard protocol has been audited and formally analyzed.
+
+**Yggdrasil** carries IPv6 over a mesh with addresses derived from public keys.
+Here the peers have one direct TCP link, so the application runs TCP inside TCP.
+
+**Nebula** uses a certificate authority to assign overlay addresses. The receiver acts as
+the lighthouse and the two hosts exchange packets directly over UDP.
 
 **Reticulum** has the same goals as Kin (addresses from keys, any medium, no infrastructure), and Kin started from
 its ideas. The protocols are not compatible. The differences: Kin uses a Noise IK handshake with forward secrecy

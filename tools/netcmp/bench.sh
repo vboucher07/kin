@@ -9,6 +9,8 @@
 #                                                   | mp (two 100 Mbit/s links, kin on both)
 #                                                   | mp1 (the same links, kin on the first)
 #                                                   | jumbo (local with a 9 000-byte veth MTU; kin mtu=8900)
+#   bench.sh overlay <proto> <profile> [seconds] [runs]  iperf3 through yggdrasil, nebula, wg-go,
+#                                                         wg-tcp (kernel) or kin-tun
 #   bench.sh run <proto> <bytes>                    one client run; prints one result line
 #                                                   (VERBOSE=1: also kin's loss and retransmissions)
 #   bench.sh cpu [runs] [proto...]                  CPU s/GB at the current profile (1 GB less 1 B,
@@ -21,6 +23,7 @@
 #   bench.sh teardown
 #
 # proto: kin kin-mem tcp tls-aes tls-chacha quic-aes quic-chacha quic-bbr wg-tcp reticulum
+# run/cpu also accept kin-tun, wg-go, nebula and yggdrasil after setup and profile.
 # (quic-bbr: quinn's BBR on the sender; the host kernel has no tcp_bbr module for TCP)
 set -euo pipefail
 W=/root/cmp
@@ -57,7 +60,37 @@ kin_listen() {
     sleep 1.5
 }
 
+link_profile() {
+    local p="$1"
+    paths=1; args2=""; mtu=1500
+    case "$p" in
+        local) args=""; rate=40G ;;
+        jumbo) args=""; rate=40G; mtu=9000 ;;
+        lan) args="delay 125us rate 1gbit limit 10000"; rate=1G ;;
+        wan) args="delay 20ms rate 100mbit limit 10000"; rate=100M ;;
+        wan1) args="delay 20ms loss 1% rate 100mbit limit 10000"; rate=100M ;;
+        wan5) args="delay 20ms loss 5% rate 100mbit limit 10000"; rate=100M ;;
+        wan10) args="delay 20ms loss 10% rate 100mbit limit 10000"; rate=100M ;;
+        jitter) args="delay 5ms 5ms limit 100000"; rate=1G ;;
+        radio) args="delay 50ms loss 2% rate 1mbit limit 200"; rate=1M ;;
+        mp|mp1) args="delay 5ms rate 100mbit limit 10000"; args2="delay 10ms rate 100mbit limit 10000"
+            rate=100M; if [ "$p" = mp ]; then paths=2; fi ;;
+        *) echo "unknown profile $p"; exit 1 ;;
+    esac
+}
+
+# No changes to nsA/nsB: the other WireGuard implementation needs the same
+# endpoints. Keep profile selection local, including when called by compare.sh.
+overlay() (
+    link_profile "$2"
+    exec python3 "$(dirname "$0")/overlay.py" "$1" "$2" "$3" "$4" \
+        "$mtu" "$rate" "$args" "$R" "$W" "${@:5}"
+)
+
 case "$1" in
+overlay)
+    overlay "$2" "$3" "${4:-10}" "${5:-3}"
+    ;;
 setup)
     kin="$2"; netcmp="$3"
     "$0" teardown >/dev/null 2>&1 || true
@@ -88,6 +121,7 @@ setup)
     $B $W/netcmp server --proto quic --cipher chacha --listen 0.0.0.0:5005 >/dev/null 2>&1 &
     $W/kin --identity $W/b.id id new >/dev/null 2>&1 || true
     $W/kin --identity $W/a.id id new >/dev/null 2>&1 || true
+    echo local > $W/profile
     echo 40G > $W/rate
     kin_listen
     # Reticulum: a receiver on a UDP interface in nsB.
@@ -106,21 +140,7 @@ profile)
     tc -n nsB qdisc del dev vB root 2>/dev/null || true
     tc -n nsA qdisc del dev vA2 root 2>/dev/null || true
     tc -n nsB qdisc del dev vB2 root 2>/dev/null || true
-    paths=1; args2=""; mtu=1500
-    case "$p" in
-        local) args=""; rate=40G ;;
-        jumbo) args=""; rate=40G; mtu=9000 ;;
-        lan) args="delay 125us rate 1gbit limit 10000"; rate=1G ;;
-        wan) args="delay 20ms rate 100mbit limit 10000"; rate=100M ;;
-        wan1) args="delay 20ms loss 1% rate 100mbit limit 10000"; rate=100M ;;
-        wan5) args="delay 20ms loss 5% rate 100mbit limit 10000"; rate=100M ;;
-        wan10) args="delay 20ms loss 10% rate 100mbit limit 10000"; rate=100M ;;
-        jitter) args="delay 5ms 5ms limit 100000"; rate=1G ;;
-        radio) args="delay 50ms loss 2% rate 1mbit limit 200"; rate=1M ;;
-        mp|mp1) args="delay 5ms rate 100mbit limit 10000"; args2="delay 10ms rate 100mbit limit 10000"
-            rate=100M; [ "$p" = mp ] && paths=2 ;;
-        *) echo "unknown profile $p"; exit 1 ;;
-    esac
+    link_profile "$p"
     echo $rate > $W/rate
     echo $paths > $W/paths
     $A ip link set vA mtu $mtu; $B ip link set vB mtu $mtu
@@ -135,11 +155,14 @@ profile)
         tc -n nsA qdisc add dev vA2 root netem $args2
         tc -n nsB qdisc add dev vB2 root netem $args2
     fi
+    echo "$p" > $W/profile
     echo "profile $p: ${args:-none}${args2:+ | second link: $args2}"
     ;;
 run)
     proto="$2"; bytes="$3"
     case "$proto" in
+        kin-tun|wg-go|nebula|yggdrasil)
+            overlay "$proto" "$(cat "$W/profile")" 10 1 --bytes "$bytes" ;;
         tcp) $A $W/netcmp client --proto tcp --to 10.9.0.2:5001 --pings ${PINGS:-50} --ping-gap-ms 200 --bytes "$bytes" ;;
         tls-aes) $A $W/netcmp client --proto tls --to 10.9.0.2:5002 --pings ${PINGS:-50} --ping-gap-ms 200 --bytes "$bytes" ;;
         tls-chacha) $A $W/netcmp client --proto tls --cipher chacha --to 10.9.0.2:5003 --pings ${PINGS:-50} --ping-gap-ms 200 --bytes "$bytes" ;;
@@ -216,9 +239,11 @@ cpu)
         set -- kin-mem kin
     fi
     hz=$(getconf CLK_TCK)
-    # Pre-create the file-transfer blobs so /dev/urandom generation is never timed.
-    [ -f /dev/shm/cmp-blob-1000000000 ] || head -c 1000000000 /dev/urandom > /dev/shm/cmp-blob-1000000000
-    [ -f /dev/shm/cmp-blob-1 ] || head -c 1 /dev/urandom > /dev/shm/cmp-blob-1
+    # Only the file-transfer mode needs the blobs, outside the timed window.
+    if [[ " $* " == *" kin "* ]]; then
+        [ -f /dev/shm/cmp-blob-1000000000 ] || head -c 1000000000 /dev/urandom > /dev/shm/cmp-blob-1000000000
+        [ -f /dev/shm/cmp-blob-1 ] || head -c 1 /dev/urandom > /dev/shm/cmp-blob-1
+    fi
     proto_port() {
         case "$1" in
             kin) echo 4243 ;; kin-mem) echo 4245 ;; tcp|wg-tcp) echo 5001 ;;
@@ -236,6 +261,11 @@ cpu)
     }
     measure_mode() {
         local proto="$1" port label pid s0 out big small cs=() rs=() ts=()
+        case "$proto" in
+            kin-tun|wg-go|nebula|yggdrasil)
+                overlay "$proto" "$(cat "$W/profile")" 10 "$runs" --cpu
+                return ;;
+        esac
         port=$(proto_port "$proto")
         label=$(proto_label "$proto")
         pid=$(server_pid "$port")
