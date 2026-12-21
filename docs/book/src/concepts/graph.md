@@ -291,6 +291,19 @@ move to another network, or replace a board, without the tool needing to know wh
 The robot's internal links (CAN, RS-485, serial) are best set up as an [area](areas-and-scale.md) whose
 boundary is the main computer. Announces from the joint boards then stay inside the robot.
 
+## Microcontrollers
+
+`kin_net::graph::mcu::McuGraph` is a graph node for firmware: no heap, fixed tables sized at compile time,
+and a catalog built into the image. The firmware passes it every event of its node, calls `publish` with
+each new value, and answers service calls from a function. A board's topics then look the same to
+`GraphClient`, `kin topic` and other nodes as any PC's. It doesn't do sealed topics, history or actions
+yet; [graph.md §15](../spec/graph.md#15-microcontrollers) lists what it supports and what it costs.
+
+The ESP32-C6 firmware runs one, with the chip's temperature as a topic and its clock as `kin/time`. Over
+the board's USB serial link, at 20 values a second, values arrive about 1.1–1.3 ms (median) after the
+board stamps them. That's measured against the board's own clock with `SiteClock`, whose error bound was
+1.7–2 ms in those runs, so the figure is approximate.
+
 ## Not implemented yet
 
 Capability tokens on subscriptions and calls (#46), the local path on systems other than Linux, and coarse

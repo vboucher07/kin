@@ -6,8 +6,12 @@
 //!   frames `\0text\0`, which the PC shows and doesn't count as bad frames.
 //! - **Wi-Fi** (when the config names a network): a Kin UDP interface on the LAN, found by the
 //!   PC's LAN discovery (wifi.rs, the same as the Heltec node's).
-//! - One destination, `kin.node`: answers `rtr ping`, prints `rtr msg`, and answers `rtr fw info`
+//! - Destination `kin.node`: answers `rtr ping`, prints `rtr msg`, and answers `rtr fw info`
 //!   with a status text. It relays between its interfaces (4-byte link IDs, as on every relay).
+//! - Destination `kin.graph` (`kin_net::graph::mcu`, graph.md §15): topic `board/temperature`
+//!   (the chip's sensor, `board.Temperature`, latest only, 20 a second) and the `kin/time`
+//!   service, the board's clock, so a PC can measure how old each value is when it arrives
+//!   (`graph_latency` example in kin-std). `kin topic echo <kin.graph address>/board/temperature`.
 //! - Identity: a random seed made on first boot from the true RNG, kept at [`IDENTITY`] (outside
 //!   the app partition, so reflashing keeps the address). Config (name, Wi-Fi): the same blob as
 //!   the Heltec's (`rtr fw config`), written at [`CONFIG`] by `flash.sh … config FILE`.
@@ -39,6 +43,9 @@ use esp_hal::usb::usb_serial_jtag::{UsbSerialJtag, UsbSerialJtagTx};
 use esp_hal::Async;
 use esp_storage::FlashStorage;
 use kin_net::fw::{self, proto};
+use kin_net::graph::catalog::{self, CatalogWriter, Delivery, Reliability, Service, Topic};
+use kin_net::graph::mcu::McuGraph;
+use kin_net::graph::time as site_time;
 use kin_net::identity::Identity;
 use kin_net::node::{
     Dest, Event, IfaceParams, InlineFactory, Node, NodeConfig, NodeSlot, Relayed, Transmit,
@@ -59,9 +66,20 @@ const USB_IFACE: u8 = 0;
 const WIFI_IFACE: u8 = 1;
 /// What USB full-speed CDC delivers through the USB-Serial-JTAG block, roughly.
 const USB_BPS: u64 = 4_000_000;
-/// 4 sessions, 2 streams x 1 KiB, 16 packets in flight, 1 destination, 8 heard announces.
-type McuNode = Node<InlineFactory<1024, 2, 16, 8>, DevRng, 1, 4, 1, 8>;
-type McuNodeSlot = NodeSlot<InlineFactory<1024, 2, 16, 8>, DevRng, 1, 4, 1, 8>;
+/// 4 sessions, 4 streams x 1 KiB, 16 packets in flight, 2 destinations, 8 heard announces.
+/// A graph session uses 2 streams for the peer (control, one call) and 2 for values.
+type McuNode = Node<InlineFactory<1024, 4, 16, 8>, DevRng, 1, 4, 2, 8>;
+type McuNodeSlot = NodeSlot<InlineFactory<1024, 4, 16, 8>, DevRng, 1, 4, 2, 8>;
+/// 1 topic, 4 subscriptions, 4 control streams, 1 call at a time, 512-byte buffers.
+type Graph = McuGraph<'static, 1, 4, 4, 1, 512>;
+/// `board.Temperature` (`celsius: f32`): its canonical schema and type hash (`kin types check`).
+const TEMPERATURE_SCHEMA: &str = "type board.Temperature\n  celsius: f32\n";
+const TEMPERATURE_TYPE: [u8; 16] = [
+    0x3e, 0xdf, 0xba, 0x79, 0x95, 0x87, 0xa5, 0xdc, 0x19, 0x6c, 0x99, 0x7f, 0xe3, 0xa3, 0x06, 0x4a,
+];
+const TEMPERATURE_TOPIC: u64 = 0;
+const TIME_SERVICE: u64 = 1;
+const SAMPLE_EVERY: Duration = Duration::from_millis(50);
 const MAX_PACKET: usize = 512;
 const MAX_FRAME: usize = serial::max_frame_len(MAX_PACKET);
 const ANNOUNCE_EVERY: Duration = Duration::from_secs(30);
@@ -238,6 +256,47 @@ fn make_node(seed: &[u8; 32], cfg: NodeConfig) -> &'static mut McuNode {
 }
 
 static CONFIG_BUF: StaticCell<[u8; fw::config::MAX_LEN]> = StaticCell::new();
+static GRAPH: StaticCell<Graph> = StaticCell::new();
+static CATALOG: StaticCell<[u8; 256]> = StaticCell::new();
+
+/// The board's clock, in nanoseconds since it started: the stamps of its values and what
+/// `kin/time` answers.
+fn board_ns() -> i64 {
+    Now::now().as_micros() as i64 * 1000
+}
+
+/// The `kin.graph` catalog: fixed, written once at start.
+fn build_catalog() -> &'static [u8] {
+    let buf = CATALOG.init([0; 256]);
+    let n = {
+        let mut w = CatalogWriter::new(&mut buf[..]);
+        w.topic(&Topic {
+            name: "board/temperature",
+            topic_id: TEMPERATURE_TOPIC,
+            type_hash: TEMPERATURE_TYPE,
+            offer: Delivery {
+                reliability: Some(Reliability::Latest),
+                rate: Some(20),
+                ..Delivery::default()
+            },
+            seal: 0,
+        })
+        .and_then(|w| {
+            w.service(&Service {
+                name: site_time::SERVICE_NAME,
+                service_id: TIME_SERVICE,
+                request_type: site_time::REQUEST_TYPE,
+                reply_type: site_time::REPLY_TYPE,
+            })
+        })
+        .and_then(|w| w.schema(TEMPERATURE_SCHEMA))
+        .and_then(|w| w.schema(site_time::SCHEMA))
+        .expect("catalog fits");
+        w.finish().expect("catalog fits").len()
+    };
+    let buf: &'static [u8] = buf;
+    &buf[..n]
+}
 
 #[esp_rtos::main]
 async fn main(spawner: Spawner) {
@@ -302,6 +361,9 @@ async fn main(spawner: Spawner) {
     ncfg.link_id_len = 4;
     ncfg.relay = true;
     ncfg.relay_sessions = true;
+    // Graph sessions: the peer opens the control stream and one call; the rest carry values.
+    ncfg.transport.max_streams_bidi = Some(2);
+    ncfg.transport.max_streams_uni = Some(0);
     let node = make_node(&seed, ncfg);
     let stack_after_node = stack::untouched();
     {
@@ -323,8 +385,13 @@ async fn main(spawner: Spawner) {
     }
     let dest = node.add_destination("kin.node").unwrap();
     let addr = node.destination_address(dest).unwrap();
+    let gdest = node.add_destination(catalog::SERVICE_NAME).unwrap();
+    let graph = GRAPH.init(Graph::new(build_catalog(), node.destination_address(gdest).unwrap()).unwrap());
+    let gapp = graph.app_data();
+    let tsens = esp_hal::tsens::TemperatureSensor::new(p.TSENS, esp_hal::tsens::Config::default()).ok();
 
     log!("{name}: kin.node {} mac {} reset {reset_reason:?}", Hex(&addr.0), Hex(mac));
+    log!("kin.graph {}", Hex(&node.destination_address(gdest).unwrap().0));
     if let Some(p) = last_panic {
         log!("last run panicked: {p}");
     }
@@ -344,6 +411,7 @@ async fn main(spawner: Spawner) {
     let mut dbuf = [0u8; 64];
     let start = Now::now();
     let mut next_announce = start;
+    let mut next_sample = start;
     let mut wifi_ip: Option<[u8; 4]> = None;
     let mut stats = Stats::default();
 
@@ -354,7 +422,18 @@ async fn main(spawner: Spawner) {
         let t = Now::now();
         if t >= next_announce {
             let _ = node.announce(now(), dest, name.as_bytes());
+            let _ = node.announce(now(), gdest, &gapp);
             next_announce = t + ANNOUNCE_EVERY + Duration::from_millis(u64::from(HwRng::new().random() % 5000));
+        }
+
+        // The temperature, when someone listens.
+        if t >= next_sample {
+            if let Some(ts) = tsens.as_ref().filter(|_| graph.subscribers(TEMPERATURE_TOPIC) > 0) {
+                let stamp = board_ns();
+                let c = ts.get_temperature().to_celsius();
+                graph.publish(node, now(), TEMPERATURE_TOPIC, stamp, &c.to_le_bytes());
+            }
+            next_sample = t + SAMPLE_EVERY;
         }
 
         while let Some(tx) = node.poll_transmit(now(), &mut pkt) {
@@ -378,6 +457,15 @@ async fn main(spawner: Spawner) {
         }
 
         while let Some(e) = node.poll_event() {
+            // kin/time: the board's clock; it has no other, so its error is 0.
+            graph.handle(node, &e, &mut |id, _req, reply| match id {
+                TIME_SERVICE => {
+                    let r = site_time::reply(board_ns(), 0);
+                    reply[..r.len()].copy_from_slice(&r);
+                    Ok(r.len())
+                }
+                _ => Err(kin_net::graph::service::status::UNKNOWN),
+            });
             match e {
                 Event::SessionUp(id) => {
                     if let Some(i) = node.session_info(id).filter(|i| !i.initiator) {
@@ -464,6 +552,7 @@ async fn main(spawner: Spawner) {
             .poll_timeout()
             .map_or(next_announce, |t| Now::from_micros(t.0))
             .min(next_announce)
+            .min(next_sample)
             .min(Now::now() + WAKE_EVERY);
         let wifi_rx = async {
             match wifi.as_ref() {

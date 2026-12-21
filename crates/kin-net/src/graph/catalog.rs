@@ -474,6 +474,34 @@ impl<'a> Catalog<'a> {
     }
 }
 
+/// What a node grants a subscriber asking for `request` of a topic offering `offer` (§7.1), or
+/// `None` if it can't (an "every value" request of a "latest only" topic).
+pub fn grant(offer: &Delivery, request: &Delivery) -> Option<Delivery> {
+    let offered = offer.reliability.unwrap_or(Reliability::Every);
+    let reliability = match (request.reliability, offered) {
+        (Some(Reliability::Every), Reliability::Latest) => return None,
+        (Some(r), _) => r,
+        (None, r) => r,
+    };
+    let rate = match (request.rate, offer.rate) {
+        (Some(q), Some(o)) if q > 0 => Some(q.min(o)),
+        (q, o) => o.or(q),
+    };
+    let history = match (request.history, offer.history) {
+        (Some(q), Some(o)) => Some(q.min(o)),
+        _ => None,
+    };
+    Some(Delivery {
+        reliability: Some(reliability),
+        deadline_ms: request.deadline_ms.or(offer.deadline_ms),
+        urgency: request.urgency.or(offer.urgency),
+        rate,
+        min_path_rate: request.min_path_rate,
+        history,
+        lifespan_ms: offer.lifespan_ms,
+    })
+}
+
 /// `BLAKE2s("kin/catalog/1" ‖ bytes)[..16]`.
 pub fn hash(bytes: &[u8]) -> [u8; 16] {
     let mut h = kin_crypto::blake2s::Blake2s::new(32);

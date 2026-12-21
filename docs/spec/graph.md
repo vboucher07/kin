@@ -642,6 +642,36 @@ A microcontroller graph node implements:
 It doesn't implement repeaters, history beyond one value, the local path or `seal` 2 signatures at high
 rates. Each implementation step states its flash and RAM cost in its PR, as #46 and #47 require.
 
+### 15.1 `kin_net::graph::mcu`
+
+`McuGraph` is the first step: a graph node in the `no_std` crate, with no heap, run from the firmware's
+event loop. Its sizes are type parameters: topics, subscriptions, control streams, calls in progress, and
+the buffer for one control message or call.
+
+| Part | Implemented |
+|---|---|
+| Control stream | `CATALOG_GET`; `LOCAL_GET`, answered without a path; `SUBSCRIBE`; `UNSUBSCRIBE` |
+| Subscriptions | unsealed topics, `VALUES` mode, no `from_seq`; refused with `DELIVERY` when the request can't be granted and `TOO_MANY` when the table is full |
+| Delivery | rate (values closer than the granted rate are skipped), deadline and urgency; "latest only" through the transport's supersede key (the topic ID) |
+| "Every value" | a subscriber whose value can't be sent is dropped with `REFUSED` `BEHIND` |
+| Services | one bidirectional stream per call; the request is read to its FIN, then the firmware's handler writes the reply |
+| Not yet | sealed topics and broadcast, history, the session to a repeater, actions, `from_seq` |
+
+The node lets peers open `1 + CALLS` bidirectional streams and no unidirectional ones: the control stream,
+and one stream per call in progress. The rest of each session's stream slots carry its values. With the
+transport's default split (a quarter of the slots for the peer's bidirectional streams), a node with 4
+slots per session would have no room for a call.
+
+Cost on an ESP32-C6 (RISC-V, `opt-level = "s"`, LTO), against the same firmware without it, for one
+topic, 4 subscriptions, 4 control streams, one call at a time and 512-byte buffers, plus the `kin/time`
+service:
+
+| | Added |
+|---|---|
+| Flash (code and constants) | 23.9 KB |
+| `McuGraph` state | 5.6 KB of RAM |
+| Node, for the second destination and 4 instead of 2 stream slots per session | 21.4 KB of RAM |
+
 ## 16. Open questions
 
 - **Topic key renewal:** how often a new epoch is needed when subscribers come and go on a busy topic.

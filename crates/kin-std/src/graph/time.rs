@@ -82,7 +82,8 @@ impl SiteClock {
         timeout: Duration,
     ) -> io::Result<SiteClock> {
         let local = Local::new();
-        let est = measure(ep, source, &local, timeout)?;
+        let mut session = None;
+        let est = measure(ep, source, &local, timeout, &mut session)?;
         let inner = Arc::new(Inner {
             local,
             source: *source,
@@ -91,7 +92,7 @@ impl SiteClock {
             stop: (Mutex::new(false), Condvar::new()),
         });
         let (ep, weak) = (ep.clone(), Arc::downgrade(&inner));
-        std::thread::spawn(move || refresh(&ep, &weak, timeout));
+        std::thread::spawn(move || refresh(&ep, &weak, timeout, session));
         Ok(SiteClock {
             _stop: Arc::new(StopOnDrop(Arc::downgrade(&inner))),
             inner,
@@ -116,7 +117,12 @@ impl SiteClock {
 }
 
 /// Re-estimates before the error passes the budget, until the clock is dropped.
-fn refresh(ep: &Endpoint, weak: &Weak<Inner>, timeout: Duration) {
+fn refresh(
+    ep: &Endpoint,
+    weak: &Weak<Inner>,
+    timeout: Duration,
+    mut session: Option<(GraphClient, u64)>,
+) {
     loop {
         let Some(i) = weak.upgrade() else {
             return;
@@ -145,7 +151,7 @@ fn refresh(ep: &Endpoint, weak: &Weak<Inner>, timeout: Duration) {
             return;
         }
         // Keep the better of the old estimate (aged) and a new one.
-        if let Ok(new) = measure(ep, &i.source, &i.local, timeout) {
+        if let Ok(new) = measure(ep, &i.source, &i.local, timeout, &mut session) {
             let mut e = lock(&i.estimate);
             if new.error_ns <= e.error_after(i.local.now()) {
                 *e = new;
@@ -154,21 +160,41 @@ fn refresh(ep: &Endpoint, weak: &Weak<Inner>, timeout: Duration) {
     }
 }
 
-/// One estimate: [`SAMPLES`] calls to the source's `kin/time` service.
+/// One estimate: [`SAMPLES`] calls to the source's `kin/time` service, in `session` (the
+/// session and the service's ID, kept between estimates; opened again if it failed).
 fn measure(
     ep: &Endpoint,
     source: &Address,
     local: &Local,
     timeout: Duration,
+    session: &mut Option<(GraphClient, u64)>,
 ) -> io::Result<Estimate> {
     let deadline = Instant::now() + timeout;
     let left = || deadline.saturating_duration_since(Instant::now());
-    let c = GraphClient::connect_network(ep, source, timeout)?;
-    let mut c = c;
-    let cat = c.catalog(left())?;
-    let id = time_service(&cat)?.ok_or_else(|| {
-        io::Error::new(io::ErrorKind::NotFound, "the node has no kin/time service")
-    })?;
+    if session.is_none() {
+        let mut c = GraphClient::connect_network(ep, source, timeout)?;
+        let cat = c.catalog(left())?;
+        let id = time_service(&cat)?.ok_or_else(|| {
+            io::Error::new(io::ErrorKind::NotFound, "the node has no kin/time service")
+        })?;
+        *session = Some((c, id));
+    }
+    let r = calls(session, local, &left);
+    if r.is_err() {
+        *session = None;
+    }
+    r
+}
+
+fn calls(
+    session: &mut Option<(GraphClient, u64)>,
+    local: &Local,
+    left: &dyn Fn() -> Duration,
+) -> io::Result<Estimate> {
+    let Some((c, id)) = session.as_mut() else {
+        return Err(io::ErrorKind::NotConnected.into());
+    };
+    let id = *id;
     let mut samples = Vec::with_capacity(SAMPLES);
     for _ in 0..SAMPLES {
         let sent_ns = local.now();

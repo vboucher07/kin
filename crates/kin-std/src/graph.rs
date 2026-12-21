@@ -20,6 +20,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use kin_crypto::ed25519::SigningKey;
+pub use kin_net::graph::catalog::grant;
 use kin_net::graph::catalog::{self, Catalog, Delivery, Entry, Reliability};
 use kin_net::graph::codec::{self, Message as TypedMessage};
 use kin_net::graph::control::{self, Control, ValueHead, mode, reason};
@@ -652,34 +653,6 @@ fn local_payload<'a>(
     Some(LocalPayload::Buf {
         id,
         len: value.len(),
-    })
-}
-
-/// What a node grants a subscriber asking for `request` of a topic offering `offer` (§7.1), or
-/// `None` if it can't (an "every value" request of a "latest only" topic).
-pub fn grant(offer: &Delivery, request: &Delivery) -> Option<Delivery> {
-    let offered = offer.reliability.unwrap_or(Reliability::Every);
-    let reliability = match (request.reliability, offered) {
-        (Some(Reliability::Every), Reliability::Latest) => return None,
-        (Some(r), _) => r,
-        (None, r) => r,
-    };
-    let rate = match (request.rate, offer.rate) {
-        (Some(q), Some(o)) if q > 0 => Some(q.min(o)),
-        (q, o) => o.or(q),
-    };
-    let history = match (request.history, offer.history) {
-        (Some(q), Some(o)) => Some(q.min(o)),
-        _ => None,
-    };
-    Some(Delivery {
-        reliability: Some(reliability),
-        deadline_ms: request.deadline_ms.or(offer.deadline_ms),
-        urgency: request.urgency.or(offer.urgency),
-        rate,
-        min_path_rate: request.min_path_rate,
-        history,
-        lifespan_ms: offer.lifespan_ms,
     })
 }
 
