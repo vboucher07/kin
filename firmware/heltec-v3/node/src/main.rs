@@ -447,6 +447,12 @@ async fn main(spawner: Spawner) {
     let ble_on = cfg!(feature = "link-ble") && ble::task(p.BT, name).map(|t| spawner.spawn(t)).is_ok();
 
     let mut ncfg = NodeConfig::new();
+    // The identity survives a reboot, so its announces must outnumber the previous boot.
+    if let Some(epoch) = hv3_common::counter::reserve(&mut boot::FlashPort(&mut flash)) {
+        ncfg.announce_epoch = epoch;
+    } else {
+        log!("boot counter unavailable, routes may stay stale until expiry");
+    }
     ncfg.max_packet_size = MAX_PACKET;
     ncfg.link_id_len = 4;
     // An updater has one job: accept signed firmware/config updates. It does not relay traffic or

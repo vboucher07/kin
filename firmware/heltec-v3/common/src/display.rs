@@ -275,7 +275,7 @@ mod tests {
     fn numbers_and_lines() {
         assert_eq!(Num::dec(0).as_str(), "0");
         assert_eq!(Num::dec(4_294_967_295).as_str(), "4294967295");
-        assert_eq!(Num::hex(0xDEAD_beef).as_str(), "deadbeef");
+        assert_eq!(Num::hex(0xdead_beef).as_str(), "deadbeef");
         let mut l = Line::new();
         l.push("slot ").push("A").push(" v").push(Num::dec(12).as_str());
         assert_eq!(l.as_str(), "slot A v12");

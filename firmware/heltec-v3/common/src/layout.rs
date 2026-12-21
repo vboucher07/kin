@@ -11,7 +11,8 @@
 //! | 0x010000   | 1984 KiB | recovery image: the updater, always bootable |
 //! | 0x200000   | 2.5 MiB  | slot A |
 //! | 0x480000   | 2.5 MiB  | slot B |
-//! | 0x700000   | 1 MiB    | storage (logs, mailbox, files) |
+//! | 0x700000   | 1016 KiB | storage (logs, mailbox, files) |
+//! | 0x7FE000   | 8 KiB    | boot counter (end of storage partition) |
 
 pub const FLASH_SIZE: u32 = 8 * 1024 * 1024;
 pub const SECTOR: u32 = 4096;
@@ -26,7 +27,9 @@ pub const IDENTITY: u32 = 0xB000;
 pub const CONFIG: u32 = 0xC000;
 pub const CONFIG_SIZE: u32 = 0x4000;
 pub const STORAGE: u32 = 0x70_0000;
-pub const STORAGE_SIZE: u32 = 0x10_0000;
+pub const STORAGE_SIZE: u32 = 0x10_0000 - 2 * SECTOR;
+/// Last two storage sectors reserved for the announce boot counter.
+pub const COUNTER: u32 = STORAGE + STORAGE_SIZE;
 
 pub use kinboot_core::{Region, Slot};
 
@@ -44,6 +47,21 @@ pub const SLOTS: [Region; 3] = [
         size: 0x1F_0000,
     },
 ];
+
+/// This board's flash geometry for the portable bootloader core.
+pub struct Heltec;
+
+impl kinboot_core::Layout for Heltec {
+    const STATE: [u32; 2] = STATE;
+    const STATE_SECTOR_SIZE: u32 = SECTOR;
+    const SLOTS: [Region; 3] = SLOTS;
+    const FLASH_SIZE: u32 = FLASH_SIZE;
+}
+
+/// Region for a Heltec V3 slot.
+pub const fn region(slot: Slot) -> Region {
+    SLOTS[slot as usize]
+}
 
 #[cfg(test)]
 mod tests {
@@ -71,22 +89,7 @@ mod tests {
         for s in SLOTS {
             assert_eq!(s.offset % MMU_PAGE, 0);
         }
-        assert!(STORAGE + STORAGE_SIZE <= FLASH_SIZE);
+        const { assert!(COUNTER + 2 * SECTOR == FLASH_SIZE) };
         assert!(CONFIG + CONFIG_SIZE <= SLOTS[2].offset);
     }
-}
-
-/// This board's flash geometry for the portable bootloader core.
-pub struct Heltec;
-
-impl kinboot_core::Layout for Heltec {
-    const STATE: [u32; 2] = STATE;
-    const STATE_SECTOR_SIZE: u32 = SECTOR;
-    const SLOTS: [Region; 3] = SLOTS;
-    const FLASH_SIZE: u32 = FLASH_SIZE;
-}
-
-/// Region for a Heltec V3 slot.
-pub const fn region(slot: Slot) -> Region {
-    SLOTS[slot as usize]
 }
