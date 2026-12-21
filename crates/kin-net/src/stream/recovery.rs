@@ -35,6 +35,9 @@ pub(crate) struct Sent {
     pub(crate) ghost_gap: u32,
     /// Largest acknowledged in the ACK frame this packet carried, if any.
     pub(crate) ack_largest: Option<u64>,
+    /// With an ACK frame: how many late packets the receiver had recorded when writing it
+    /// (it reported them all), wrapping.
+    pub(crate) ack_late_seq: u32,
     pub(crate) chunks: [Chunk; MAX_CHUNKS],
     pub(crate) n_chunks: u8,
     /// Delivery-rate state when sent: [`Delivery::delivered`] then.
@@ -64,6 +67,7 @@ impl Sent {
             live: true,
             ghost_gap: 0,
             ack_largest: None,
+            ack_late_seq: 0,
             chunks: [Chunk {
                 stream: 0,
                 start: 0,

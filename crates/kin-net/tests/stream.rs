@@ -70,6 +70,8 @@ struct Link {
     busy_us: [u64; 2],
     seq: u64,
     delivered: u64,
+    /// Packets the link dropped (tail drop or random loss), indexed by sender.
+    dropped: [u64; 2],
     /// Queueing delay seen by packets entering the A→B queue (µs): sum, count, max.
     q_sum_us: u64,
     q_n: u64,
@@ -85,6 +87,7 @@ impl Link {
             busy_us: [0; 2],
             seq: 0,
             delivered: 0,
+            dropped: [0; 2],
             q_sum_us: 0,
             q_n: 0,
             q_max_us: 0,
@@ -96,6 +99,7 @@ impl Link {
         let start = self.busy_us[from].max(now_us);
         // Bytes queued ahead of this packet.
         if (start - now_us) * self.cfg.rate / 1000 > self.cfg.queue {
+            self.dropped[from] += 1;
             return; // tail drop
         }
         if from == 0 {
@@ -106,6 +110,7 @@ impl Link {
         let done = start + data.len() as u64 * 1000 / self.cfg.rate;
         self.busy_us[from] = done;
         if self.rng.chance(self.cfg.loss) {
+            self.dropped[from] += 1;
             return;
         }
         let copies = if self.rng.chance(self.cfg.dup) { 2 } else { 1 };
@@ -147,6 +152,8 @@ struct Outcome {
     a_retx: u64,
     a_ptos: u64,
     b_dropped: u64,
+    /// Packets from A the link dropped.
+    a_link_dropped: u64,
     /// Mean / max queueing delay at the bottleneck (A→B), µs.
     q_mean_us: u64,
     q_max_us: u64,
@@ -369,6 +376,7 @@ fn transfer_changing<B: Storage, const N: usize, const P: usize, const R: usize>
         a_retx: a.bytes_retransmitted,
         a_ptos: a.ptos,
         b_dropped: b.packets_dropped,
+        a_link_dropped: link.dropped[0],
         q_mean_us: link.q_sum_us / link.q_n.max(1),
         q_max_us: link.q_max_us,
         a_stats: a,
@@ -2049,12 +2057,60 @@ fn per_packet_jitter_spurious_losses_recognised() {
             &o,
         );
         let (lost, spurious) = (o.a_stats.packets_lost, o.a_stats.spurious_losses);
-        println!("  declared lost {lost}, recognised spurious {spurious}");
+        let dropped = o.a_link_dropped;
+        println!(
+            "  declared lost {lost}, recognised spurious {spurious}, dropped by the link {dropped}"
+        );
         assert!(
-            spurious * 10 >= lost * 9,
-            "seed {seed}: only {spurious} of {lost} spurious losses recognised"
+            (lost - spurious) * 10 <= dropped * 10 + lost,
+            "seed {seed}: {lost} declared lost, {spurious} recognised spurious, {dropped} dropped"
         );
     }
+}
+
+/// The tunnel's case: per-packet jitter at a gigabit with datagrams both ways, so each side's
+/// ACK frames ride on packets the other side acknowledges. A receiver that forgot the packet
+/// numbers below the largest in an acknowledged ACK frame never acknowledged a late packet
+/// that arrived after that frame was written, and the sender counted it as lost though it
+/// arrived: before, 230 declared lost here, 18 recognised as spurious, none dropped.
+#[test]
+fn per_packet_jitter_two_way_spurious_losses_recognised() {
+    let cfg = LinkCfg {
+        delay_ms: 0,
+        jitter_ms: 20,
+        rate: 125_000,
+        queue: 16 * MIB,
+        ..LAN100
+    };
+    let mut net = Net::new(std_pair(4 * MIB), cfg, 1);
+    let end = 2_000_000;
+    let mut next_b = 0;
+    let mut buf = [0u8; 2048];
+    let mut got = 0u64;
+    while net.now < end {
+        while net.ep[0].send_datagram(&[1u8; 1200]).is_ok() {}
+        if net.now >= next_b {
+            let _ = net.ep[1].send_datagram(&[2u8; 60]);
+            next_b = net.now + 500;
+        }
+        while net.ep[1].recv_datagram(&mut buf).is_some() {
+            got += 1;
+        }
+        while net.ep[0].recv_datagram(&mut buf).is_some() {}
+        net.io();
+        net.advance(end.min(next_b));
+    }
+    let st = net.ep[0].stats();
+    let (lost, spurious) = (st.packets_lost, st.spurious_losses);
+    let dropped = net.link.dropped[0];
+    println!(
+        "delivered {got}, declared lost {lost}, recognised spurious {spurious}, dropped by the link {dropped}"
+    );
+    assert!(got > 10_000, "{got}");
+    assert!(
+        (lost - spurious) * 10 <= dropped * 10 + lost,
+        "{lost} declared lost, {spurious} recognised spurious, {dropped} dropped"
+    );
 }
 
 /// Per-packet jitter far above the fastest round trip, at a gigabit (netem `delay 5ms 5ms`, the
