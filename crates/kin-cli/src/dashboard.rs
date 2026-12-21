@@ -43,7 +43,8 @@ pub struct NodeStatus {
 }
 
 /// Text safe inside a quoted `.rwt` string (no quotes or inline markup).
-fn plain(s: &str) -> String {
+/// Text safe inside a `.rwt` string: no quotes, markup or newlines, at most 200 characters.
+pub(crate) fn plain(s: &str) -> String {
     s.chars()
         .filter(|c| !matches!(c, '"' | '\\' | '*' | '_' | '`' | '~' | '[' | ']' | '\n'))
         .take(200)
@@ -161,7 +162,7 @@ fn answer(s: &Stream, r: &Response, body: &[u8]) -> io::Result<()> {
     s.finish()
 }
 
-fn handle(mut s: Stream, live: &Arc<Live<NodeStatus>>) -> io::Result<()> {
+fn handle<A: LiveApp>(mut s: Stream, live: &Arc<Live<A>>) -> io::Result<()> {
     let Some(req) = crate::serve_web::read_request(&mut s) else {
         return Ok(());
     };
@@ -197,7 +198,13 @@ fn handle(mut s: Stream, live: &Arc<Live<NodeStatus>>) -> io::Result<()> {
     }
 }
 
-fn serve_connection(c: Connection, live: Arc<Live<NodeStatus>>, open: bool, allow: Arc<AllowList>) {
+/// Serves one session's requests for `live`'s pages; with `open` false, only to `allow`.
+pub(crate) fn serve_connection<A: LiveApp>(
+    c: Connection,
+    live: Arc<Live<A>>,
+    open: bool,
+    allow: Arc<AllowList>,
+) {
     let key = c
         .info()
         .and_then(|i| i.peer_static.map(|k| (k, i.peer_pq.map(|q| q.0))));

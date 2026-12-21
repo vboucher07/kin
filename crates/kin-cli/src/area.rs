@@ -406,7 +406,7 @@ fn daemon_endpoint(o: &Opts) -> Result<kin_std::endpoint::Endpoint> {
     }
 }
 
-fn site_arg(s: &str) -> Result<[u8; 32]> {
+pub(crate) fn site_arg(s: &str) -> Result<[u8; 32]> {
     kin_apps::web::base32_decode::<32>(s.trim_end_matches('/'))
         .ok_or_else(|| format!("{s:?}: a site ID is 52 base32 characters (kin site new)"))
 }

@@ -210,6 +210,298 @@ impl Schema {
     }
 }
 
+impl Schema {
+    /// Reads a value of `name` written as text: the form [`Value`]'s `Display` writes
+    /// (`{x: 1.5, name: "j3", xs: [1, 2]}`). Fields may come in any order, and omitted ones are
+    /// zero (false, empty, or zeros for fixed arrays). Integers are accepted for float and
+    /// time fields, and a time may end in `ns`. Bounds are checked when encoding.
+    pub fn parse_text(&self, name: &str, text: &str) -> Result<Value, Mismatch> {
+        let t = self
+            .types
+            .get(name)
+            .ok_or_else(|| Mismatch(format!("unknown type {name}")))?;
+        let mut p = Text { s: text, i: 0 };
+        let v = self.text_struct(t, &mut p, 0)?;
+        p.ws();
+        if p.i != p.s.len() {
+            return Err(p.err("unexpected text after the value"));
+        }
+        Ok(v)
+    }
+
+    /// The zero value of `name`: what [`Self::parse_text`] uses for omitted fields.
+    pub fn zero(&self, name: &str) -> Result<Value, Mismatch> {
+        let t = self
+            .types
+            .get(name)
+            .ok_or_else(|| Mismatch(format!("unknown type {name}")))?;
+        self.zero_struct(t, 0)
+    }
+
+    fn zero_struct(&self, t: &TypeDef, depth: usize) -> Result<Value, Mismatch> {
+        if depth > MAX_TEXT_DEPTH {
+            return Err(Mismatch("types nested too deeply".into()));
+        }
+        let mut f = Vec::new();
+        for (n, ty) in t.fields() {
+            f.push((n.to_string(), self.zero_ty(ty, depth)?));
+        }
+        Ok(Value::Struct(f))
+    }
+
+    fn zero_ty(&self, ty: &Ty, depth: usize) -> Result<Value, Mismatch> {
+        Ok(match ty {
+            Ty::One(b) => self.zero_base(b, depth)?,
+            Ty::Array(b, n) => {
+                let z = self.zero_base(b, depth)?;
+                let n = usize::try_from(*n).unwrap_or(usize::MAX);
+                if n > MAX_TEXT_ARRAY {
+                    return Err(Mismatch(format!("{ty}: too large to write as text")));
+                }
+                Value::List(vec![z; n])
+            }
+            Ty::Seq(..) => Value::List(Vec::new()),
+        })
+    }
+
+    fn zero_base(&self, b: &Base, depth: usize) -> Result<Value, Mismatch> {
+        Ok(match b {
+            Base::Scalar(Scalar::Bool) => Value::Bool(false),
+            Base::Scalar(Scalar::F32) => Value::F32(0.0),
+            Base::Scalar(Scalar::F64) => Value::F64(0.0),
+            Base::Scalar(Scalar::Time) => Value::Time(0),
+            Base::Scalar(_) => Value::Int(0),
+            Base::Str(_) => Value::Str(String::new()),
+            Base::Bytes(_) => Value::Bytes(Vec::new()),
+            Base::Named(m) => {
+                let t = self
+                    .types
+                    .get(m)
+                    .ok_or_else(|| Mismatch(format!("unknown type {m}")))?;
+                self.zero_struct(t, depth + 1)?
+            }
+        })
+    }
+
+    fn text_struct(&self, t: &TypeDef, p: &mut Text<'_>, depth: usize) -> Result<Value, Mismatch> {
+        if depth > MAX_TEXT_DEPTH {
+            return Err(p.err("nested too deeply"));
+        }
+        let Value::Struct(mut fields) = self.zero_struct(t, depth)? else {
+            unreachable!()
+        };
+        p.expect('{')?;
+        let mut seen = Vec::new();
+        if !p.eat('}') {
+            loop {
+                let name = p.ident()?;
+                let Some(i) = fields.iter().position(|(n, _)| *n == name) else {
+                    return Err(p.err(&format!("{} has no field {name}", t.name)));
+                };
+                if seen.contains(&i) {
+                    return Err(p.err(&format!("field {name} given twice")));
+                }
+                seen.push(i);
+                p.expect(':')?;
+                let ty = t
+                    .fields()
+                    .nth(i)
+                    .map(|(_, ty)| ty.clone())
+                    .ok_or_else(|| p.err("field"))?;
+                fields[i].1 = self.text_ty(&ty, p, depth)?;
+                if p.eat('}') {
+                    break;
+                }
+                p.expect(',')?;
+                // A trailing comma.
+                if p.eat('}') {
+                    break;
+                }
+            }
+        }
+        Ok(Value::Struct(fields))
+    }
+
+    fn text_ty(&self, ty: &Ty, p: &mut Text<'_>, depth: usize) -> Result<Value, Mismatch> {
+        let b = match ty {
+            Ty::One(b) => return self.text_base(b, p, depth),
+            Ty::Array(b, _) | Ty::Seq(b, _) => b,
+        };
+        p.expect('[')?;
+        let mut l = Vec::new();
+        if !p.eat(']') {
+            loop {
+                if l.len() >= MAX_TEXT_ARRAY {
+                    return Err(p.err("list too long"));
+                }
+                l.push(self.text_base(b, p, depth)?);
+                if p.eat(']') {
+                    break;
+                }
+                p.expect(',')?;
+                if p.eat(']') {
+                    break;
+                }
+            }
+        }
+        Ok(Value::List(l))
+    }
+
+    fn text_base(&self, b: &Base, p: &mut Text<'_>, depth: usize) -> Result<Value, Mismatch> {
+        Ok(match b {
+            Base::Scalar(Scalar::Bool) => match p.word().as_str() {
+                "true" => Value::Bool(true),
+                "false" => Value::Bool(false),
+                _ => return Err(p.err("expected true or false")),
+            },
+            Base::Scalar(Scalar::F32) => Value::F32(p.number::<f32>()?),
+            Base::Scalar(Scalar::F64) => Value::F64(p.number::<f64>()?),
+            Base::Scalar(Scalar::Time) => {
+                let w = p.word();
+                let w = w.strip_suffix("ns").unwrap_or(&w);
+                Value::Time(w.parse().map_err(|_| p.err("expected a time in ns"))?)
+            }
+            Base::Scalar(_) => {
+                let w = p.word();
+                let v = if let Some(h) = w.strip_prefix("0x") {
+                    i128::from_str_radix(h, 16).ok()
+                } else if let Some(h) = w.strip_prefix("-0x") {
+                    i128::from_str_radix(h, 16).ok().map(|x| -x)
+                } else {
+                    w.parse().ok()
+                };
+                Value::Int(v.ok_or_else(|| p.err("expected an integer"))?)
+            }
+            Base::Str(_) => Value::Str(p.string()?),
+            Base::Bytes(_) => {
+                let w = p.word();
+                let h = w
+                    .strip_prefix("0x")
+                    .ok_or_else(|| p.err("expected 0x and hex"))?;
+                Value::Bytes(super::from_hex(h).ok_or_else(|| p.err("bad hex"))?)
+            }
+            Base::Named(m) => {
+                let t = self
+                    .types
+                    .get(m)
+                    .ok_or_else(|| Mismatch(format!("unknown type {m}")))?;
+                self.text_struct(t, p, depth + 1)?
+            }
+        })
+    }
+}
+
+/// Text values nest at most this deep, and lists hold at most this many elements: text is
+/// typed by people, and a schema's bounds can be far larger.
+const MAX_TEXT_DEPTH: usize = 32;
+const MAX_TEXT_ARRAY: usize = 1 << 20;
+
+/// A cursor over a text value.
+struct Text<'a> {
+    s: &'a str,
+    i: usize,
+}
+
+impl Text<'_> {
+    fn err(&self, what: &str) -> Mismatch {
+        Mismatch(format!("at character {}: {what}", self.i + 1))
+    }
+
+    fn ws(&mut self) {
+        while let Some(c) = self.s[self.i..].chars().next() {
+            if !c.is_whitespace() {
+                break;
+            }
+            self.i += c.len_utf8();
+        }
+    }
+
+    fn eat(&mut self, c: char) -> bool {
+        self.ws();
+        if self.s[self.i..].starts_with(c) {
+            self.i += c.len_utf8();
+            true
+        } else {
+            false
+        }
+    }
+
+    fn expect(&mut self, c: char) -> Result<(), Mismatch> {
+        if self.eat(c) {
+            Ok(())
+        } else {
+            Err(self.err(&format!("expected {c:?}")))
+        }
+    }
+
+    /// A run of characters up to a delimiter.
+    fn word(&mut self) -> String {
+        self.ws();
+        let rest = &self.s[self.i..];
+        let n = rest
+            .find(|c: char| c.is_whitespace() || ",:{}[]\"".contains(c))
+            .unwrap_or(rest.len());
+        self.i += n;
+        rest[..n].to_string()
+    }
+
+    fn ident(&mut self) -> Result<String, Mismatch> {
+        let w = self.word();
+        if w.is_empty() {
+            Err(self.err("expected a field name"))
+        } else {
+            Ok(w)
+        }
+    }
+
+    fn number<T: std::str::FromStr>(&mut self) -> Result<T, Mismatch> {
+        let w = self.word();
+        w.parse().map_err(|_| self.err("expected a number"))
+    }
+
+    /// A string in double quotes, with the escapes Rust's `{:?}` writes.
+    fn string(&mut self) -> Result<String, Mismatch> {
+        self.expect('"')?;
+        let mut out = String::new();
+        let mut it = self.s[self.i..].char_indices();
+        while let Some((k, c)) = it.next() {
+            match c {
+                '"' => {
+                    self.i += k + 1;
+                    return Ok(out);
+                }
+                '\\' => {
+                    let e = it.next().map(|(_, e)| e);
+                    out.push(match e {
+                        Some('n') => '\n',
+                        Some('t') => '\t',
+                        Some('r') => '\r',
+                        Some('0') => '\0',
+                        Some(c @ ('"' | '\'' | '\\')) => c,
+                        Some('u') => {
+                            let rest: String = it
+                                .by_ref()
+                                .map(|(_, c)| c)
+                                .take_while(|c| *c != '}')
+                                .collect();
+                            let h = rest
+                                .strip_prefix('{')
+                                .ok_or_else(|| self.err("bad \\u escape"))?;
+                            u32::from_str_radix(h, 16)
+                                .ok()
+                                .and_then(char::from_u32)
+                                .ok_or_else(|| self.err("bad \\u escape"))?
+                        }
+                        _ => return Err(self.err("bad escape")),
+                    });
+                }
+                c => out.push(c),
+            }
+        }
+        Err(self.err("unterminated string"))
+    }
+}
+
 fn put_len(out: &mut Vec<u8>, n: usize) {
     let mut b = [0u8; 8];
     let k = {
@@ -294,6 +586,29 @@ mod tests {
         let mut over = e.clone();
         over[3] = 5; // name length over its bound of 4
         assert_eq!(s.decode("t.A", &over), Err(Error::TooLong));
+        // The text form reads back to the same value, in any field order, with defaults.
+        assert_eq!(s.parse_text("t.A", &v.to_string()).unwrap(), v);
+        let t = s
+            .parse_text(
+                "t.A",
+                " { b: [{v: 1}, {}], name: \"a\\\"\\u{e9}\", n: -0x2, ok: true, } ",
+            )
+            .unwrap();
+        assert_eq!(
+            t.to_string(),
+            "{ok: true, n: -2, name: \"a\\\"é\", xs: [], b: [{v: 1.0}, {v: 0.0}]}"
+        );
+        for bad in [
+            "{ok: 2}",
+            "{nope: 1}",
+            "{n: 1, n: 2}",
+            "{name: \"x}",
+            "{b: [{v: x}]}",
+            "{} x",
+            "{xs: [1,,]}",
+        ] {
+            assert!(s.parse_text("t.A", bad).is_err(), "{bad}");
+        }
         let mut bad = v.clone();
         if let Value::Struct(f) = &mut bad {
             f[1].1 = Value::Int(40_000);

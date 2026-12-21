@@ -8,6 +8,12 @@ to the wire format) is a new minor version; see [CONTRIBUTING.md](CONTRIBUTING.m
 ## [Unreleased]
 
 ### Added
+- Graph tools (`docs/spec/graph.md` §13): `kin graph`, `kin topic echo|hz|bw|pub`,
+  `kin call`, `kin action send` and `kin bag record|play|info`. Values are decoded with the
+  schemas in the nodes' catalogs (or `--types FILE`) and written as text
+  (`Schema::parse_text`, the inverse of `Value`'s `Display`; omitted fields are zero).
+  `kin topic echo --watch` serves a topic's latest values as a `kin.web` live page.
+  Book chapter "The graph from the command line".
 - Site time (`docs/spec/graph.md` §11): `SiteClock` estimates the offset to a site's time
   source (the `kin/time` service) from the lowest-round-trip of 8 calls and keeps it within
   an error budget, allowing 100 ppm of drift; it never changes the system clock.
