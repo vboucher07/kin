@@ -255,7 +255,7 @@ Three optional fields of a site record describe a robot, a lab or another group 
 | Id | Field | |
 |---|---|---|
 | 11 | graph node | fields `1 address` (16 bytes, a `kin.graph` destination) and `2 role` (text, optional, one name segment, graph.md §2); repeated |
-| 12 | time source | 16 bytes: the address of the site's `kin.time` service |
+| 12 | time source | 16 bytes: the `kin.graph` address of the site's time source, which serves `kin/time` (graph.md §11) |
 | 13 | types | 16 bytes: the hash of the site's type bundle |
 
 A record with a malformed graph field is refused like any malformed record.

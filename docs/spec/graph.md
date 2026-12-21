@@ -225,7 +225,7 @@ fields (names.md §16):
 | Id | Field | Value |
 |---|---|---|
 | 11 | graph node | fields: `address` (1, the address of a `kin.graph` destination in the site), `role` (2, optional: one name segment, §2, such as `arm` or `base`); repeated |
-| 12 | time source | the address of the site's `kin.time` service (§11) |
+| 12 | time source | the `kin.graph` address of the site's time source, which serves `kin/time` (§11) |
 | 13 | types | the hash of the site's type bundle |
 
 - **The type bundle** is every type of the site written as in its canonical form (§3.2), but each type only
@@ -556,18 +556,27 @@ No other mechanism is specific to actions.
 
 ## 11. Time
 
-A site names one `kin.time` service in its site record (§5). It is a service like any other (§10) whose reply
-is the server's time, `i64 LE` nanoseconds, plus its estimated error. Its authority comes from its key: a
-node trusts the time source its site record names, and no other.
+A site names one time source in its site record (§5): a graph node with a service named `kin/time` (§10).
+Its authority comes from its key: a node trusts the time source its site record names, and no other.
 
-- A node estimates its offset to the time source with several calls, taking the reply with the lowest round
-  trip (as NTP does). It repeats this as needed to keep within the site's configured error, by default 1 ms.
+```text
+type kin.TimeRequest            type_hash 5c678ecf04b9b857918b294035f472dd
+  sent_ns: i64                  (the caller's clock when sending; the source may ignore it)
+type kin.Time                   type_hash 9ed4001259265e25a815ae137d0379bc
+  ns: i64                       (the source's clock, nanoseconds since 1970)
+  error_ns: u64                 (how far that clock may be from true time; 0 if the site's time is it)
+```
+
+- **Estimate.** A node makes several calls (8) and keeps the one with the lowest round trip, as NTP does.
+  Its offset to the source is `ns − (sent + received) / 2` on its own clock, within `rtt / 2 + error_ns`.
+- **Drift.** The error then grows by 100 ppm of the time since, the two clocks' drift at most. The node
+  estimates again before the error passes the site's budget, by default 1 ms, and at least every 5 minutes.
+- **Local clock.** A node measures time since the estimate on a monotonic clock, so a change to its system
+  clock doesn't move site time. It doesn't change the system clock either; site time is its own estimate,
+  exposed to applications through the API.
 - `stamp` fields (§6, §3 `time`) are in site time. Values carry their sampling time, not their sending time.
 - A microcontroller with no clock of its own uses the time the home node signs into its announces (#46),
   which is coarser (to the second). It marks its stamps as coarse in its catalog.
-
-The node does not change the system clock. Site time is the node's own estimate, exposed to applications
-through the API.
 
 ## 12. Permissions
 

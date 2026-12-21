@@ -236,6 +236,35 @@ let outcome = client.action_result(MOVE, id, Duration::from_secs(60))?;
 The node keeps the outcomes of its last 64 finished actions, so the result can be asked for after the
 action ended. Tokens on calls (#46) aren't checked yet.
 
+## Site time
+
+Values carry the time they were sampled, and the parts of a robot need to agree on it. A site's record
+names one **time source**: a graph node whose catalog has a `kin/time` service
+(`kin_net::graph::time` has its name, types and schema). Every other node keeps its own estimate of that
+clock; nobody's system clock is changed.
+
+```rust
+// On the time source (with `kin/time` in its catalog):
+source.serve_time(Duration::ZERO)?;
+
+// On every other node: estimate, keep it within 1 ms, and stamp values with it.
+let clock = SiteClock::sync(&ep, &time_source, Duration::from_millis(1), timeout)?;
+node.set_clock(Some(clock.clone()));
+let t = clock.now();          // site time, nanoseconds since 1970
+let e = clock.error();        // how far off it may be now
+```
+
+A node makes 8 calls and keeps the one with the shortest round trip. Its error is half that round trip
+plus the source's own, and grows by 100 ppm until the next estimate, which comes before the error passes
+the budget. The estimate is measured on a monotonic clock, so a change to the system clock doesn't move it.
+
+Measured with the `graph_time` example (50 estimates each):
+
+| Source | Error bound | Real error |
+|---|---|---|
+| Same machine | 35–52 µs | 12–24 µs |
+| Another machine on the LAN | 73–99 µs | not measurable (the two clocks differ); the offset varied by 24 µs |
+
 ## A robot as a site
 
 A robot is usually several graph nodes: a main computer, boards for the joints, a camera. A
@@ -264,6 +293,6 @@ boundary is the main computer. Announces from the joint boards then stay inside 
 
 ## Not implemented yet
 
-Capability tokens on subscriptions and calls (#46), the local path on systems other than Linux, site time
-(#135; until then a value's time is the publisher's clock, in nanoseconds since 1970), and the `kin graph`
-and `kin topic` tools (#136).
+Capability tokens on subscriptions and calls (#46), the local path on systems other than Linux, coarse
+site time for microcontrollers without a clock (from the home node's signed announces, #46), and the
+`kin graph` and `kin topic` tools (#136).

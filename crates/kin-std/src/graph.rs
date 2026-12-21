@@ -26,11 +26,13 @@ use kin_net::graph::control::{self, Control, ValueHead, mode, reason};
 
 mod local;
 mod service;
+mod time;
 use kin_net::graph::sealed;
 use kin_net::identity::Address;
 use kin_net::rng::Rng;
 pub use local::{Data, INLINE as LOCAL_INLINE};
 pub use service::{ActionOutcome, ActionTask, CallError, Failure};
+pub use time::SiteClock;
 
 use crate::endpoint::{
     Connection, Destination, Endpoint, GroupReceiver, Message, MessageOpts, Stream,
@@ -224,6 +226,17 @@ struct Shared {
     local: Option<LocalNode>,
     /// What answers calls, by `service_id` (§10).
     services: Mutex<HashMap<u64, service::Handler>>,
+    /// Site time for stamps (§11), else the system clock.
+    clock: Mutex<Option<SiteClock>>,
+}
+
+impl Shared {
+    /// Now, in this node's time: site time if it has a clock, else the system clock.
+    fn now(&self) -> i64 {
+        crate::endpoint::lock(&self.clock)
+            .as_ref()
+            .map_or_else(now_stamp, SiteClock::now)
+    }
 }
 
 /// A node's local path: its socket, the tickets it gave out and the sessions bound to it.
@@ -713,8 +726,8 @@ fn random_key() -> [u8; 32] {
 /// Values sealed under one topic key at most; then a new epoch starts (§8.2).
 pub const EPOCH_VALUES: u64 = 1 << 32;
 
-/// Nanoseconds since the Unix epoch: the stamp of values published without one, until site
-/// time (§11) exists.
+/// Nanoseconds since the Unix epoch on the system clock: the stamp of values a node without a
+/// [`SiteClock`] publishes.
 pub fn now_stamp() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -761,6 +774,7 @@ impl GraphNode {
             ep: ep.clone(),
             local,
             services: Mutex::default(),
+            clock: Mutex::default(),
         });
         if let Some(l) = &shared.local {
             let (listener, weak) = (l.listener.clone(), Arc::downgrade(&shared));
@@ -1217,7 +1231,9 @@ fn subscribe(
         usize::try_from(granted.history.unwrap_or(0)).unwrap_or(usize::MAX)
     };
     let stale_before = granted.lifespan_ms.filter(|&ms| ms > 0).map(|ms| {
-        now_stamp().saturating_sub(i64::try_from(ms.saturating_mul(1_000_000)).unwrap_or(i64::MAX))
+        shared
+            .now()
+            .saturating_sub(i64::try_from(ms.saturating_mul(1_000_000)).unwrap_or(i64::MAX))
     });
     let skip = st.history.len().saturating_sub(want);
     let mut notice = None;
@@ -1402,7 +1418,7 @@ fn forward(shared: &Shared, topic_id: u64, seq: u64, stream: Vec<u8>) {
         if st.history.len() == keep {
             st.history.pop_front();
         }
-        st.history.push_back((seq, now_stamp(), stream));
+        st.history.push_back((seq, shared.now(), stream));
     }
 }
 
@@ -1516,7 +1532,7 @@ impl Publisher {
 
     /// Publishes an encoded value, stamped now; returns its sequence number.
     pub fn publish(&self, value: &[u8]) -> io::Result<u64> {
-        self.publish_at(value, now_stamp())
+        self.publish_at(value, self.shared.now())
     }
 
     /// Publishes an encoded value taken at `stamp` (nanoseconds of site time, §11); returns its
@@ -1564,7 +1580,7 @@ impl Publisher {
 
     /// Publishes a loaned buffer, stamped now; returns its sequence number.
     pub fn publish_loan(&self, loan: Loan) -> io::Result<u64> {
-        self.publish_loan_at(loan, now_stamp())
+        self.publish_loan_at(loan, self.shared.now())
     }
 
     /// Publishes a loaned buffer taken at `stamp` ([`Self::publish_at`]).

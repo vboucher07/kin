@@ -8,6 +8,12 @@ to the wire format) is a new minor version; see [CONTRIBUTING.md](CONTRIBUTING.m
 ## [Unreleased]
 
 ### Added
+- Site time (`docs/spec/graph.md` §11): `SiteClock` estimates the offset to a site's time
+  source (the `kin/time` service) from the lowest-round-trip of 8 calls and keeps it within
+  an error budget, allowing 100 ppm of drift; it never changes the system clock.
+  `GraphNode::serve_time` serves it, and `GraphNode::set_clock` stamps a node's values in
+  site time. `kin_net::graph::time` has the service's types and the estimate. Example
+  `graph_time`.
 - Graph services and actions (`docs/spec/graph.md` §10): each call is a bidirectional stream
   of its own in the session. `GraphNode::serve_service` and `serve_action` (with
   `ActionTask` for feedback and cancelling) on the node; `GraphClient::call`, `send_goal`,

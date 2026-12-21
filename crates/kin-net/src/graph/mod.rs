@@ -11,3 +11,4 @@ pub mod codec;
 pub mod control;
 pub mod sealed;
 pub mod service;
+pub mod time;

@@ -177,7 +177,8 @@ pub struct SiteRecord {
     pub moved_to: Option<String>,
     /// The site's graph nodes (a robot's computers and boards, `docs/spec/graph.md` §5).
     pub graph: Vec<GraphMember>,
-    /// The address of the site's `kin.time` service (`graph.md` §11).
+    /// The `kin.graph` address of the site's time source, the node serving `kin/time`
+    /// (`graph.md` §11).
     pub time_source: Option<[u8; 16]>,
     /// The hash of the site's type bundle (`kin_apps::types::Schema::bundle_hash`).
     pub types: Option<[u8; 16]>,

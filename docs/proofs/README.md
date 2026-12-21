@@ -95,6 +95,8 @@ too small shows up as a failure, never as a missed case.
 | `graph::service_request_any` | `service::parse_request` (§10) | 0–6 bytes | no panic; token within its bound; body is the input's tail | 4 s, 0.9 GB |
 | `graph::service_reply_any` | `parse_reply`, `parse_outcome`, `parse_cancel_reply` | 0–6 bytes | no panic | 67 s, 2.9 GB |
 | `graph::service_action_any` | `parse_action`, `parse_goal_reply`, `parse_feedback` | 0–10 bytes | no panic; exact lengths | 4 s, 0.9 GB |
+| `graph::time_reply_any` | `time::parse_reply` (§11) | 0–17 bytes | no panic; only 16 bytes accepted | 4 s, 0.9 GB |
+| `graph::time_estimate_any` | `time::estimate`, `error_after`, `site_time` | any two samples, any time | no panic or overflow; error at least half the best round trip | 4 s, 0.5 GB |
 | `graph::group_packet_any` | `node::parse_group` (group values, wire.md §9 hop sub-kind 6) | 0–14 bytes | the group and payload are the bytes after the header | < 10 s |
 | `graph::sealed_any` | `graph::sealed::parse` (signed or not) | 0–28 bytes | the ciphertext, tag and signature are the bytes after the head, in order | < 10 s |
 | `graph::value_head_any` | `graph::control::ValueHead::parse` | 0–20 bytes | the value is exactly the bytes after the head | < 10 s |
