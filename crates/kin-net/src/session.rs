@@ -83,9 +83,23 @@ pub enum Error {
 /// 4 × the unacked packets). 1 byte now
 /// covers up to 16 unacknowledged packets (a sensor with a few in flight keeps it), 2 bytes up
 /// to 4096, more than the sent ring holds.
-fn pn_len(pn: u64, largest_acked: Option<u64>) -> Result<usize, crate::wire::Error> {
+///
+/// `max_unacked` is the most packets the session has had unacknowledged: the window covers at
+/// least that many. Under reordering the largest acknowledged packet is often one that
+/// overtook older ones, so right after its ACK few packets look unacknowledged and the next
+/// packet would get 1 byte, though as many packets as before are sent behind it within the
+/// jitter: with 0–10 ms of jitter at 30 MB/s that was ~300 packets, past 1 byte's ±128, and
+/// ~0.1 % of the packets failed to decode (and were lost for good).
+fn pn_len(
+    pn: u64,
+    largest_acked: Option<u64>,
+    max_unacked: u64,
+) -> Result<usize, crate::wire::Error> {
     match largest_acked {
-        Some(a) if pn > a => packet_number_len(a.saturating_add(8 * (pn - a)), Some(a)),
+        Some(a) if pn > a => {
+            let span = (pn - a).max(max_unacked);
+            packet_number_len(a.saturating_add(8 * span), Some(a))
+        }
         Some(_) => packet_number_len(pn, largest_acked),
         None => packet_number_len(pn.saturating_mul(8).saturating_add(1), None),
     }
@@ -791,6 +805,8 @@ pub struct Session<const WORDS: usize = STD_WINDOW_WORDS> {
     keys: DataKeys,
     next_pn: u64,
     largest_acked: Option<u64>,
+    /// The most packets sent and not yet acknowledged, ever ([`pn_len`]).
+    max_unacked: u64,
     window: ReplayWindow<WORDS>,
     local_link_id: LinkId,
     peer_link_id: LinkId,
@@ -829,6 +845,7 @@ impl<const WORDS: usize> Session<WORDS> {
             keys: DataKeys::new(keys)?,
             next_pn: 0,
             largest_acked: None,
+            max_unacked: 0,
             window: ReplayWindow::new(),
             local_link_id: LinkId::new(local_link_id)?,
             peer_link_id: LinkId::new(peer_link_id)?,
@@ -886,7 +903,7 @@ impl<const WORDS: usize> Session<WORDS> {
 
     /// Length of the clear-text header the next [`Self::seal_in_place`] will write.
     pub fn next_header_len(&self) -> Result<usize, Error> {
-        let pn_len = pn_len(self.next_pn, self.largest_acked)?;
+        let pn_len = pn_len(self.next_pn, self.largest_acked, self.max_unacked)?;
         Ok(data_header_len(self.send_label.as_bytes().len(), pn_len))
     }
 
@@ -912,7 +929,7 @@ impl<const WORDS: usize> Session<WORDS> {
         if pn >= MAX_PACKET_NUMBER {
             return Err(Error::PacketNumberExhausted);
         }
-        let pn_len = pn_len(pn, self.largest_acked)?;
+        let pn_len = pn_len(pn, self.largest_acked, self.max_unacked)?;
         let label = self.send_label.as_bytes();
         let header_len = data_header_len(label.len(), pn_len);
         let total = header_len + payload_len + TAG_LEN;
@@ -933,6 +950,9 @@ impl<const WORDS: usize> Session<WORDS> {
         };
         tag_out.copy_from_slice(&tag);
         self.next_pn = pn + 1;
+        self.max_unacked = self
+            .max_unacked
+            .max(pn - self.largest_acked.map_or(0, |a| a.min(pn)));
         Ok(total)
     }
 
@@ -950,7 +970,7 @@ impl<const WORDS: usize> Session<WORDS> {
         if pn >= MAX_PACKET_NUMBER {
             return Err(Error::PacketNumberExhausted);
         }
-        let pn_len = pn_len(pn, self.largest_acked)?;
+        let pn_len = pn_len(pn, self.largest_acked, self.max_unacked)?;
         let label = self.send_label.as_bytes();
         let header_len = data_header_len(label.len(), pn_len);
         let total = header_len + payload_len + TAG_LEN;
@@ -974,6 +994,9 @@ impl<const WORDS: usize> Session<WORDS> {
             DataKeys::AesGcm(pair) => SealKey::Aes(pair.clone()),
         };
         self.next_pn = pn + 1;
+        self.max_unacked = self
+            .max_unacked
+            .max(pn - self.largest_acked.map_or(0, |a| a.min(pn)));
         Ok((
             total,
             SealJob {
@@ -1318,24 +1341,59 @@ mod tests {
     #[test]
     fn pn_len_covers_sixteen_times_the_unacked_packets() {
         // 1 byte (256 numbers) only up to 16 unacked; RFC 9000 alone would allow 128.
-        assert_eq!(pn_len(1016, Some(1000)), Ok(1));
-        assert_eq!(pn_len(1017, Some(1000)), Ok(2));
-        assert_eq!(pn_len(1070, Some(1000)), Ok(2)); // 70 in flight under jitter
-        assert_eq!(pn_len(1000 + 4096, Some(1000)), Ok(2));
-        assert_eq!(pn_len(1000 + 4097, Some(1000)), Ok(3));
-        assert_eq!(pn_len(15, None), Ok(1));
-        assert_eq!(pn_len(16, None), Ok(2));
+        assert_eq!(pn_len(1016, Some(1000), 0), Ok(1));
+        assert_eq!(pn_len(1017, Some(1000), 0), Ok(2));
+        assert_eq!(pn_len(1070, Some(1000), 0), Ok(2)); // 70 in flight under jitter
+        assert_eq!(pn_len(1000 + 4096, Some(1000), 0), Ok(2));
+        assert_eq!(pn_len(1000 + 4097, Some(1000), 0), Ok(3));
+        assert_eq!(pn_len(15, None, 0), Ok(1));
+        assert_eq!(pn_len(16, None, 0), Ok(2));
         // A packet 2 unacked behind keeps 1 byte, and still decodes 100 behind the largest.
         let pn = 1002u64;
-        let len = pn_len(pn, Some(1000)).unwrap();
+        let len = pn_len(pn, Some(1000), 0).unwrap();
         assert_eq!(len, 1);
         let t = (pn & 0xff) as u32;
         assert_eq!(decode_packet_number(t, 1, Some(pn + 100)), Ok(pn));
         // A late packet 400 behind the receiver's largest, with 70 in flight, decodes.
         let pn = 1070u64;
-        let len = pn_len(pn, Some(1000)).unwrap();
+        let len = pn_len(pn, Some(1000), 0).unwrap();
         let t = (pn & ((1 << (8 * len)) - 1)) as u32;
         assert_eq!(decode_packet_number(t, len, Some(pn + 400)), Ok(pn));
+    }
+
+    /// The fast packet acknowledged first under reordering: right after its ACK only a few
+    /// packets look unacknowledged, but a session that has had 300 in flight still sends a
+    /// packet number that decodes after 300 newer packets reached the receiver first.
+    #[test]
+    fn pn_len_remembers_the_most_unacked() {
+        let keys = |send: u8, recv: u8| HandshakeResult {
+            send_key: [send; 32],
+            recv_key: [recv; 32],
+            handshake_hash: [0; 32],
+            path_key: [0; 32],
+            suite: Suite::ChaCha20Poly1305,
+        };
+        let mut a = StdSession::new(&keys(1, 2), b"aaaa", b"bbbb").unwrap();
+        let mut b = StdSession::new(&keys(2, 1), b"bbbb", b"aaaa").unwrap();
+        for i in 0..301u64 {
+            let mut pkt = [0u8; 64];
+            a.seal(&[i as u8; 8], &mut pkt).unwrap();
+        }
+        // Packet 300 overtook the others and was acknowledged; 0..=299 are still on their way.
+        a.on_acked(300);
+        let mut late = [0u8; 64];
+        let n = a.seal(&[7; 8], &mut late).unwrap();
+        let late = &mut late[..n];
+        assert_eq!(pn_len(301, Some(300), 0), Ok(1), "would have been 1 byte");
+        // The receiver gets 302..=601 before packet 301.
+        for i in 302..602u64 {
+            let mut pkt = [0u8; 64];
+            assert_eq!(a.next_pn, i);
+            let n = a.seal(&[i as u8; 8], &mut pkt).unwrap();
+            b.open_in_place(&mut pkt[..n]).unwrap();
+        }
+        let (pn, _) = b.open_in_place(late).expect("late packet decodes");
+        assert_eq!(pn, 301);
     }
 
     #[test]

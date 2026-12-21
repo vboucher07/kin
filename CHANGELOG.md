@@ -135,6 +135,11 @@ to the wire format) is a new minor version; see [CONTRIBUTING.md](CONTRIBUTING.m
   About 9 % less CPU per GB through the tunnel.
 
 ### Fixed
+- Under reordering, about 0.1 % of a fast session's packets failed to decode and were lost: right
+  after the ACK of a packet that overtook older ones, few packets looked unacknowledged and the
+  next one got a 1-byte packet number, though hundreds more were sent behind it within the
+  jitter. A session now sizes packet numbers for the most packets it has ever had
+  unacknowledged. TCP through `kin tun` with 0–10 ms of jitter: 70 → 97–118 Mbit/s (#170).
 - `kin tun` reaches 1460 MB/s with no link limit (from 210) and uses 2.3 CPU-s/GB (from 3.3):
   the session's datagram receive queue (64 KiB, ~50 packets) and the endpoint's (1024
   datagrams) overflowed between reads, and each drop slowed the TCP inside the tunnel.
