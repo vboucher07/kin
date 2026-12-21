@@ -13,7 +13,7 @@
 //!   <- e, ee, se              message 2 (responder → initiator)
 //! ```
 //!
-//! Both sides run the same *symmetric state* ([`SymmetricState`]): a running transcript hash
+//! Both sides run the same *symmetric state* (`SymmetricState`): a running transcript hash
 //! `h` and a chaining key `ck`. Every public key and ciphertext is hashed into `h`
 //! (`MixHash`); every Diffie-Hellman result is fed through HKDF into `ck`, which also yields a
 //! fresh encryption key `k` (`MixKey`). Anything encrypted uses `h` as associated data, so a

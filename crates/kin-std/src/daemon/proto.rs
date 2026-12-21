@@ -33,22 +33,22 @@
 //!
 //! | op | args | result |
 //! |---|---|---|
-//! | 1 add destination | name str | dest u8, address [16] |
+//! | 1 add destination | name str | dest u8, `address [16]` |
 //! | 2 announce | dest u8, every_ms u64 (0 = once), app_data rest | — |
 //! | 3 add peer | addr | — |
 //! | 4 announces | — | count u16, announce × count |
-//! | 5 connect | address [16], timeout_ms u64, optional min_rate u64 (bit/s) | conn u32, info |
+//! | 5 connect | `address [16]`, timeout_ms u64, optional min_rate u64 (bit/s) | conn u32, info |
 //! | 6 open stream | conn u32 | sid u64 |
 //! | 7 close | conn u32 | — |
 //! | 8 connection stats | conn u32 | stats |
 //! | 9 endpoint stats | — | endpoint stats |
 //! | 10 set urgency (v2) | conn u32, sid u64, urgency u8, incremental u8 | — |
 //! | 11 remove destination | dest u8 | — |
-//! | 12 request path | address [16] | — |
+//! | 12 request path | `address [16]` | — |
 //! | 13 status | — | status |
-//! | 21 join group | group [8] | — |
-//! | 22 leave group | group [8] | — |
-//! | 23 send group | iface u8, group [8], payload rest | — |
+//! | 21 join group | `group [8]` | — |
+//! | 22 leave group | `group [8]` | — |
+//! | 23 send group | iface u8, `group [8]`, payload rest | — |
 //! | 24 group capable | iface u8 | max_payload u32 (0: not group-capable) |
 //! | 25 path interface | conn u32 | has u8, iface u8 |
 //!

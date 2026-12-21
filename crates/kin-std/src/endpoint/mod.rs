@@ -51,8 +51,8 @@
 //! driver to pull more. Datagrams have bounded queues both ways.
 //!
 //! Control operations (connect, open a stream, stats, ...) are closures run on the shard
-//! ([`Cmd::Call`]), so adding one is a method that calls `self.ep.call(shard, |cx| ...)`; new
-//! node events get an arm in `shard::handle_event` that updates [`ConnState`] and notifies.
+//! (`Cmd::Call`), so adding one is a method that calls `self.ep.call(shard, |cx| ...)`; new
+//! node events get an arm in `shard::handle_event` that updates `ConnState` and notifies.
 //!
 //! # Messages and priorities
 //!

@@ -25,7 +25,9 @@ pub const HASH_PREFIX: &str = "/.hash/";
 /// Why bytes were rejected.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProtoError {
+    /// The encoded item exceeds its size limit.
     TooLarge,
+    /// A variable-length integer is malformed.
     BadVarint,
     /// A field's value doesn't fit its type (a hash not 32 bytes, text not UTF-8, …).
     BadField(u64),
@@ -167,29 +169,46 @@ fn two_value(v: &[u8], id: u64) -> Result<(u64, u64), ProtoError> {
 // ---------------------------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Operation requested by a Kin web client.
 pub enum Method {
+    /// Fetch a resource.
     Get = 0,
+    /// Submit a request body.
     Submit = 1,
+    /// Open a live session for a resource.
     Subscribe = 2,
 }
 
 /// Request field IDs.
 pub mod rq {
+    /// Request protocol version field.
     pub const VERSION: u64 = 1;
+    /// Requested operation field.
     pub const METHOD: u64 = 2;
+    /// Path and query field.
     pub const PATH: u64 = 3;
+    /// Accepted media types field.
     pub const ACCEPT: u64 = 4;
+    /// Cached resource hash field.
     pub const HAVE: u64 = 5;
+    /// Requested byte range field.
     pub const RANGE: u64 = 6;
+    /// Language preference field.
     pub const LANG: u64 = 7;
+    /// Request body media type field.
     pub const CONTENT_TYPE: u64 = 8;
+    /// Request body size field.
     pub const LENGTH: u64 = 9;
+    /// Highest supported page format version field.
     pub const RWP: u64 = 10;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+/// Header describing a Kin web request.
 pub struct Request {
+    /// Protocol version understood by the client.
     pub version: u64,
+    /// Operation to perform on the path.
     pub method: Method,
     /// Path and query, starting with `/`.
     pub path: String,
@@ -201,13 +220,16 @@ pub struct Request {
     pub have: Vec<[u8; 32]>,
     /// `(offset, length)`; length 0 = to the end.
     pub range: Option<(u64, u64)>,
+    /// Preferred languages in request order.
     pub lang: Vec<String>,
     /// For `submit`: the body's media type and length.
     pub content_type: Option<String>,
+    /// Request body length in bytes.
     pub length: Option<u64>,
 }
 
 impl Request {
+    /// Creates a request with default options for this method and path.
     pub fn new(method: Method, path: impl Into<String>) -> Request {
         Request {
             version: VERSION,
@@ -223,6 +245,7 @@ impl Request {
         }
     }
 
+    /// Encodes the framed request header without the body.
     pub fn encode(&self) -> Vec<u8> {
         let mut o = Out::default();
         o.int(rq::VERSION, self.version);
@@ -295,21 +318,32 @@ impl Request {
 /// Response status.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Status {
+    /// The request succeeded.
     Ok = 0,
+    /// The client already has the current resource.
     Unchanged = 1,
+    /// The resource has a new location.
     Moved = 2,
+    /// The path does not exist.
     NotFound = 3,
+    /// The server denied access.
     NotAllowed = 4,
+    /// The request is malformed.
     BadRequest = 5,
+    /// The client has made too many requests.
     TooMany = 6,
+    /// The server failed to process the request.
     Error = 7,
+    /// The requested operation is unsupported.
     Unsupported = 8,
+    /// The body contains a range of the resource.
     Partial = 9,
     /// A status this version doesn't know.
     Other = 255,
 }
 
 impl Status {
+    /// Maps a status number to its variant, using `Other` for unknown values.
     pub fn from_code(c: u64) -> Status {
         match c {
             0 => Status::Ok,
@@ -326,6 +360,7 @@ impl Status {
         }
     }
 
+    /// Returns the textual status name.
     pub fn name(self) -> &'static str {
         match self {
             Status::Ok => "ok",
@@ -345,24 +380,38 @@ impl Status {
 
 /// Response field IDs.
 pub mod rs {
+    /// Response protocol version field.
     pub const VERSION: u64 = 1;
+    /// Numeric response status field.
     pub const STATUS: u64 = 2;
+    /// Status explanation field.
     pub const REASON: u64 = 3;
+    /// Response media type field.
     pub const TYPE: u64 = 4;
+    /// Whole-resource hash field.
     pub const HASH: u64 = 5;
+    /// Response body size field.
     pub const LENGTH: u64 = 6;
+    /// Referenced resource hash and size field.
     pub const RESOURCE: u64 = 7;
+    /// Redirect destination field.
     pub const MOVED_TO: u64 = 8;
+    /// Retry delay field in milliseconds.
     pub const RETRY_AFTER: u64 = 9;
+    /// Returned offset and total resource size field.
     pub const RANGE: u64 = 10;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+/// Response header sent before any resource bytes.
 pub struct Response {
+    /// Protocol version used by the server.
     pub version: u64,
+    /// Outcome of the request.
     pub status: Status,
     /// The status code as sent (for [`Status::Other`]).
     pub code: u64,
+    /// Optional explanation supplied by the server.
     pub reason: Option<String>,
     /// Media type of the body.
     pub media: Option<String>,
@@ -372,13 +421,16 @@ pub struct Response {
     pub length: Option<u64>,
     /// For a page: resources it uses, `(hash, size)`.
     pub resources: Vec<([u8; 32], u64)>,
+    /// New location for a moved resource.
     pub moved_to: Option<String>,
+    /// Suggested delay before retrying, in milliseconds.
     pub retry_after_ms: Option<u64>,
     /// For `partial`: `(offset, total size)`.
     pub range: Option<(u64, u64)>,
 }
 
 impl Response {
+    /// Creates a response with the given status and default headers.
     pub fn new(status: Status) -> Response {
         Response {
             version: VERSION,
@@ -395,12 +447,14 @@ impl Response {
         }
     }
 
+    /// Attaches a human-readable explanation to this response.
     pub fn with_reason(status: Status, reason: impl Into<String>) -> Response {
         let mut r = Response::new(status);
         r.reason = Some(reason.into());
         r
     }
 
+    /// Encodes the framed response header.
     pub fn encode(&self) -> Vec<u8> {
         let mut o = Out::default();
         o.int(rs::VERSION, self.version);
@@ -434,6 +488,7 @@ impl Response {
         o.finish()
     }
 
+    /// Reads a header and its byte count, returning `None` for incomplete input.
     pub fn decode(b: &[u8]) -> Result<Option<(Response, usize)>, ProtoError> {
         let Some((body, used)) = framed(b, MAX_HEADER)? else {
             return Ok(None);
@@ -485,8 +540,11 @@ pub enum Frame {
 /// An event: a button (`name`, `value`) or a field change, with the form's values if any.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Event {
+    /// Name of the control that triggered the event.
     pub name: String,
+    /// Value of the triggering control.
     pub value: String,
+    /// Form fields submitted with the event.
     pub form: Vec<(String, String)>,
 }
 
@@ -495,6 +553,7 @@ const FRAME_PATCH: u64 = 1;
 const FRAME_EVENT: u64 = 2;
 
 impl Frame {
+    /// Encodes a live page, patch or event as one frame.
     pub fn encode(&self) -> Vec<u8> {
         let (kind, payload) = match self {
             Frame::Page(b) => (FRAME_PAGE, b.clone()),
@@ -566,6 +625,7 @@ pub fn encode_form(pairs: &[(String, String)]) -> Vec<u8> {
     out
 }
 
+/// Parses submitted form fields as name and value pairs.
 pub fn decode_form(b: &[u8]) -> Result<Vec<(String, String)>, ProtoError> {
     const ID: u64 = 0;
     let mut i = 0;

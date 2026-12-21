@@ -18,7 +18,9 @@ use crate::web::names::Hint;
 use crate::web::proto::{Out, ProtoError, fields, hash_value, int_value, str_value, varint_in};
 use crate::web::wire::put_varint;
 
+/// Prefix identifying a root list.
 pub const ROOT_MAGIC: [u8; 4] = *b"KINL";
+/// Supported root list format version.
 pub const ROOT_VERSION: u64 = 0;
 const ROOT_TAG: &[u8] = b"kin.root\0";
 const MAX_ROOT: usize = 256 * 1024;
@@ -44,8 +46,11 @@ pub struct RootList {
     pub serial: u64,
     /// Unix seconds.
     pub issued: u64,
+    /// Minimum number of signatures required.
     pub threshold: u64,
+    /// Keys authorized to sign root lists.
     pub keyholders: Vec<[u8; 32]>,
+    /// Zones trusted by this list.
     pub zones: Vec<Zone>,
     /// Dialling code (`1`, `33`) → the zones that hold its numbers (`tel.ca`, `tel.us`).
     pub dialling: Vec<(String, Vec<String>)>,
@@ -66,6 +71,7 @@ mod id {
 }
 
 impl RootList {
+    /// Encodes the part of the list covered by signatures.
     pub fn body(&self) -> Vec<u8> {
         let mut o = Out::default();
         o.int(id::SERIAL, self.serial);
@@ -116,7 +122,7 @@ impl RootList {
         out
     }
 
-    /// Decodes a list and its signatures (not checked: see [`RootList::verify`]).
+    /// Decodes a list and its signatures (not checked: see [`RootList::verify_self`] and [`RootList::verify_update`]).
     pub fn decode(b: &[u8]) -> Result<(RootList, Vec<u8>, Signatures), GrantError> {
         if b.len() > MAX_ROOT || b.get(..4) != Some(&ROOT_MAGIC[..]) {
             return Err(GrantError::Malformed("not a root list"));
@@ -243,6 +249,7 @@ impl RootList {
         Ok(r)
     }
 
+    /// Finds a root zone by name.
     pub fn zone(&self, name: &str) -> Option<&Zone> {
         self.zones.iter().find(|z| z.name == name)
     }

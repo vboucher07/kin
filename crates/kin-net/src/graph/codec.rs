@@ -58,6 +58,7 @@ pub struct Reader<'a> {
 }
 
 impl<'a> Reader<'a> {
+    /// Starts reading at the first byte of the slice.
     pub fn new(buf: &'a [u8]) -> Self {
         Reader { buf }
     }
@@ -121,6 +122,7 @@ pub struct Writer<'a> {
 }
 
 impl<'a> Writer<'a> {
+    /// Starts writing at the beginning of the buffer.
     pub fn new(buf: &'a mut [u8]) -> Self {
         Writer { buf, pos: 0 }
     }
@@ -135,6 +137,7 @@ impl<'a> Writer<'a> {
         self.pos == 0
     }
 
+    /// Appends raw bytes without a length prefix.
     pub fn bytes(&mut self, data: &[u8]) -> Result<(), Error> {
         let end = self
             .pos
@@ -203,7 +206,9 @@ impl<'a> Writer<'a> {
 pub trait Field<'a>: Sized + Copy {
     /// Largest encoding, in bytes (saturating).
     const MAX_LEN: usize;
+    /// Writes this value at the current position.
     fn put(&self, w: &mut Writer<'_>) -> Result<(), Error>;
+    /// Reads one value and advances past it.
     fn get(r: &mut Reader<'a>) -> Result<Self, Error>;
 }
 
@@ -326,7 +331,12 @@ pub enum Seq<'a, T, const N: usize> {
     /// Elements to encode.
     Slice(&'a [T]),
     /// `len` elements, encoded in `bytes` (already checked).
-    Encoded { len: usize, bytes: &'a [u8] },
+    Encoded {
+        /// Number of elements in the sequence.
+        len: usize,
+        /// Encoded elements in wire order.
+        bytes: &'a [u8],
+    },
 }
 
 impl<'a, T, const N: usize> Default for Seq<'a, T, N> {
@@ -350,6 +360,7 @@ impl<'a, T: Field<'a>, const N: usize> Seq<'a, T, N> {
         }
     }
 
+    /// Returns whether the sequence has zero elements.
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
@@ -375,8 +386,15 @@ impl<'a, T: Field<'a> + PartialEq, const N: usize> PartialEq for Seq<'a, T, N> {
 /// Iterator over a [`Seq`].
 #[derive(Debug, Clone)]
 pub enum SeqIter<'a, T> {
+    /// Iterates over values already held in memory.
     Slice(core::slice::Iter<'a, T>),
-    Encoded { left: usize, r: Reader<'a> },
+    /// Decodes elements on demand.
+    Encoded {
+        /// Number of unread elements.
+        left: usize,
+        /// Reader positioned at the next element.
+        r: Reader<'a>,
+    },
 }
 
 impl<'a, T: Field<'a>> Iterator for SeqIter<'a, T> {

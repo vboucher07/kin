@@ -51,6 +51,7 @@ pub fn group(node: &[u8; 16], topic_id: u64) -> [u8; GROUP_LEN] {
 /// The clear head of a sealed value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Head {
+    /// Topic identifier in the publisher’s catalog.
     pub topic_id: u64,
     /// Which topic key it is sealed under.
     pub epoch: u64,
@@ -61,9 +62,11 @@ pub struct Head {
 /// A sealed value, split into its parts (nothing checked but the framing).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Sealed<'a> {
+    /// Clear header identifying the topic, epoch and sequence.
     pub head: Head,
     /// The encrypted `stamp ‖ value`.
     pub ciphertext: &'a [u8],
+    /// Authentication tag for the sealed value.
     pub tag: &'a [u8; TAG_LEN],
     /// `seal` 2 only.
     pub signature: Option<&'a [u8; SIG_LEN]>,

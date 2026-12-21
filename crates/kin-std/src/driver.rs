@@ -59,7 +59,7 @@
 //!   shards in turn (unsealing a hop-sealed initiation first), remembering which got which
 //!   ephemeral key, so one neighbour's sessions (one host's, or everyone's behind one relay)
 //!   use every shard and a retransmitted initiation meets its stored response
-//!   ([`Driver::hand_off`]).
+//!   (`Driver::hand_off`).
 //! - Announces go to every shard (so each can `connect`); only shard 0 sends broadcasts, so
 //!   apps simply announce on every shard.
 //! - Received packets are copied into per-shard batches that go over bounded channels and
@@ -166,7 +166,7 @@ const COALESCE_MAX_BYTES: usize = 32 * 1024;
 const COALESCE_MIN_PACKET: usize = 1000;
 /// See [`COALESCE`]: the highest arrival rate it applies to, in bytes/s (2.4 Gbit/s).
 const COALESCE_MAX_RATE: u128 = 300_000_000;
-/// New sessions a shard remembers handing on ([`Driver::hand_off`]): enough for every
+/// New sessions a shard remembers handing on (`Driver::hand_off`): enough for every
 /// retransmission of the recent ones.
 const ASSIGNED: usize = 256;
 /// Most node shards ([`NodeConfig::link_id_shard`] allows 128).
@@ -1021,7 +1021,7 @@ pub(crate) struct Batch {
     origin: Option<IfaceId>,
     /// Neighbours whose link closed (a TCP connection, a BLE link): `Node::neighbour_lost`.
     lost: Vec<(IfaceId, PeerId)>,
-    /// An initiation another shard handed us ([`Driver::hand_off`]): ours to handle.
+    /// An initiation another shard handed us (`Driver::hand_off`): ours to handle.
     handed: bool,
 }
 
@@ -1349,7 +1349,7 @@ enum Io {
         /// Our own channel's sender, for [`Driver::waker`] (an empty batch wakes us).
         wake: ShardTx,
         /// Every shard's channel (ours too), to hand a new session's initiation to the shard
-        /// that takes it ([`Driver::hand_off`]).
+        /// that takes it (`Driver::hand_off`).
         all: Vec<ShardTx>,
         /// Our sessions' receive keys, for the UDP receive threads.
         opens: Arc<OpenTable>,

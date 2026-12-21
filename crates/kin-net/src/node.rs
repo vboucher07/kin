@@ -282,7 +282,7 @@ pub const AREA_ANNOUNCE_MS: u64 = 300_000;
 const ENV_HEADER: usize = 50;
 
 /// Interfaces below this rate are "slow": announces are forwarded on them at most every
-/// [`SLOW_FORWARD_INTERVAL_MS`] per destination.
+/// `SLOW_FORWARD_INTERVAL_MS` per destination.
 pub const SLOW_IFACE_BPS: u64 = 10_000_000;
 
 // ---------------------------------------------------------------------------------------------
@@ -1599,13 +1599,13 @@ pub struct NodeStats {
     pub paths_validated: u64,
     /// Valid hole punches received (Q7).
     pub punches_received: u64,
-    /// Second paths taken into use, and first paths that died while a second worked
-    /// (the second took over).
+    /// Secondary paths taken into use.
     pub paths_added: u64,
+    /// Secondary paths that took over after the primary path failed.
     pub paths_promoted: u64,
-    /// Early data delivered from an initiation, and refused (no clock, clock too far, replay,
-    /// full filter, no room).
+    /// Initiations whose early data the receiver delivered.
     pub early_accepted: u64,
+    /// Initiations whose early data the receiver declined.
     pub early_refused: u64,
     /// Neighbours that stopped answering liveness probes, each
     /// reported as [`Node::neighbour_lost`].
@@ -3834,7 +3834,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
     /// Like [`Self::connect_min_rate`], with a datagram for the destination's application that
     /// goes in the first packet when it can: the destination
     /// advertises early data, we know the Unix time ([`Self::set_unix_time`]), and the
-    /// initiation fits [`EARLY_INIT_MAX`] and the first hop's MTU. Otherwise, or if the
+    /// initiation fits `EARLY_INIT_MAX` and the first hop's MTU. Otherwise, or if the
     /// destination refuses it, it is sent as an ordinary datagram once the session is up. Either
     /// way it is delivered at most once per session; but early data can be replayed to the
     /// destination by someone who recorded it, within [`EARLY_WINDOW_MS`] if it restarted, so
@@ -4816,7 +4816,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
 
     /// Like [`Self::handle_packet`] for a data packet another thread already opened with a
     /// session's [`OpenShare`](crate::session::OpenShare) (`pn` and `id` as
-    /// [`OpenShare::open_in_place`](crate::session::OpenShare::open_in_place) returned them): the
+    /// [`OpenShare::open_into`](crate::session::OpenShare::open_into) returned them): the
     /// packet number still goes through the session's replay window.
     #[cfg(all(feature = "alloc", target_has_atomic = "64"))]
     pub fn handle_opened(

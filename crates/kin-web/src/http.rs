@@ -7,6 +7,7 @@ use kin_std::endpoint::Connection;
 /// A parsed HTTP response head.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Head {
+    /// Numeric status code from the HTTP response line.
     pub status: u16,
     /// The status line, for printing.
     pub line: String,

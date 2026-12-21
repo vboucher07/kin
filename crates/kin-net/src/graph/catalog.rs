@@ -119,6 +119,7 @@ pub enum Reliability {
 /// `None` is "not stated".
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Delivery {
+    /// Reliability setting, if specified.
     pub reliability: Option<Reliability>,
     /// Milliseconds; 0 is none.
     pub deadline_ms: Option<u64>,
@@ -194,9 +195,13 @@ impl Delivery {
 /// A topic a node publishes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Topic<'a> {
+    /// Published topic name.
     pub name: &'a str,
+    /// Topic identifier in the catalog.
     pub topic_id: u64,
+    /// Hash of the value schema.
     pub type_hash: [u8; 16],
+    /// Delivery settings offered by the publisher.
     pub offer: Delivery,
     /// 0 unicast only, 1 sealed values, 2 sealed and signed (§8).
     pub seal: u8,
@@ -205,33 +210,47 @@ pub struct Topic<'a> {
 /// A service a node answers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Service<'a> {
+    /// Service name.
     pub name: &'a str,
+    /// Identifier used when calling the service.
     pub service_id: u64,
+    /// Hash of the request schema.
     pub request_type: [u8; 16],
+    /// Hash of the reply schema.
     pub reply_type: [u8; 16],
 }
 
 /// An action a node runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Action<'a> {
+    /// Action name.
     pub name: &'a str,
+    /// Service identifier used to submit and control goals.
     pub service_id: u64,
+    /// Hash of the goal schema.
     pub goal_type: [u8; 16],
+    /// Hash of the result schema.
     pub result_type: [u8; 16],
+    /// Topic carrying progress updates for this action.
     pub feedback_topic_id: u64,
 }
 
 /// One catalog entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Entry<'a> {
+    /// A topic offered by this node.
     Topic(Topic<'a>),
+    /// A service callable on this node.
     Service(Service<'a>),
+    /// An action that accepts goals.
     Action(Action<'a>),
     /// Canonical schema text (graph.md §3.2) of types the node defines.
     Schema(&'a str),
     /// A repeater offering one of this node's topics again (§8.4).
     RepeatedBy {
+        /// Topic served by the repeater.
         topic_id: u64,
+        /// Address of the graph node forwarding the topic.
         repeater: Address,
     },
 }
@@ -243,6 +262,7 @@ pub struct Fields<'a> {
 }
 
 impl<'a> Fields<'a> {
+    /// Starts reading catalog entries from the supplied bytes.
     pub fn new(b: &'a [u8]) -> Self {
         Fields { r: Reader::new(b) }
     }
@@ -538,12 +558,14 @@ pub struct CatalogWriter<'a> {
 }
 
 impl<'a> CatalogWriter<'a> {
+    /// Starts writing a catalog in the supplied buffer.
     pub fn new(buf: &'a mut [u8]) -> Self {
         CatalogWriter {
             w: Writer::new(buf),
         }
     }
 
+    /// Appends a topic and its delivery settings.
     pub fn topic(&mut self, t: &Topic<'_>) -> Result<&mut Self, Error> {
         if !valid_name(t.name) || t.seal > 2 {
             return Err(Error::Invalid);
@@ -563,6 +585,7 @@ impl<'a> CatalogWriter<'a> {
         Ok(self)
     }
 
+    /// Appends a service and its request and reply types.
     pub fn service(&mut self, s: &Service<'_>) -> Result<&mut Self, Error> {
         if !valid_name(s.name) {
             return Err(Error::Invalid);
@@ -577,6 +600,7 @@ impl<'a> CatalogWriter<'a> {
         Ok(self)
     }
 
+    /// Appends an action and its feedback topic.
     pub fn action(&mut self, a: &Action<'_>) -> Result<&mut Self, Error> {
         if !valid_name(a.name) {
             return Err(Error::Invalid);
@@ -598,6 +622,7 @@ impl<'a> CatalogWriter<'a> {
         Ok(self)
     }
 
+    /// Advertises a repeater for this topic.
     pub fn repeated_by(&mut self, topic_id: u64, repeater: &Address) -> Result<&mut Self, Error> {
         self.w.varint(id::REPEATED_BY)?;
         self.w.nested(|w| {

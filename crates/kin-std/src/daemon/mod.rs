@@ -30,7 +30,7 @@
 //!   `kin`; clients try the user's socket first, then that one
 //!   ([`client_socket_paths`]).
 //! * **Departing clients:** their destinations are removed from the node
-//!   ([`Endpoint::remove_destination`]), so the machine stops announcing them.
+//!   ([`crate::endpoint::Endpoint::remove_destination`]), so the machine stops announcing them.
 //! * **Server:** one thread polls the listener, the clients' sockets and the endpoint's
 //!   ready fds ([`crate::sys::poll`], Linux for now), on top of an ordinary [`Endpoint`].
 //!   It never blocks on a client: replies and stream data go through a per-client output

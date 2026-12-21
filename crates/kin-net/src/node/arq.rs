@@ -259,6 +259,7 @@ pub struct ArqStats {
 }
 
 impl ArqStats {
+    /// Counters before any traffic has been processed.
     pub const ZERO: Self = ArqStats {
         frames: 0,
         resent: 0,

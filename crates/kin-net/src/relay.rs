@@ -62,6 +62,7 @@ pub const RELAY_LABELS: usize = match (cfg!(feature = "relay"), cfg!(feature = "
 pub const DEAD_HOP_PACKETS: u16 = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Outgoing interface, peer and forwarding label for one relay hop.
 pub struct Hop {
     /// Interface to send on.
     pub iface: IfaceId,

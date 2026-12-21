@@ -67,12 +67,18 @@ impl<const N: usize> Default for Decoder<N> {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Event<'a> {
     /// A data frame for `port`.
-    Data { port: u8, data: &'a [u8] },
+    Data {
+        /// TNC port that received the frame.
+        port: u8,
+        /// Decoded frame payload without the command byte.
+        data: &'a [u8],
+    },
     /// A frame that was too long or badly escaped.
     Bad,
 }
 
 impl<const N: usize> Decoder<N> {
+    /// Creates a decoder ready for the first frame.
     pub const fn new() -> Self {
         Decoder {
             buf: [0; N],

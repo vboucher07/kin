@@ -107,7 +107,9 @@ pub fn query_txt(server: SocketAddr, name: &str) -> Result<Vec<String>> {
 /// Where to keep pins and cached records.
 #[derive(Debug, Clone)]
 pub struct Store {
+    /// File containing pinned site keys.
     pub pins: PathBuf,
+    /// Directory of signed site records indexed by site ID.
     pub cache: PathBuf,
 }
 
@@ -155,7 +157,9 @@ pub enum Resolved {
     Node(Address),
     /// A site: the serving nodes to try, best first.
     Site {
+        /// Site ID obtained from the host name.
         site: [u8; 32],
+        /// Candidate nodes in connection preference order.
         serving: Vec<Serving>,
         /// How the name was verified, for display.
         how: String,

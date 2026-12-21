@@ -36,6 +36,7 @@ use std::fmt;
 pub struct LineError {
     /// 1-based line number.
     pub line: usize,
+    /// Explanation of the error on this line.
     pub message: String,
 }
 
@@ -80,6 +81,7 @@ pub struct AliasTable {
 }
 
 impl AliasTable {
+    /// Parses node aliases and site petnames, collecting errors by line.
     pub fn parse(text: &str) -> Result<AliasTable, Vec<LineError>> {
         let mut map = HashMap::new();
         let mut sites = HashMap::new();
@@ -135,6 +137,7 @@ impl AliasTable {
         }
     }
 
+    /// Looks up a node address by alias.
     pub fn get(&self, name: &str) -> Option<[u8; 16]> {
         self.map.get(&name.to_ascii_lowercase()).copied()
     }
@@ -150,10 +153,12 @@ impl AliasTable {
         self.map.contains_key(&n) || self.sites.contains_key(&n)
     }
 
+    /// Number of entries in the table.
     pub fn len(&self) -> usize {
         self.map.len() + self.sites.len()
     }
 
+    /// Returns whether the table contains no entries.
     pub fn is_empty(&self) -> bool {
         self.map.is_empty() && self.sites.is_empty()
     }
@@ -235,6 +240,7 @@ pub struct Pattern {
 }
 
 impl Pattern {
+    /// Parses one host and port pattern.
     pub fn parse(s: &str) -> Result<Pattern, String> {
         let (h, p) = s.rsplit_once(':').ok_or("pattern must be host:port")?;
         let host = if h == "*" {
@@ -260,6 +266,7 @@ impl Pattern {
         Ok(Pattern { host, port })
     }
 
+    /// Checks whether the rule covers the requested host and port.
     pub fn matches(&self, host: &str, port: u16) -> bool {
         self.port.is_none_or(|p| p == port)
             && self
@@ -289,6 +296,7 @@ fn parse_allow_key(s: &str) -> Option<([u8; 32], Option<[u8; 32]>)> {
 }
 
 impl AllowList {
+    /// Parses allow rules, reporting all invalid lines.
     pub fn parse(text: &str) -> Result<AllowList, Vec<LineError>> {
         let mut map: KeyPatterns = HashMap::new();
         let mut errs = Vec::new();
@@ -369,10 +377,12 @@ impl AllowList {
         AllowList { map }
     }
 
+    /// Number of allow rules.
     pub fn len(&self) -> usize {
         self.map.len()
     }
 
+    /// Returns whether the list has no rules.
     pub fn is_empty(&self) -> bool {
         self.map.is_empty()
     }

@@ -8,7 +8,7 @@
 //! matches, and the version is not lower than what it runs (rollback protection, Q8.2). The transport doesn't matter: the same
 //! bytes go over USB serial, Wi-Fi, BLE or LoRa, directly or relayed, on the `kin.fw` service ([`proto`]).
 //!
-//! [`Config`] is the device's settings blob (owner key, name, Wi-Fi network …), installed the same
+//! [`config::Config`] is the device's settings blob (owner key, name, Wi-Fi network …), installed the same
 //! way with [`Target::Config`], so even a settings change needs the owner's signature.
 
 use kin_crypto::blake2s::Blake2s;
@@ -19,6 +19,7 @@ use crate::identity::{Identity, PublicKey};
 /// Destination name of the update service on a device.
 pub const SERVICE: &str = "kin.fw";
 
+/// Prefix identifying a Kin firmware manifest.
 pub const MAGIC: [u8; 4] = *b"KNFW";
 /// Ed25519 only.
 pub const FORMAT: u8 = 1;
@@ -64,20 +65,23 @@ fn lms_params(key: &[u8]) -> Option<(lms::LmsParam, lms::LmotsParam)> {
         lms::LmotsParam::from_typecode(u32::from_be_bytes(key.get(4..8)?.try_into().ok()?))?;
     (key.len() == LMS_KEY_LEN && lms.m() == 32 && lmots.n() == 32).then_some((lms, lmots))
 }
+/// Size of the padded board name in bytes.
 pub const BOARD_LEN: usize = 16;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
+/// Where the device installs an update.
 pub enum Target {
     /// The app slot that isn't running (A ↔ B), booted on trial after the update.
     App = 0,
     /// The recovery image (the updater that is always bootable).
     Recovery = 1,
-    /// The device's [`Config`] blob.
+    /// The device's [`config::Config`] blob.
     Config = 2,
 }
 
 impl Target {
+    /// Decodes a target byte and rejects unknown targets.
     pub fn from_u8(v: u8) -> Option<Target> {
         match v {
             0 => Some(Target::App),
@@ -114,11 +118,17 @@ pub fn image_hash(image: &[u8]) -> [u8; 32] {
 /// checks it, and [`Manifest::sign_hybrid`] writes it out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Manifest {
+    /// Installation target for the payload.
     pub target: Target,
+    /// ASCII board name padded with zeros.
     pub board: [u8; BOARD_LEN],
+    /// Image version used for rollback checks.
     pub version: u32,
+    /// Payload size in bytes.
     pub len: u32,
+    /// BLAKE2s-256 digest of the payload.
     pub hash: [u8; 32],
+    /// Ed25519 public key used to check the signature.
     pub signer: PublicKey,
     /// The Ed25519 signature.
     pub signature: [u8; 64],
@@ -127,11 +137,17 @@ pub struct Manifest {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Reason a firmware manifest could not be decoded or verified.
 pub enum ManifestError {
+    /// The manifest length is invalid.
     Length,
+    /// The manifest prefix is missing or incorrect.
     Magic,
+    /// The manifest format is unsupported.
     Format,
+    /// The target byte is unknown.
     Target,
+    /// Signature verification failed.
     Signature,
     /// The LMS key or signature is malformed, or the signature doesn't verify.
     Lms,
@@ -162,7 +178,7 @@ impl Manifest {
     }
 
     /// Builds and signs a hybrid manifest for `image` and writes it to `out` (at least
-    /// [`HYBRID_SIGNED_LEN`] + 64 + the LMS signature's length); returns it and its length.
+    /// `HYBRID_SIGNED_LEN` + 64 + the LMS signature's length); returns it and its length.
     ///
     /// `lms` is a one-time key already reserved: the caller saved the LMS signer's advanced state
     /// before calling this (`LmsPrivateKey::reserve`), so a crash can't make it sign twice with one
@@ -349,6 +365,7 @@ impl Manifest {
         Ok(m)
     }
 
+    /// Checks whether the manifest names this board.
     pub fn board_is(&self, name: &str) -> bool {
         self.board == board_name(name)
     }
@@ -379,13 +396,17 @@ pub fn board_name(name: &str) -> [u8; BOARD_LEN] {
 pub mod config {
     use super::Blake2s;
 
+    /// Prefix identifying a Kin configuration block.
     pub const MAGIC: [u8; 4] = *b"KNCF";
+    /// Maximum encoded configuration length in bytes.
     pub const MAX_LEN: usize = 1024;
     /// Owner's Ed25519 public key (32 bytes): signs updates and config changes.
     pub const OWNER: u8 = 1;
     /// Human name, shown on the screen and in announces.
     pub const NAME: u8 = 2;
+    /// Tag for the Wi-Fi network name.
     pub const WIFI_SSID: u8 = 3;
+    /// Tag for the Wi-Fi password.
     pub const WIFI_PASSWORD: u8 = 4;
     /// UDP peer for the Wi-Fi interface: "host:port" text.
     pub const WIFI_PEER: u8 = 5;
@@ -449,14 +470,17 @@ pub mod config {
             (i == body.len()).then_some(Config { body })
         }
 
+        /// Returns the first value with this tag.
         pub fn get(&self, tag: u8) -> Option<&'a [u8]> {
             self.iter().find(|(t, _)| *t == tag).map(|(_, v)| v)
         }
 
+        /// Reads the first value as UTF-8, returning `None` for missing or invalid text.
         pub fn get_str(&self, tag: u8) -> Option<&'a str> {
             core::str::from_utf8(self.get(tag)?).ok()
         }
 
+        /// Returns the owner key if the field contains exactly 32 bytes.
         pub fn owner(&self) -> Option<[u8; 32]> {
             self.get(OWNER)?.try_into().ok()
         }
@@ -467,6 +491,7 @@ pub mod config {
             self.get(OWNER_LMS)
         }
 
+        /// Visits the configuration fields in encoded order.
         pub fn iter(&self) -> impl Iterator<Item = (u8, &'a [u8])> + 'a {
             let body = self.body;
             let mut i = 0;
@@ -501,35 +526,55 @@ pub mod config {
 /// "Owner only" = the session's initiator static key (authenticated by the handshake) is the
 /// owner's key: the client connects with the owner's identity.
 pub mod proto {
+    /// Accept the update and specify the byte offset to resume from.
     pub const ACCEPT: u8 = b'O';
+    /// Confirm that the image was verified and installed.
     pub const DONE: u8 = b'D';
+    /// Report a refusal code and diagnostic text.
     pub const ERROR: u8 = b'E';
+    /// Request the running slot, version and device status.
     pub const INFO: u8 = b'I';
+    /// Return device status as UTF-8 text.
     pub const INFO_REPLY: u8 = b'i';
+    /// Request a normal reboot.
     pub const REBOOT: u8 = b'R';
+    /// Request a one-time boot into recovery.
     pub const RECOVERY: u8 = b'B';
+    /// Acknowledge the reboot before restarting.
     pub const REBOOT_ACK: u8 = b'r';
+    /// Reject a command that requires the owner identity.
     pub const NOT_OWNER: u8 = b'n';
     /// `S` + page (0–7): one 128-byte page of the device's 128×64 screen (anyone may ask);
     /// the reply is `s` + page + the page's 128 bytes (one byte per column, bit 0 at the top).
     pub const SCREEN: u8 = b'S';
+    /// Return one numbered page of screen pixels.
     pub const SCREEN_REPLY: u8 = b's';
+    /// Number of pages in a complete screen image.
     pub const SCREEN_PAGES: u8 = 8;
 
     /// Why a device refused or failed an update (the byte after `E`).
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     #[repr(u8)]
     pub enum Refusal {
+        /// Manifest decoding or signature verification failed.
         BadManifest = 1,
+        /// The signer is not the configured owner.
         NotOwner = 2,
+        /// The image targets another board.
         WrongBoard = 3,
+        /// The version is older than the running image.
         TooOld = 4,
+        /// The payload exceeds the slot capacity.
         TooLarge = 5,
+        /// Another update is in progress.
         Busy = 6,
+        /// The received image digest differs from the manifest.
         HashMismatch = 7,
+        /// Writing the image to flash failed.
         Flash = 8,
         /// Recovery can't replace itself while running; update it from the app.
         TargetRunning = 9,
+        /// No owner key has been provisioned.
         NoOwner = 10,
         /// A stream to the board's other destination (`kin.node`): updates go to `kin.fw`.
         NotUpdateService = 11,
@@ -538,6 +583,7 @@ pub mod proto {
     }
 
     impl Refusal {
+        /// Decodes a refusal byte, returning `None` for unknown codes.
         pub fn from_u8(v: u8) -> Option<Refusal> {
             use Refusal::*;
             const ALL: [Refusal; 12] = [
@@ -556,6 +602,7 @@ pub mod proto {
             ];
             ALL.into_iter().find(|r| *r as u8 == v)
         }
+        /// Returns a short explanation suitable for the update client.
         pub fn text(self) -> &'static str {
             match self {
                 Refusal::BadManifest => "bad manifest or signature",

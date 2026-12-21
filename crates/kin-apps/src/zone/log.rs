@@ -10,6 +10,7 @@ use kin_crypto::ed25519::{self, SigningKey};
 
 use crate::web::proto::{Out, ProtoError, fields, hash_value, int_value};
 
+/// Digest of a log leaf or internal tree node.
 pub type Hash = [u8; 32];
 
 const HEAD_TAG: &[u8] = b"kin.zone.head\0";
@@ -178,10 +179,13 @@ pub fn verify_consistency(m: u64, n: u64, old: &Hash, new: &Hash, proof: &[Hash]
 /// A signed tree head: the log's size and root at a time, signed by the zone's key.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TreeHead {
+    /// Number of entries covered by this tree head.
     pub size: u64,
+    /// Root hash of the log at this size.
     pub root: Hash,
     /// Unix seconds.
     pub time: u64,
+    /// Zone signature over the tree head.
     pub sig: [u8; 64],
 }
 
@@ -212,6 +216,7 @@ impl TreeHead {
         }
     }
 
+    /// Checks the head signature with the zone key.
     pub fn verify(&self, zone_key: &[u8; 32]) -> bool {
         ed25519::verify(
             zone_key,
@@ -220,6 +225,7 @@ impl TreeHead {
         )
     }
 
+    /// Encodes the signed tree head.
     pub fn encode(&self) -> Vec<u8> {
         let mut o = Out::default();
         o.int(id::SIZE, self.size);
@@ -229,6 +235,7 @@ impl TreeHead {
         o.0
     }
 
+    /// Parses a tree head without checking its signature.
     pub fn decode(b: &[u8]) -> Result<TreeHead, ProtoError> {
         let (mut size, mut root, mut time, mut sig) = (None, None, None, None);
         for (fid, v) in fields(b)? {
@@ -257,7 +264,12 @@ pub enum Compare {
     /// The same head, or the same tree (size and root) signed at another time.
     Same,
     /// A different tree: a consistency proof between the two sizes (`from` ≤ `to`) settles it.
-    NeedProof { from: u64, to: u64 },
+    NeedProof {
+        /// Size of the earlier tree.
+        from: u64,
+        /// Size of the later tree.
+        to: u64,
+    },
     /// The same size with a different root: two histories, both signed by the zone. The two
     /// heads are the evidence.
     Fork,

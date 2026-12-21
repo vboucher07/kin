@@ -18,18 +18,24 @@ use crate::web::names::Hint;
 /// Why the registry refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Refused {
+    /// The label violates zone policy.
     Label(String),
     /// Held by another key (until it lapses, plus [`GRACE`]).
     Taken {
+        /// Key that currently holds the label.
         holder: [u8; 32],
+        /// Time until which the label is reserved.
         until: u64,
     },
     /// Its accent variant or look-alike skeleton matches a label held by another key.
     LookAlike(String),
+    /// No grant exists for this label.
     NoSuchName,
     /// A handover or recovery whose signature or key doesn't check.
     NotAuthorised(&'static str),
+    /// No pending recovery matches the request.
     NoPendingRecovery,
+    /// The submitted grant failed validation.
     Bad(GrantError),
 }
 
@@ -52,7 +58,9 @@ impl core::fmt::Display for Refused {
 /// A recovery waiting for its delay.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pending {
+    /// Name awaiting recovery.
     pub label: String,
+    /// Proposed replacement holder.
     pub new_key: [u8; 32],
     /// When it takes effect (the log time of the request plus [`RECOVERY_DELAY`]).
     pub due: u64,
@@ -61,19 +69,23 @@ pub struct Pending {
 /// A zone's registry.
 #[derive(Debug, Clone)]
 pub struct Registry {
+    /// Name of the zone served by this registry.
     pub zone: String,
+    /// Public key used to verify zone signatures.
     pub key: [u8; 32],
     /// Signed entries, in log order.
     pub entries: Vec<Vec<u8>>,
     leaves: Vec<Hash>,
     /// Current grant per label: (entry index, grant).
     current: Vec<(u64, Grant)>,
+    /// Recovery requests still awaiting completion.
     pub pending: Vec<Pending>,
     /// The scripts this zone grants labels in (its policy, not in the log): `latin` unless set.
     pub scripts: Vec<String>,
 }
 
 impl Registry {
+    /// Starts an empty registry for a zone and its verification key.
     pub fn new(zone: &str, key: [u8; 32]) -> Registry {
         Registry {
             zone: zone.into(),
@@ -124,6 +136,7 @@ impl Registry {
         Ok(())
     }
 
+    /// Finds the current grant for a label.
     pub fn get(&self, label: &str) -> Option<&Grant> {
         self.current
             .iter()
@@ -131,6 +144,7 @@ impl Registry {
             .map(|c| &c.1)
     }
 
+    /// Iterates over current grants, omitting superseded entries.
     pub fn grants(&self) -> impl Iterator<Item = &Grant> {
         self.current.iter().map(|c| &c.1)
     }

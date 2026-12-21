@@ -6,7 +6,9 @@ use std::collections::HashMap;
 /// Why a document was rejected. `at` is the byte offset where decoding stopped.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DecodeError {
+    /// Byte offset where decoding failed.
     pub at: usize,
+    /// Description of the malformed input.
     pub what: &'static str,
 }
 
@@ -20,18 +22,24 @@ impl std::error::Error for DecodeError {}
 
 /// Wire types: the low 2 bits of a field key.
 pub const WIRE_INT: u64 = 0;
+/// Wire tag for a length-prefixed byte string.
 pub const WIRE_BYTES: u64 = 1;
+/// Wire tag for a string table reference.
 pub const WIRE_STR: u64 = 2;
 
 /// A field value. The wire type is implied by the variant.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Value {
+    /// Unsigned integer encoded as a varint.
     Int(u64),
+    /// Raw length-prefixed bytes.
     Bytes(Vec<u8>),
+    /// Text encoded through the string table.
     Str(String),
 }
 
 impl Value {
+    /// Returns the wire tag for this value.
     pub fn wire(&self) -> u64 {
         match self {
             Value::Int(_) => WIRE_INT,
@@ -44,23 +52,28 @@ impl Value {
 /// One field: an ID (meaning fixed by the spec) and a value.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Field {
+    /// Field number defined by the enclosing message.
     pub id: u64,
+    /// Contents of the field.
     pub value: Value,
 }
 
 impl Field {
+    /// Builds an integer field.
     pub fn int(id: u64, v: u64) -> Field {
         Field {
             id,
             value: Value::Int(v),
         }
     }
+    /// Builds a text field.
     pub fn str(id: u64, s: impl Into<String>) -> Field {
         Field {
             id,
             value: Value::Str(s.into()),
         }
     }
+    /// Builds a binary field.
     pub fn bytes(id: u64, b: impl Into<Vec<u8>>) -> Field {
         Field {
             id,
@@ -74,10 +87,12 @@ pub fn zigzag(v: i64) -> u64 {
     ((v << 1) ^ (v >> 63)) as u64
 }
 
+/// Restores a signed integer from its zigzag encoding.
 pub fn unzigzag(v: u64) -> i64 {
     ((v >> 1) as i64) ^ -((v & 1) as i64)
 }
 
+/// Appends an unsigned variable-length integer.
 pub fn put_varint(out: &mut Vec<u8>, mut v: u64) {
     while v >= 0x80 {
         out.push((v as u8) | 0x80);
@@ -90,18 +105,22 @@ pub fn put_varint(out: &mut Vec<u8>, mut v: u64) {
 #[derive(Debug)]
 pub struct Reader<'a> {
     buf: &'a [u8],
+    /// Current byte position in the input.
     pub pos: usize,
 }
 
 impl<'a> Reader<'a> {
+    /// Starts reading at the first byte.
     pub fn new(buf: &'a [u8]) -> Reader<'a> {
         Reader { buf, pos: 0 }
     }
 
+    /// Constructs an error at the current byte position.
     pub fn err(&self, what: &'static str) -> DecodeError {
         DecodeError { at: self.pos, what }
     }
 
+    /// Checks whether all input has been consumed.
     pub fn is_empty(&self) -> bool {
         self.pos == self.buf.len()
     }
@@ -144,6 +163,7 @@ impl<'a> Reader<'a> {
         Ok(v as usize)
     }
 
+    /// Borrows the next `n` bytes and advances the cursor.
     pub fn take(&mut self, n: usize) -> Result<&'a [u8], DecodeError> {
         if self.buf.len() - self.pos < n {
             return Err(self.err("truncated"));
@@ -159,6 +179,7 @@ impl<'a> Reader<'a> {
 pub struct Strings(pub Vec<String>);
 
 impl Strings {
+    /// Reads the string table under the supplied limits.
     pub fn read(
         r: &mut Reader<'_>,
         lim: &crate::web::page::Limits,
@@ -178,6 +199,7 @@ impl Strings {
         Ok(Strings(v))
     }
 
+    /// Resolves a string index or reports an invalid reference.
     pub fn get(&self, r: &Reader<'_>, i: u64) -> Result<&str, DecodeError> {
         self.0
             .get(i as usize)
@@ -194,6 +216,7 @@ pub struct StringTable {
 }
 
 impl StringTable {
+    /// Returns a string index, adding the string if needed.
     pub fn intern(&mut self, s: &str) -> u64 {
         if let Some(&i) = self.index.get(s) {
             return i;
@@ -204,6 +227,7 @@ impl StringTable {
         i
     }
 
+    /// Appends the encoded string table.
     pub fn write(&self, out: &mut Vec<u8>) {
         put_varint(out, self.list.len() as u64);
         for s in &self.list {
@@ -220,6 +244,7 @@ pub fn sorted(fields: &[Field]) -> Vec<&Field> {
     v
 }
 
+/// Encodes fields using the supplied string table.
 pub fn put_fields(out: &mut Vec<u8>, st: &mut StringTable, fields: &[Field]) {
     put_varint(out, fields.len() as u64);
     for f in sorted(fields) {
@@ -244,6 +269,7 @@ pub fn intern_fields(st: &mut StringTable, fields: &[Field]) {
     }
 }
 
+/// Reads fields and resolves string references.
 pub fn read_fields(
     r: &mut Reader<'_>,
     strings: &Strings,

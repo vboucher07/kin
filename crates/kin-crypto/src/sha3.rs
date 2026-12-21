@@ -1,4 +1,4 @@
-//! SHA-3 and SHAKE (Keccak-f[1600]), as specified in FIPS 202.
+//! SHA-3 and SHAKE (`Keccak-f[1600]`), as specified in FIPS 202.
 //!
 //! Provides:
 //! - [`Sha3_256`] (rate 136 bytes, 32-byte digest)
@@ -15,7 +15,7 @@
 
 use core::fmt;
 
-/// Keccak-f[1600] round constants (FIPS 202 §3.2.5).
+/// `Keccak-f[1600]` round constants (FIPS 202 §3.2.5).
 const RC: [u64; 24] = [
     0x0000_0000_0000_0001,
     0x0000_0000_0000_8082,
@@ -53,7 +53,7 @@ const PI: [usize; 24] = [
     10, 7, 11, 17, 18, 3, 5, 16, 8, 21, 24, 4, 15, 23, 19, 13, 12, 2, 20, 14, 22, 9, 6, 1,
 ];
 
-/// The 24-round Keccak-f[1600] permutation on a 25-lane state (FIPS 202 §3.3).
+/// The 24-round `Keccak-f[1600]` permutation on a 25-lane state (FIPS 202 §3.3).
 pub(crate) fn keccak_f1600(a: &mut [u64; 25]) {
     for &rc in &RC {
         // Theta.
@@ -243,14 +243,17 @@ impl Default for Sha3_256 {
 }
 
 impl Sha3_256 {
+    /// Starts with an empty message.
     pub const fn new() -> Self {
         Self(Sponge::new())
     }
 
+    /// Appends the next chunk of the message.
     pub fn update(&mut self, data: &[u8]) {
         self.0.update(data);
     }
 
+    /// Consumes the state and returns the digest of all chunks supplied so far.
     pub fn finalize(mut self) -> [u8; 32] {
         self.0.pad_and_permute();
         let mut out = [0u8; 32];
@@ -258,6 +261,7 @@ impl Sha3_256 {
         out
     }
 
+    /// Hashes a complete message in one call.
     pub fn digest(data: &[u8]) -> [u8; 32] {
         let mut h = Self::new();
         h.update(data);
@@ -282,14 +286,17 @@ impl Default for Sha3_512 {
 }
 
 impl Sha3_512 {
+    /// Starts with an empty message.
     pub const fn new() -> Self {
         Self(Sponge::new())
     }
 
+    /// Appends the next chunk of the message.
     pub fn update(&mut self, data: &[u8]) {
         self.0.update(data);
     }
 
+    /// Consumes the state and returns the digest of all chunks supplied so far.
     pub fn finalize(mut self) -> [u8; 64] {
         self.0.pad_and_permute();
         let mut out = [0u8; 64];
@@ -297,6 +304,7 @@ impl Sha3_512 {
         out
     }
 
+    /// Hashes a complete message in one call.
     pub fn digest(data: &[u8]) -> [u8; 64] {
         let mut h = Self::new();
         h.update(data);
@@ -331,19 +339,23 @@ impl fmt::Debug for Shake128Reader {
 }
 
 impl Shake128 {
+    /// Starts with an empty message.
     pub const fn new() -> Self {
         Self(Sponge::new())
     }
 
+    /// Appends the next chunk of the message.
     pub fn update(&mut self, data: &[u8]) {
         self.0.update(data);
     }
 
+    /// Ends the input and returns a reader positioned at the first output byte.
     pub fn finalize_xof(mut self) -> Shake128Reader {
         self.0.pad_and_permute();
         Shake128Reader(self.0)
     }
 
+    /// Fills `out` with the first `out.len()` bytes of output for `data`.
     pub fn xof(data: &[u8], out: &mut [u8]) {
         let mut s = Self::new();
         s.update(data);
@@ -352,6 +364,7 @@ impl Shake128 {
 }
 
 impl Shake128Reader {
+    /// Fills `out` with the next bytes of output and advances the reader.
     pub fn read(&mut self, out: &mut [u8]) {
         self.0.squeeze(out);
     }
@@ -384,19 +397,23 @@ impl fmt::Debug for Shake256Reader {
 }
 
 impl Shake256 {
+    /// Starts with an empty message.
     pub const fn new() -> Self {
         Self(Sponge::new())
     }
 
+    /// Appends the next chunk of the message.
     pub fn update(&mut self, data: &[u8]) {
         self.0.update(data);
     }
 
+    /// Ends the input and returns a reader positioned at the first output byte.
     pub fn finalize_xof(mut self) -> Shake256Reader {
         self.0.pad_and_permute();
         Shake256Reader(self.0)
     }
 
+    /// Fills `out` with the first `out.len()` bytes of output for `data`.
     pub fn xof(data: &[u8], out: &mut [u8]) {
         let mut s = Self::new();
         s.update(data);
@@ -405,6 +422,7 @@ impl Shake256 {
 }
 
 impl Shake256Reader {
+    /// Fills `out` with the next bytes of output and advances the reader.
     pub fn read(&mut self, out: &mut [u8]) {
         self.0.squeeze(out);
     }

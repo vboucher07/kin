@@ -1706,6 +1706,7 @@ pub fn action_feedback(v: &Value) -> Option<(u64, &[u8])> {
 /// A value received from a graph node.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Value {
+    /// Topic identifier in the publisher’s catalog.
     pub topic_id: u64,
     /// The publisher's sequence number: a gap means values were skipped (rate, "latest
     /// only", deadline).
@@ -2525,6 +2526,7 @@ pub struct CatalogCache {
 }
 
 impl CatalogCache {
+    /// Creates a cache backed by the given directory. Pass `None` to keep catalogs in memory only.
     pub fn new(dir: Option<PathBuf>) -> CatalogCache {
         CatalogCache {
             dir,

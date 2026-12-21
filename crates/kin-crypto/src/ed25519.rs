@@ -26,12 +26,12 @@
 //! ```
 //!
 //! Secrets here are `a`, `prefix`, `r` and everything derived from them before `S` is published,
-//! so `[r]B`, `[a]B` and the scalar arithmetic are constant time (see [`mul_ct`], [`Scalar`]).
+//! so `[r]B`, `[a]B` and the scalar arithmetic are constant time (see `mul_ct`, `Scalar`).
 //!
 //! # Verification (RFC 8032 §5.1.7)
 //!
-//! Check `[S]B = R + [k]A`, written as `[S]B + [k](-A) == R`. Everything involved is public, so
-//! this uses a faster variable-time double-scalar multiplication ([`double_mul_vartime`]).
+//! Check ``[S]B = R + [k]A``, written as `[S]B + [k](-A) == R`. Everything involved is public, so
+//! this uses a faster variable-time double-scalar multiplication (`double_mul_vartime`).
 //! Encodings are checked strictly: `S < L`, and A and R must be canonical, valid points.
 
 use crate::field25519::Fe;
@@ -525,7 +525,7 @@ impl core::fmt::Debug for SigningKey {
 }
 
 /// Strict RFC 8032 verification: reject non-canonical S (S >= L), non-canonical/invalid A or R
-/// encodings; cofactorless equation [S]B = R + [k]A.
+/// encodings; cofactorless equation `[S]B = R + [k]A`.
 ///
 /// Variable time: every input is public.
 ///

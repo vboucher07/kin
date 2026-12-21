@@ -40,11 +40,15 @@ const ENTRY_FIXED: usize = 19;
 /// What a request asks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Op {
+    /// List the entries in a directory.
     List,
+    /// Read metadata for one path.
     Stat,
     /// `length` bytes (or fewer, at the end of the file) from `offset`.
     Read {
+        /// Byte position at which to start reading.
         offset: u64,
+        /// Maximum number of bytes to return.
         length: u64,
     },
 }
@@ -62,15 +66,20 @@ impl Op {
 /// A decoded request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Request {
+    /// Operation requested by the client.
     pub op: Op,
+    /// Path relative to the shared root.
     pub path: String,
 }
 
 /// Why a request could not be decoded or encoded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RequestError {
+    /// The request does not begin with the file protocol prefix.
     BadMagic,
+    /// The server cannot read this protocol version.
     UnsupportedVersion(u8),
+    /// The operation code is unknown.
     UnsupportedOp(u8),
     /// Over [`MAX_PATH`] bytes or not UTF-8.
     BadPath,
@@ -87,6 +96,7 @@ impl RequestError {
 }
 
 impl Request {
+    /// Builds a request for an operation on a relative path.
     pub fn new(op: Op, path: &str) -> Request {
         Request {
             op,
@@ -160,18 +170,24 @@ fn be_u64(b: &[u8]) -> u64 {
 /// Response status byte.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Status {
+    /// The operation succeeded.
     Ok = 0,
+    /// The requested path was not found.
     NotFound = 1,
     /// The initiator is not in the allow file, or the path leaves the root.
     Denied = 2,
+    /// The server rejected the request format or path.
     BadRequest = 3,
     /// LIST on a file, READ on a directory, offset past the end.
     WrongKind = 4,
+    /// The server encountered an I/O error.
     Io = 5,
+    /// The server cannot perform this operation.
     Unsupported = 6,
 }
 
 impl Status {
+    /// Decodes a response status byte.
     pub fn from_u8(b: u8) -> Option<Status> {
         Some(match b {
             0 => Status::Ok,
@@ -189,8 +205,11 @@ impl Status {
 /// Kind of a directory entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Kind {
+    /// A directory that can contain entries.
     Dir = 0,
+    /// A regular file.
     File = 1,
+    /// Another kind of filesystem object.
     Other = 2,
 }
 
@@ -207,13 +226,16 @@ impl Kind {
 /// Kind, size and modification time of a path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Meta {
+    /// Type of filesystem object.
     pub kind: Kind,
+    /// File size in bytes.
     pub size: u64,
     /// Unix seconds (0 if unknown).
     pub mtime: u64,
 }
 
 impl Meta {
+    /// Writes the metadata in wire order.
     pub fn encode(&self) -> [u8; META_LEN] {
         let mut o = [0u8; META_LEN];
         o[0] = self.kind as u8;
@@ -238,7 +260,9 @@ impl Meta {
 /// One LIST record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
+    /// Entry name within its directory.
     pub name: String,
+    /// Metadata returned with this entry.
     pub meta: Meta,
 }
 

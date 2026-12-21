@@ -15,6 +15,18 @@
 //! - [`emergency`]: Discovering local area-advertised emergency services.
 //!
 //! Errors are returned as short human-readable messages (`String`).
+//!
+//! Split a complete [`http`] response before interpreting its body.
+//!
+//! ```
+//! use kin_web::http::split_response;
+//!
+//! let reply = b"HTTP/1.0 200 OK\r\nContent-Length: 2\r\n\r\nok";
+//! let (head, body) = split_response(reply).unwrap();
+//! assert_eq!(head.status, 200);
+//! assert_eq!(body, b"ok");
+//! ```
+#![warn(missing_docs)]
 
 use std::io;
 use std::time::Duration;

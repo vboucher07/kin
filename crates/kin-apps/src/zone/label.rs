@@ -19,7 +19,9 @@ pub const MAX_NAME: usize = 253;
 /// Why a label or name was refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LabelError {
+    /// The label is empty.
     Empty,
+    /// The label exceeds the allowed length.
     TooLong,
     /// A character outside the scripts this version accepts.
     Character(char),

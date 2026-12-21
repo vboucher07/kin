@@ -16,7 +16,9 @@ use crate::web::names::Hint;
 use crate::web::proto::{Out, ProtoError, fields, hash_value, int_value, str_value};
 use crate::web::wire::put_varint;
 
+/// Prefix identifying an encoded grant.
 pub const GRANT_MAGIC: [u8; 4] = *b"KING";
+/// Supported grant format version.
 pub const GRANT_VERSION: u64 = 0;
 /// Largest grant.
 pub const MAX_GRANT: usize = 4096;
@@ -68,9 +70,11 @@ pub struct Grant {
     pub holder: [u8; 32],
     /// Unix seconds.
     pub issued: u64,
+    /// Expiration time in Unix seconds.
     pub expires: u64,
     /// A key that may move the name after [`RECOVERY_DELAY`] if the holder's key is lost.
     pub recovery: Option<[u8; 32]>,
+    /// Rights or delegation represented by the grant.
     pub kind: Kind,
     /// The holder's previous key, for [`Kind::Handover`] and [`Kind::Recovered`].
     pub previous: Option<[u8; 32]>,
@@ -81,8 +85,11 @@ pub struct Grant {
 /// Why a grant or its proof was rejected.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GrantError {
+    /// The grant encoding is malformed.
     Malformed(&'static str),
+    /// A protocol field could not be read.
     Field(ProtoError),
+    /// The signature did not verify.
     BadSignature,
     /// Not under the zone or for the label that was asked for, or not by the zone's key.
     Mismatch(&'static str),
@@ -295,12 +302,16 @@ impl Grant {
 pub struct Proven {
     /// The grant's signed bytes (the log's leaf).
     pub grant: Vec<u8>,
+    /// Position of the grant in the zone log.
     pub index: u64,
+    /// Signed log head covering this grant.
     pub head: TreeHead,
+    /// Sibling hashes proving inclusion in the log.
     pub path: Vec<Hash>,
 }
 
 impl Proven {
+    /// Encodes the grant together with its inclusion proof.
     pub fn encode(&self) -> Vec<u8> {
         let mut o = Out::default();
         o.bytes(id::P_GRANT, &self.grant);
@@ -312,6 +323,7 @@ impl Proven {
         o.0
     }
 
+    /// Reads a grant and its proof from the supplied bytes.
     pub fn decode(b: &[u8]) -> Result<Proven, GrantError> {
         if b.len() > MAX_GRANT * 2 {
             return Err(GrantError::Malformed("too large"));
@@ -368,13 +380,17 @@ impl Proven {
 /// the current holder, to cancel a pending one (`new_key` is then the holder's own key).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Recovery {
+    /// Zone responsible for the recovery.
     pub zone: String,
+    /// Label whose holder is changing.
     pub label: String,
+    /// Proposed holder key, or the current key when canceling.
     pub new_key: [u8; 32],
     /// Unix seconds when signed.
     pub time: u64,
     /// The key that signed.
     pub signer: [u8; 32],
+    /// Whether this request cancels a pending recovery.
     pub cancel: bool,
 }
 
@@ -419,6 +435,7 @@ impl Recovery {
         signed(&magic, &body, &k.sign(&msg(tag, &body)))
     }
 
+    /// Parses a signed recovery request.
     pub fn decode(b: &[u8]) -> Result<Recovery, GrantError> {
         let cancel = b.get(..4) == Some(&CANCEL_MAGIC[..]);
         let (magic, tag) = if cancel {

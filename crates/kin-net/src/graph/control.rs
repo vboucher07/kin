@@ -11,16 +11,27 @@ use super::codec::{Error, Reader, Writer};
 /// Largest control message body, in bytes: a catalog.
 pub const MAX_BODY: usize = MAX_CATALOG;
 
+/// Request the current catalog.
 pub const CATALOG_GET: u8 = 1;
+/// Return the requested catalog.
 pub const CATALOG: u8 = 2;
+/// Request a topic subscription.
 pub const SUBSCRIBE: u8 = 3;
+/// Confirm a subscription and its delivery settings.
 pub const SUBSCRIBED: u8 = 4;
+/// End a subscription.
 pub const UNSUBSCRIBE: u8 = 5;
+/// Decline or terminate a request.
 pub const REFUSED: u8 = 6;
+/// Distribute a new key for a sealed topic.
 pub const TOPIC_KEY: u8 = 7;
+/// Notify peers of a new catalog hash.
 pub const CATALOG_CHANGED: u8 = 8;
+/// Report whether group delivery is working.
 pub const BROADCAST: u8 = 9;
+/// Request access to the local transport.
 pub const LOCAL_GET: u8 = 10;
+/// Return local socket and ticket information.
 pub const LOCAL: u8 = 11;
 
 /// `REFUSED` reasons (§6).
@@ -52,7 +63,9 @@ pub mod mode {
 /// `SUBSCRIBED`'s fields.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Subscribed<'a> {
+    /// Topic identifier in the publisher’s catalog.
     pub topic_id: u64,
+    /// Delivery settings accepted by the publisher.
     pub granted: Delivery,
     /// The topic's type hash.
     pub type_hash: Option<&'a [u8; 16]>,
@@ -77,7 +90,9 @@ pub enum Control<'a> {
     CatalogChanged([u8; 16]),
     /// A peer subscribes to a topic.
     Subscribe {
+        /// Topic to subscribe to.
         topic_id: u64,
+        /// Requested delivery settings.
         request: Delivery,
         /// A capability token (§12), unchecked here.
         token: Option<&'a [u8]>,
@@ -89,27 +104,50 @@ pub enum Control<'a> {
     /// The node accepted a subscription with these settings.
     Subscribed(Subscribed<'a>),
     /// The peer hears the topic's group values (`hearing`), or stopped hearing them (§8.3).
-    Broadcast { topic_id: u64, hearing: bool },
+    Broadcast {
+        /// Topic sent over the group channel.
+        topic_id: u64,
+        /// Whether the subscriber receives the group traffic.
+        hearing: bool,
+    },
     /// A new topic key for a sealed topic (§8.2).
     TopicKey {
+        /// Topic whose key changed.
         topic_id: u64,
+        /// Generation of the new key.
         epoch: u64,
+        /// Key for values published in this epoch.
         key: &'a [u8; 32],
     },
     /// A peer ends a subscription.
-    Unsubscribe { topic_id: u64 },
+    Unsubscribe {
+        /// Topic to stop receiving.
+        topic_id: u64,
+    },
     /// The node refused (or ended) a subscription or request: [`reason`].
-    Refused { id: u64, reason: u64 },
+    Refused {
+        /// Identifier of the refused request.
+        id: u64,
+        /// Refusal code from [`reason`].
+        reason: u64,
+    },
     /// The peer asks for the node's local path (§9).
     LocalGet,
     /// The node's local path: its socket and a ticket for this session (both absent if it has
     /// none).
     Local {
+        /// Local socket path, if available.
         path: Option<&'a [u8]>,
+        /// Session ticket for the local socket.
         ticket: Option<&'a [u8; 32]>,
     },
     /// A message of another type, not checked here.
-    Other { kind: u8, body: &'a [u8] },
+    Other {
+        /// Unrecognized message type.
+        kind: u8,
+        /// Unparsed message payload.
+        body: &'a [u8],
+    },
 }
 
 /// Reads one message from the start of `buf`. `Ok(None)`: not all of it has arrived yet.
@@ -424,6 +462,7 @@ pub fn refused(buf: &mut [u8], id: u64, reason: u64) -> Result<usize, Error> {
 /// The head of a value stream (§6): `topic_id:varint ‖ seq:varint ‖ stamp:i64 LE`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ValueHead {
+    /// Topic identifier in the publisher’s catalog.
     pub topic_id: u64,
     /// Counts up per topic from 0.
     pub seq: u64,

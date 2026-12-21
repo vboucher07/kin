@@ -91,9 +91,11 @@ impl From<CallError> for io::Error {
 /// How an action ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ActionOutcome {
+    /// The action completed and returned its encoded result.
     Succeeded(Vec<u8>),
     /// Canceled; the action's last result value (may be empty).
     Canceled(Vec<u8>),
+    /// The server stopped the action and supplied a reason.
     Aborted(String),
 }
 
