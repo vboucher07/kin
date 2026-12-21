@@ -24,7 +24,19 @@
 //! - No branches, loop bounds or memory indices that depend on secret data.
 //! - Must build for `thumbv6m-none-eabi` (Cortex-M0+), which has no 32×32→64 multiply instruction.
 //! - Secrets are wiped on drop where the type owns them.
+//!
+//! Hash a message in chunks or pass the whole slice to the same algorithm.
+//!
+//! ```
+//! use kin_crypto::sha3::Sha3_256;
+//!
+//! let mut hash = Sha3_256::new();
+//! hash.update(b"hello ");
+//! hash.update(b"world");
+//! assert_eq!(hash.finalize(), Sha3_256::digest(b"hello world"));
+//! ```
 #![no_std]
+#![warn(missing_docs)]
 
 // The optional `std` feature only enables runtime CPU feature detection (x86_64/aarch64 SIMD/AES).
 #[cfg(any(test, feature = "std"))]

@@ -195,6 +195,7 @@ impl<A> core::fmt::Debug for Live<A> {
 }
 
 impl<A: LiveApp> Live<A> {
+    /// Wraps the application in shared live state.
     pub fn new(app: A) -> Arc<Live<A>> {
         Arc::new(Live {
             state: Mutex::new((app, 0)),
@@ -220,6 +221,7 @@ impl<A: LiveApp> Live<A> {
         f(&self.lock().0)
     }
 
+    /// Renders the current page at this path, if it exists.
     pub fn render(&self, path: &str) -> Option<Page> {
         self.lock().0.render(path)
     }
@@ -263,6 +265,7 @@ pub struct Sender {
 }
 
 impl Sender {
+    /// Builds the next frame, skipping an unchanged page.
     pub fn next(&mut self, page: Page) -> Option<Frame> {
         let frame = match &self.sent {
             None => Frame::Page(Doc::Page(page.clone()).encode()),
@@ -344,6 +347,7 @@ pub fn read_events(mut r: impl Read, mut f: impl FnMut(Event)) -> io::Result<()>
 /// The client side: the current page, kept up to date by frames.
 #[derive(Debug, Default)]
 pub struct Viewer {
+    /// Most recent page after applying received frames.
     pub page: Option<Page>,
 }
 

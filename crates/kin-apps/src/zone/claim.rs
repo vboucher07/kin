@@ -38,19 +38,26 @@ pub enum Proof {
     Dns,
     /// The phone number the label spells; `code` is the one the registry sent (absent in the
     /// first claim, which asks for it).
-    Number { code: Option<String> },
+    Number {
+        /// Verification code, if already received.
+        code: Option<String>,
+    },
 }
 
 /// A signed claim.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Claim {
+    /// Zone in which to claim the name.
     pub zone: String,
+    /// Requested label within the zone.
     pub label: String,
     /// The key that wants the name, and signed the claim.
     pub holder: [u8; 32],
+    /// Key authorized to initiate recovery.
     pub recovery: Option<[u8; 32]>,
     /// Unix seconds when signed.
     pub time: u64,
+    /// Evidence supplied in support of this claim.
     pub proof: Proof,
 }
 
@@ -109,6 +116,7 @@ impl Claim {
         signed(&CLAIM_MAGIC, &body, &k.sign(&msg(CLAIM_TAG, &body)))
     }
 
+    /// Parses a signed claim from its wire representation.
     pub fn decode(b: &[u8]) -> Result<Claim, GrantError> {
         let (body, sig) = unsigned(b, &CLAIM_MAGIC, 1024)?;
         let (mut zone, mut label, mut holder, mut recovery, mut time, mut proof, mut code) =

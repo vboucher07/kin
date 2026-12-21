@@ -23,7 +23,9 @@ use super::{Schema, SchemaError};
 /// Bounds for ROS's unbounded strings and sequences.
 #[derive(Debug, Clone, Copy)]
 pub struct Bounds {
+    /// Byte limit for an unbounded ROS string.
     pub max_string: u64,
+    /// Element limit for an unbounded ROS sequence.
     pub max_sequence: u64,
 }
 
@@ -39,8 +41,11 @@ impl Default for Bounds {
 /// One `.msg` file: its package (`sensor_msgs`), type name (`Image`) and text.
 #[derive(Debug, Clone)]
 pub struct MsgFile<'a> {
+    /// ROS package containing the message.
     pub package: &'a str,
+    /// Message name within the package.
     pub name: &'a str,
+    /// Contents of the ROS message definition.
     pub text: &'a str,
 }
 
@@ -49,7 +54,9 @@ pub struct MsgFile<'a> {
 pub struct Imported {
     /// The Kin schema text.
     pub text: String,
+    /// Kin schema produced by the import.
     pub schema: Schema,
+    /// Conversions that need the caller’s attention.
     pub warnings: Vec<String>,
 }
 

@@ -62,8 +62,11 @@ const GATEWAYS_TRIED: usize = 3;
 
 /// Request ops.
 pub mod op {
+    /// Look up the signed record for a site ID.
     pub const GET: u8 = 1;
+    /// Publish a signed site record through the gateway.
     pub const PUT: u8 = 2;
+    /// Publish a post-quantum destination record for a version 2 address.
     pub const PUT_PQ_DEST: u8 = 3;
 }
 

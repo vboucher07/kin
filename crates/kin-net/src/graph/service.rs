@@ -21,6 +21,7 @@ use super::codec::{Error, Reader, Writer};
 
 /// A reply's status.
 pub mod status {
+    /// The call succeeded and a reply follows.
     pub const OK: u8 = 0;
     /// No such service (or action) at this node.
     pub const UNKNOWN: u8 = 1;
@@ -34,14 +35,19 @@ pub mod status {
 
 /// What a call to an action does.
 pub mod op {
+    /// Submit a new goal.
     pub const GOAL: u8 = 0;
+    /// Fetch the outcome of an existing goal.
     pub const RESULT: u8 = 1;
+    /// Ask a running action to stop.
     pub const CANCEL: u8 = 2;
 }
 
 /// How an action ended.
 pub mod outcome {
+    /// The action returned a result.
     pub const SUCCEEDED: u8 = 0;
+    /// The action honored a cancellation.
     pub const CANCELED: u8 = 1;
     /// Ended with an error; a UTF-8 reason follows.
     pub const ABORTED: u8 = 2;
@@ -53,7 +59,9 @@ pub const MAX_TOKEN: usize = 1024;
 /// A request, read in place.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Request<'a> {
+    /// Catalog identifier of the requested service or action.
     pub service_id: u64,
+    /// Optional capability token supplied by the caller.
     pub token: Option<&'a [u8]>,
     /// The request value, or for an action [`parse_action`]'s input.
     pub body: &'a [u8],
@@ -122,10 +130,15 @@ pub fn action_call(op: u8, action_id: u64) -> [u8; 9] {
 /// A reply, read in place.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reply<'a> {
+    /// Encoded reply from a successful call.
     Ok(&'a [u8]),
+    /// The node has no such service.
     Unknown,
+    /// The caller lacks permission.
     NotAllowed,
+    /// The request could not be decoded.
     BadRequest,
+    /// The handler failed with this explanation.
     Failed(&'a str),
 }
 
@@ -186,8 +199,11 @@ pub fn parse_goal_reply(b: &[u8]) -> Result<Option<u64>, Error> {
 /// How an action ended, read in place.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome<'a> {
+    /// The action completed with this result.
     Succeeded(&'a [u8]),
+    /// The action was canceled with this final value.
     Canceled(&'a [u8]),
+    /// The action stopped with this explanation.
     Aborted(&'a str),
 }
 

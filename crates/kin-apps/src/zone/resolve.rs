@@ -37,6 +37,7 @@ pub const HEAD_PATH: &str = "/.log/head";
 /// level, each preceded by its length as a varint), for clients that reached it by key.
 pub const CHAIN_PATH: &str = "/.grants";
 
+/// Checks whether the label identifies a reserved service.
 pub fn is_service(label: &str) -> bool {
     SERVICES.contains(&label)
 }
@@ -55,7 +56,12 @@ pub enum Input {
     /// A petname or contact, with the labels left of it.
     Petname(String, String),
     /// `user@host`: an account on the host's service for the app.
-    Account { user: String, host: Box<Input> },
+    Account {
+        /// Account name before the separator.
+        user: String,
+        /// Name of the host providing the account.
+        host: Box<Input>,
+    },
     /// One word that is no petname: never resolved globally; the app offers [`word_choices`].
     Word(String),
     /// Has a dot, and its top-level name isn't in the root list: a DNS domain with an `_kin`
@@ -147,9 +153,13 @@ pub fn word_choices(
 pub enum Next {
     /// Ask the zone (its key, its name, where its nodes are) for this label's grant.
     Ask {
+        /// Zone to query next.
         zone: String,
+        /// Key used to verify the zone’s response.
         zone_key: [u8; 32],
+        /// Where to contact the zone.
         hints: Vec<Hint>,
+        /// Label to request from the zone.
         label: String,
     },
     /// Done: the key that holds the name, and the holder's own labels left of it.
@@ -192,11 +202,13 @@ pub struct Walk {
 pub enum WalkError {
     /// The top-level name isn't in the root list.
     NoZone(String),
+    /// The grant could not be checked.
     Grant(String, GrantError),
     /// The grant expired, and the holder isn't one the user pinned.
     Expired(String),
     /// Not yet valid by the given clock.
     NotYet(String),
+    /// The grant chain exceeds the depth limit.
     TooDeep,
 }
 
@@ -365,6 +377,7 @@ pub enum Dial {
     Emergency,
     /// The names to resolve, in order (several when a dialling code has several zones).
     Names(Vec<String>),
+    /// The supplied data cannot resolve this name.
     Invalid(&'static str),
 }
 

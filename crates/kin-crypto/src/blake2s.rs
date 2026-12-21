@@ -7,9 +7,9 @@
 //! # How it works (RFC 7693 §3)
 //!
 //! The state is eight 32-bit words `h`, started from the SHA-256 IV with a *parameter block*
-//! xored into `h[0]` (digest length, key length, fanout = depth = 1; see [`Blake2s::init`]).
+//! xored into `h[0]` (digest length, key length, fanout = depth = 1; see `Blake2s::init`).
 //! Input is cut into 64-byte blocks. Each block is mixed into `h` by the compression
-//! function [`compress`], together with:
+//! function `compress`, together with:
 //! - `t`, a 64-bit counter of input bytes processed *so far, including this block*, and
 //! - a "last block" flag that inverts `v[14]`.
 //!

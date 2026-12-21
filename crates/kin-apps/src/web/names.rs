@@ -65,6 +65,7 @@ pub enum Location {
 }
 
 impl Location {
+    /// Parses a textual UDP, TCP, mesh or gateway location.
     pub fn parse(s: &str) -> Option<Location> {
         let mut it = s.split_whitespace();
         let l = match (it.next()?, it.next()) {
@@ -94,9 +95,11 @@ impl core::fmt::Display for Location {
 pub struct Serving {
     /// The node's Ed25519 public key.
     pub key: [u8; 32],
+    /// Weight used when selecting a serving node.
     pub weight: u64,
     /// Unix seconds; 0 = the record's expiry.
     pub expires: u64,
+    /// Ways to reach this node.
     pub locations: Vec<Location>,
     /// The node's post-quantum ID, when its addresses are version 2: its `kin.web` address is then derived from the key and this ID.
     pub pq_id: Option<[u8; 32]>,
@@ -105,7 +108,9 @@ pub struct Serving {
 /// A bootstrap hint: a serving node's key and where it is (`<key>@<location>` in text).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Hint {
+    /// Serving node’s Ed25519 public key.
     pub key: [u8; 32],
+    /// Where to contact the serving node.
     pub location: Location,
 }
 
@@ -149,9 +154,11 @@ pub enum Target {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+/// A name within a site and the target it resolves to.
 pub struct Label {
     /// `""` is the site itself; otherwise one or more dot-separated DNS labels.
     pub name: String,
+    /// Resource or delegation selected by the label.
     pub target: Target,
 }
 
@@ -160,12 +167,17 @@ pub struct Label {
 pub struct SiteRecord {
     /// The site's Ed25519 public key.
     pub site: [u8; 32],
+    /// Sequence number used to compare records for this site.
     pub version: u64,
     /// Unix seconds.
     pub issued: u64,
+    /// Expiration time in Unix seconds.
     pub expires: u64,
+    /// Names published by this site.
     pub labels: Vec<Label>,
+    /// Nodes that serve the site.
     pub serving: Vec<Serving>,
+    /// DNS domains claimed by this site.
     pub domains: Vec<String>,
     /// The previous site key and its signature over this one (key rotation).
     pub rotated_from: Option<([u8; 32], [u8; 64])>,
@@ -188,7 +200,9 @@ pub struct SiteRecord {
 /// (`arm`, `base`): one segment of a topic name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GraphMember {
+    /// Graph destination address.
     pub address: [u8; 16],
+    /// Role the member plays in the site.
     pub role: Option<String>,
 }
 
@@ -209,13 +223,19 @@ pub const MAX_DISPLAY: usize = 64;
 /// Why a record was rejected.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RecordError {
+    /// The record cannot be decoded.
     Malformed(&'static str),
+    /// A record field is missing or invalid.
     Field(ProtoError),
+    /// The record signature is invalid.
     BadSignature,
+    /// The previous key did not authorize the rotation.
     BadRotation,
+    /// The record has passed its expiration time.
     Expired,
     /// Not the site that was asked for.
     WrongSite,
+    /// The site record violates a validation rule.
     Invalid(String),
 }
 
@@ -584,6 +604,7 @@ impl SiteRecord {
             .find(|s| &s.key == key && (s.expires == 0 || now <= s.expires))
     }
 
+    /// Finds a site label by name.
     pub fn label(&self, name: &str) -> Option<&Label> {
         self.labels.iter().find(|l| l.name == name)
     }
@@ -613,7 +634,9 @@ impl SiteRecord {
 /// A parsed `_kin` TXT record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Txt {
+    /// Site identifier advertised by DNS.
     pub site: [u8; 32],
+    /// Hints for reaching serving nodes.
     pub at: Vec<Hint>,
 }
 
@@ -751,6 +774,7 @@ pub enum Step {
     Serve(Vec<[u8; 32]>),
     /// Continue at another site with the remaining labels.
     Delegate([u8; 32], Vec<Hint>, String),
+    /// No matching label was found.
     NotFound,
 }
 
@@ -810,16 +834,23 @@ pub enum PinCheck {
     /// A different site whose record is signed over by the pinned key: update the pin.
     Rotated,
     /// A different site without a rotation from the pinned one: warn, don't load.
-    Changed { pinned: [u8; 32], since: u64 },
+    Changed {
+        /// Site identity already trusted for the name.
+        pinned: [u8; 32],
+        /// Time when the identity was pinned.
+        since: u64,
+    },
 }
 
 /// `name site-id first-seen` per line (`#` comments).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Pins {
+    /// Host names with their pinned identities and timestamps.
     pub entries: Vec<(String, [u8; 32], u64)>,
 }
 
 impl Pins {
+    /// Reads pins from the text file format.
     pub fn parse(text: &str) -> Pins {
         let mut entries = Vec::new();
         for l in text.lines() {
@@ -834,6 +865,7 @@ impl Pins {
         Pins { entries }
     }
 
+    /// Serializes the pins for storage.
     pub fn to_text(&self) -> String {
         let mut s = String::from("# kin pins: name, site ID, first seen (unix seconds)\n");
         for (n, id, t) in &self.entries {
@@ -842,6 +874,7 @@ impl Pins {
         s
     }
 
+    /// Looks up the pinned identity and timestamp for a name.
     pub fn get(&self, name: &str) -> Option<([u8; 32], u64)> {
         self.entries
             .iter()
@@ -849,6 +882,7 @@ impl Pins {
             .map(|e| (e.1, e.2))
     }
 
+    /// Compares a site record with the pin and any key rotation.
     pub fn check(&self, name: &str, rec: &SiteRecord) -> PinCheck {
         let id = rec.id();
         match self.get(name) {

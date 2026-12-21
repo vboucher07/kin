@@ -34,7 +34,9 @@ pub enum Node {
 /// A parsed `kin://` URL.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KinUrl {
+    /// Protocol selected by the URL.
     pub scheme: Scheme,
+    /// Node or name to resolve.
     pub node: Node,
     /// Starts with `/`; percent-encoding kept as given.
     pub path: String,
@@ -74,6 +76,7 @@ impl core::fmt::Display for UrlError {
 pub const MAX_ALIAS: usize = 63;
 
 impl KinUrl {
+    /// Parses a Kin URL into its target and request components.
     pub fn parse(s: &str) -> Result<KinUrl, UrlError> {
         let (scheme, rest) = split_scheme(s).ok_or(UrlError::Scheme)?;
         if rest.bytes().any(|b| b <= b' ' || b >= 0x7f) {

@@ -38,7 +38,7 @@
 //!   - serial: `device=PATH` (required), `baud=` (default 115200). One peer; rate defaults to
 //!     the baud rate x 0.8 (start and stop bits). No `key-file` yet. On a multi-drop line
 //!     (RS-485): `node=1..254`, this node's address, every node on the line a peer
-//!     ([`serial::Bus`]); `rs485=auto|rts` (default auto: the adapter switches direction
+//!     (`serial::Bus`); `rs485=auto|rts` (default auto: the adapter switches direction
 //!     itself; rts: the kernel raises RTS while sending, Linux).
 //!   - stream ([`stream`]): serial framing over another byte stream, one of `-- COMMAND ARGS...`
 //!     (the rest of the line: a command's stdin and stdout, restarted when it exits),

@@ -15,20 +15,26 @@ use crate::web::wire::put_varint;
 const MAGIC: [u8; 4] = *b"KINB";
 /// At most 8 delegations below the root list, plus the holder's own.
 pub const MAX_STEPS: usize = 10;
+/// Maximum encoded bundle size in bytes.
 pub const MAX_BUNDLE: usize = 64 * 1024;
 
 /// One zone asked on the way down.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Step {
+    /// Zone contacted at this step.
     pub zone: String,
+    /// Name requested from the zone.
     pub label: String,
     /// The zone's [`super::grant::Proven`] grant, encoded; `None`: the zone has none.
     pub proven: Option<Vec<u8>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
+/// Grant lookup results and the optional site record they lead to.
 pub struct Bundle {
+    /// Lookups in resolution order.
     pub steps: Vec<Step>,
+    /// Encoded site record, when available.
     pub record: Option<Vec<u8>>,
 }
 
@@ -59,6 +65,7 @@ fn get_bytes<'a>(b: &'a [u8], i: &mut usize) -> Option<&'a [u8]> {
 }
 
 impl Bundle {
+    /// Serializes the steps and site record into one bundle.
     pub fn encode(&self) -> Vec<u8> {
         let mut o = MAGIC.to_vec();
         put_varint(&mut o, 0);
@@ -72,6 +79,7 @@ impl Bundle {
         o
     }
 
+    /// Reads a size-limited bundle, returning `None` on malformed input.
     pub fn decode(b: &[u8]) -> Option<Bundle> {
         if b.len() > MAX_BUNDLE || b.get(..4)? != MAGIC {
             return None;

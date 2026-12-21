@@ -6,6 +6,7 @@
 /// Why an answer was rejected.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DnsError {
+    /// The DNS message is malformed.
     Malformed,
     /// Not the answer to our query (ID or question differ).
     Mismatch,

@@ -18,7 +18,7 @@
 //!
 //! # Backends
 //!
-//! The portable constant-time backend ([`portable`]) uses bitsliced AES-256 (BearSSL `ct64`
+//! The portable constant-time backend (`portable`) uses bitsliced AES-256 (BearSSL `ct64`
 //! layout, Boyar–Peralta S-box) and bit-spaced carryless GHASH with no secret-indexed tables or
 //! branches. It builds everywhere, including `thumbv6m-none-eabi` (Cortex-M0+).
 //!

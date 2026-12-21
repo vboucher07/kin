@@ -823,6 +823,7 @@ pub struct LocalListener {
 }
 
 impl LocalListener {
+    /// Binds a local socket at the supplied path and starts listening.
     pub fn bind(path: impl AsRef<Path>) -> io::Result<Self> {
         ensure_wsa();
         let (sa, len) = encode_unix_addr(path.as_ref())?;
@@ -843,6 +844,7 @@ impl LocalListener {
         Ok(Self { inner })
     }
 
+    /// Accepts a local connection without returning a peer address.
     pub fn accept(&self) -> io::Result<(LocalStream, ())> {
         // SAFETY: `self.inner.0` is a listening socket.
         let sock = unsafe { accept(self.inner.0, null_mut(), null_mut()) };
@@ -857,6 +859,7 @@ impl LocalListener {
         ))
     }
 
+    /// Controls whether accepting a connection may block.
     pub fn set_nonblocking(&self, nonblocking: bool) -> io::Result<()> {
         let mut mode: u32 = u32::from(nonblocking);
         // SAFETY: `FIONBIO` takes a single `u32` flag.
@@ -881,6 +884,7 @@ pub struct LocalStream {
 }
 
 impl LocalStream {
+    /// Connects to a listener at the supplied local path.
     pub fn connect(path: impl AsRef<Path>) -> io::Result<Self> {
         ensure_wsa();
         let (sa, len) = encode_unix_addr(path.as_ref())?;
@@ -897,12 +901,14 @@ impl LocalStream {
         Ok(Self { inner })
     }
 
+    /// Duplicates the handle to the same connection.
     pub fn try_clone(&self) -> io::Result<Self> {
         Ok(Self {
             inner: Arc::clone(&self.inner),
         })
     }
 
+    /// Controls whether reads and writes may block.
     pub fn set_nonblocking(&self, nonblocking: bool) -> io::Result<()> {
         let mut mode: u32 = u32::from(nonblocking);
         // SAFETY: `FIONBIO` takes a single `u32` flag.
@@ -913,6 +919,7 @@ impl LocalStream {
         }
     }
 
+    /// Sets the read timeout or removes it with `None`.
     pub fn set_read_timeout(&self, dur: Option<Duration>) -> io::Result<()> {
         let ms = dur.map_or(0, |d| {
             u32::try_from(d.as_millis()).unwrap_or(u32::MAX).max(1)
@@ -920,6 +927,7 @@ impl LocalStream {
         setsockopt_u32(self.inner.0, SOL_SOCKET, SO_RCVTIMEO, ms)
     }
 
+    /// Shuts down the selected directions of this connection.
     pub fn shutdown(&self, how: Shutdown) -> io::Result<()> {
         let h = match how {
             Shutdown::Read => SD_RECEIVE,

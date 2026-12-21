@@ -20,6 +20,7 @@ pub const MAX_KEY: usize = 256;
 
 /// Results of host calls (negative = error).
 pub mod code {
+    /// The host call succeeded.
     pub const OK: i64 = 0;
     /// A capability the page didn't declare or the user didn't allow.
     pub const DENIED: i64 = -1;
@@ -71,6 +72,7 @@ pub enum Capability {
 }
 
 impl Capability {
+    /// All capability names recognized by this host.
     pub const ALL: [Capability; 6] = [
         Capability::Tree,
         Capability::Session,
@@ -80,6 +82,7 @@ impl Capability {
         Capability::Media,
     ];
 
+    /// Returns the capability name used by pages.
     pub fn name(self) -> &'static str {
         match self {
             Capability::Tree => "tree",
@@ -91,6 +94,7 @@ impl Capability {
         }
     }
 
+    /// Looks up a capability by its declared name.
     pub fn parse(s: &str) -> Option<Capability> {
         Capability::ALL.into_iter().find(|c| c.name() == s)
     }
@@ -105,9 +109,11 @@ impl Capability {
 pub struct Caps(u8);
 
 impl Caps {
+    /// Combines the listed capabilities into a set.
     pub fn of(list: &[Capability]) -> Caps {
         Caps(list.iter().fold(Capability::Tree.bit(), |a, c| a | c.bit()))
     }
+    /// Checks whether the set grants this capability.
     pub fn has(self, c: Capability) -> bool {
         self.0 & c.bit() != 0
     }
@@ -121,8 +127,11 @@ impl Caps {
 /// listed apart (a newer page) and never granted.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModuleDecl {
+    /// Content hash of the declared module.
     pub hash: [u8; 32],
+    /// Capabilities requested by the module.
     pub caps: Caps,
+    /// Requested names that the host does not recognize.
     pub unknown: Vec<String>,
 }
 
@@ -167,9 +176,11 @@ pub trait Host {
     /// Starts a request (a request header, then the body) on the page's node (`session`);
     /// returns a handle the answer comes back with (`on::RESPONSE`).
     fn session_request(&mut self, req: &[u8]) -> Result<u32, String>;
+    /// Reads the value stored under the given key.
     fn store_get(&mut self, key: &str) -> Option<Vec<u8>>;
     /// Bytes stored for this site now (for the quota).
     fn store_used(&mut self) -> usize;
+    /// Stores a value or deletes the key when passed `None`.
     fn store_set(&mut self, key: &str, value: Option<&[u8]>) -> Result<(), String>;
     /// Draw commands for the canvas with this id (`draw`, see [`DrawOp`]).
     fn draw(&mut self, canvas: &str, ops: &[DrawOp]) -> Result<(), String>;
@@ -177,7 +188,9 @@ pub trait Host {
     fn now_ms(&mut self) -> u64;
     /// Calls `rtr_on(TIMER, token)` after `ms` (replacing a timer with the same token).
     fn set_timer(&mut self, ms: u32, token: u64);
+    /// Writes a diagnostic line to the host log.
     fn log(&mut self, line: &str);
+    /// Fills the output slice with random bytes.
     fn random(&mut self, out: &mut [u8]);
 }
 
@@ -193,33 +206,58 @@ pub enum Trap {
 /// One drawing command. Coordinates are in the canvas's logical pixels.
 #[derive(Debug, Clone, PartialEq)]
 pub enum DrawOp {
+    /// Clear the drawing surface.
     Clear(u32),
+    /// Draw a rectangle.
     Rect {
+        /// Horizontal origin.
         x: f32,
+        /// Vertical origin.
         y: f32,
+        /// Rectangle width.
         w: f32,
+        /// Rectangle height.
         h: f32,
+        /// Rectangle color.
         color: u32,
     },
+    /// Draw a line segment.
     Line {
+        /// Starting horizontal coordinate.
         x0: f32,
+        /// Starting vertical coordinate.
         y0: f32,
+        /// Ending horizontal coordinate.
         x1: f32,
+        /// Ending vertical coordinate.
         y1: f32,
+        /// Stroke width.
         width: f32,
+        /// Stroke color.
         color: u32,
     },
+    /// Draw a circle.
     Circle {
+        /// Horizontal center.
         x: f32,
+        /// Vertical center.
         y: f32,
+        /// Circle radius.
         r: f32,
+        /// Circle color.
         color: u32,
     },
+    /// Draw a string.
     Text {
+        /// Horizontal text position.
         x: f32,
+        /// Vertical text position.
         y: f32,
+        /// Text size.
         size: f32,
+        /// Text color.
         color: u32,
+        /// String to display.
         text: String,
     },
 }
@@ -292,6 +330,7 @@ pub struct Dispatcher {
 }
 
 impl Dispatcher {
+    /// Creates a dispatcher with the granted capabilities.
     pub fn new(caps: Caps) -> Dispatcher {
         Dispatcher { caps }
     }

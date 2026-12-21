@@ -15,7 +15,7 @@
 //!
 //! # Firmware parameter set
 //!
-//! Retirust firmware signing uses single-level LMS with [`FIRMWARE_LMS_PARAM`]
+//! Kin firmware signing uses single-level LMS with [`FIRMWARE_LMS_PARAM`]
 //! (`LMS_SHA256_M32_H15`, 32 768 signatures) and [`FIRMWARE_LMOTS_PARAM`]
 //! (`LMOTS_SHA256_N32_W4`):
 //! - Public key: 56 bytes (60 bytes as 1-level HSS)
@@ -112,13 +112,21 @@ impl core::fmt::Display for LmsError {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
 pub enum LmotsParam {
+    /// SHA-256 with Winternitz width 1.
     Sha256N32W1 = 1,
+    /// SHA-256 with Winternitz width 2.
     Sha256N32W2 = 2,
+    /// SHA-256 with Winternitz width 4.
     Sha256N32W4 = 3,
+    /// SHA-256 with Winternitz width 8.
     Sha256N32W8 = 4,
+    /// SHA-256 truncated to 24 bytes with Winternitz width 1.
     Sha256N24W1 = 5,
+    /// SHA-256 truncated to 24 bytes with Winternitz width 2.
     Sha256N24W2 = 6,
+    /// SHA-256 truncated to 24 bytes with Winternitz width 4.
     Sha256N24W4 = 7,
+    /// SHA-256 truncated to 24 bytes with Winternitz width 8.
     Sha256N24W8 = 8,
 }
 
@@ -218,15 +226,25 @@ impl LmotsParam {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
 pub enum LmsParam {
+    /// SHA-256 with tree height 5.
     Sha256M32H5 = 5,
+    /// SHA-256 with tree height 10.
     Sha256M32H10 = 6,
+    /// SHA-256 with tree height 15.
     Sha256M32H15 = 7,
+    /// SHA-256 with tree height 20.
     Sha256M32H20 = 8,
+    /// SHA-256 with tree height 25.
     Sha256M32H25 = 9,
+    /// SHA-256 truncated to 24 bytes with tree height 5.
     Sha256M24H5 = 10,
+    /// SHA-256 truncated to 24 bytes with tree height 10.
     Sha256M24H10 = 11,
+    /// SHA-256 truncated to 24 bytes with tree height 15.
     Sha256M24H15 = 12,
+    /// SHA-256 truncated to 24 bytes with tree height 20.
     Sha256M24H20 = 13,
+    /// SHA-256 truncated to 24 bytes with tree height 25.
     Sha256M24H25 = 14,
 }
 

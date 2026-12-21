@@ -25,23 +25,31 @@ pub const VERSION: u8 = 1;
 /// Forwarding kind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
+    /// Forward a TCP stream.
     Tcp = 0,
+    /// Forward UDP datagrams.
     Udp = 1,
 }
 
 /// A decoded forward request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Request {
+    /// Transport to use at the exit.
     pub kind: Kind,
+    /// Host to contact from the exit.
     pub host: String,
+    /// Destination port on the host.
     pub port: u16,
 }
 
 /// Why a request could not be decoded or encoded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RequestError {
+    /// The forwarding protocol prefix is missing.
     BadMagic,
+    /// The request uses an unsupported version.
     UnsupportedVersion(u8),
+    /// The requested transport code is unknown.
     UnsupportedKind(u8),
     /// Empty, over 255 bytes (encode), or not UTF-8 (decode).
     BadHost,
@@ -117,15 +125,22 @@ impl Request {
 /// Response status byte.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Status {
+    /// The exit accepted the request.
     Ok = 0,
+    /// The exit policy forbids this destination.
     Denied = 1,
+    /// The exit could not reach the target.
     Unreachable = 2,
+    /// The request is malformed.
     BadRequest = 3,
+    /// The exit lacks the requested feature.
     Unsupported = 4,
+    /// The exit encountered an internal error.
     Internal = 5,
 }
 
 impl Status {
+    /// Decodes a status byte from the exit.
     pub fn from_u8(b: u8) -> Option<Status> {
         Some(match b {
             0 => Status::Ok,

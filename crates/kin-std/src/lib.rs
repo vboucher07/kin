@@ -15,6 +15,18 @@
 //! - [`pair`]: Short-code device pairing over CPace.
 //! - [`identity_file`], [`clock`], [`rng`], [`udp`]: Persistent identity keys, monotonic
 //!   clocks, OS randomness, and socket helpers.
+//! - [`graph`]: Topics, services and actions shared by Kin nodes.
+//!
+//! Use one [`clock::MonotonicClock`] for all timestamps passed to a node.
+//!
+//! ```
+//! use kin_std::clock::MonotonicClock;
+//!
+//! let clock = MonotonicClock::new();
+//! let start = clock.now();
+//! assert!(clock.now() >= start);
+//! ```
+#![warn(missing_docs)]
 
 #[cfg(not(any(unix, windows)))]
 compile_error!("kin-std currently supports Unix and Windows only");

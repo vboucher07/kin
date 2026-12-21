@@ -46,9 +46,11 @@ const TS_MASK: u64 = (1 << 48) - 1;
 /// Decoded message header.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Header {
+    /// Message sequence number.
     pub seq: u32,
     /// Sender timestamp in microseconds (48 bits used).
     pub timestamp_us: u64,
+    /// Bit flags describing the message.
     pub flags: u16,
     /// Deadline of non-keyframes in ms after their timestamp (0 = none).
     pub deadline_ms: u16,
@@ -59,6 +61,7 @@ pub struct Header {
 }
 
 impl Header {
+    /// Checks whether the message carries a keyframe.
     pub fn keyframe(&self) -> bool {
         self.flags & FLAG_KEYFRAME != 0
     }
@@ -147,6 +150,7 @@ pub struct Playout {
 }
 
 impl Playout {
+    /// Creates an empty playout buffer.
     pub fn new() -> Playout {
         Playout::default()
     }
@@ -314,12 +318,14 @@ impl Histogram {
         (SUBN + sub) << k
     }
 
+    /// Adds a sample to the histogram.
     pub fn record(&mut self, v: u64) {
         let i = Self::index(v);
         self.counts[i] = self.counts[i].saturating_add(1);
         self.total += 1;
     }
 
+    /// Number of recorded samples.
     pub fn count(&self) -> u64 {
         self.total
     }
@@ -354,6 +360,7 @@ pub struct Stats {
 }
 
 impl Stats {
+    /// Starts a receiver with zero counters.
     pub fn new() -> Stats {
         Stats::default()
     }
@@ -386,12 +393,15 @@ impl Stats {
         self.dropped += n;
     }
 
+    /// Number of messages received.
     pub fn received(&self) -> u64 {
         self.received
     }
+    /// Number of messages counted as lost.
     pub fn dropped(&self) -> u64 {
         self.dropped
     }
+    /// Number of payload bytes received.
     pub fn bytes(&self) -> u64 {
         self.bytes
     }
@@ -442,6 +452,7 @@ pub struct ClockOffset {
 }
 
 impl ClockOffset {
+    /// Creates a clock estimator with the given sample window.
     pub fn new(window: usize) -> ClockOffset {
         ClockOffset {
             window: window.max(1),
@@ -473,6 +484,7 @@ impl ClockOffset {
         self.best().map(|s| s.1)
     }
 
+    /// Shortest round trip in the window, in microseconds.
     pub fn min_rtt_us(&self) -> Option<i64> {
         self.best().map(|s| s.0)
     }

@@ -26,7 +26,9 @@ pub const DEFAULT_MAX_UNKNOWN: usize = 64 * PACKET_LEN;
 /// Video codec of the video elementary stream.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VideoCodec {
+    /// H.264 video stream (AVC).
     H264,
+    /// H.265 video stream (HEVC).
     Hevc,
     /// Another video stream type (MPEG-1/2/4, ...), carrying the PMT stream_type.
     Other(u8),
@@ -35,7 +37,9 @@ pub enum VideoCodec {
 /// One output message: whole TS packets.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Message {
+    /// Transport stream bytes grouped into this message.
     pub data: Vec<u8>,
+    /// Whether the message contains a video keyframe.
     pub keyframe: bool,
     /// Length of the PAT+PMT prefix the splitter inserted (0 if none).
     pub inserted: usize,
@@ -111,6 +115,7 @@ fn nal_is_key(codec: VideoCodec, payload: &[u8], pusi: bool) -> bool {
 }
 
 impl Splitter {
+    /// Creates a splitter before any stream tables have arrived.
     pub fn new() -> Splitter {
         Splitter {
             buf: Vec::new(),
@@ -146,6 +151,7 @@ impl Splitter {
         self.video.map(|v| v.0)
     }
 
+    /// Returns the detected video codec, if known.
     pub fn video_codec(&self) -> Option<VideoCodec> {
         self.video.map(|v| v.1)
     }

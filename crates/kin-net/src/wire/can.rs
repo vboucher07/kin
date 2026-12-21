@@ -198,6 +198,7 @@ impl<const N: usize, const S: usize> Default for Reassembler<N, S> {
 }
 
 impl<const N: usize, const S: usize> Reassembler<N, S> {
+    /// Creates a reassembler with no packets in progress.
     pub const fn new() -> Self {
         Reassembler {
             slots: [const {

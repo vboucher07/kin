@@ -54,9 +54,13 @@ pub fn parse_reply(b: &[u8]) -> Option<(i64, u64)> {
 /// One call: the local clock when it was sent and when the reply came, and the reply.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Sample {
+    /// Local time when the request left, in nanoseconds.
     pub sent_ns: i64,
+    /// Time reported by the source, in nanoseconds.
     pub source_ns: i64,
+    /// Uncertainty reported by the source, in nanoseconds.
     pub source_error_ns: u64,
+    /// Local time when the reply arrived, in nanoseconds.
     pub received_ns: i64,
 }
 
@@ -72,8 +76,11 @@ impl Sample {
 /// local time `at_ns`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Estimate {
+    /// Nanoseconds to add to local time to obtain site time.
     pub offset_ns: i64,
+    /// Estimated uncertainty of the offset in nanoseconds.
     pub error_ns: u64,
+    /// Local timestamp of the estimate in nanoseconds.
     pub at_ns: i64,
 }
 

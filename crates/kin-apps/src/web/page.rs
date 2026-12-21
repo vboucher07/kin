@@ -17,31 +17,57 @@ pub const VERSION: u64 = 0;
 
 /// Node types.
 pub mod ty {
+    /// Section of a document.
     pub const SECTION: u64 = 1;
+    /// Stack of child elements.
     pub const STACK: u64 = 2;
+    /// Grid of rows and columns.
     pub const GRID: u64 = 3;
+    /// Heading with a level.
     pub const HEADING: u64 = 4;
+    /// Paragraph of inline content.
     pub const PARAGRAPH: u64 = 5;
+    /// Quoted block.
     pub const QUOTE: u64 = 6;
+    /// Formatted code block.
     pub const CODE: u64 = 7;
+    /// Ordered or unordered list.
     pub const LIST: u64 = 8;
+    /// Entry in a list.
     pub const ITEM: u64 = 9;
+    /// Table of rows.
     pub const TABLE: u64 = 10;
+    /// Row of table cells.
     pub const ROW: u64 = 11;
+    /// Cell within a row.
     pub const CELL: u64 = 12;
+    /// Divider between blocks.
     pub const SEPARATOR: u64 = 13;
+    /// Image resource.
     pub const IMAGE: u64 = 14;
+    /// Video player.
     pub const VIDEO: u64 = 15;
+    /// Audio player.
     pub const AUDIO: u64 = 16;
+    /// Form containing controls.
     pub const FORM: u64 = 17;
+    /// Input control.
     pub const FIELD: u64 = 18;
+    /// Selectable field option.
     pub const OPTION: u64 = 19;
+    /// Button control.
     pub const BUTTON: u64 = 20;
+    /// Named content slot.
     pub const SLOT: u64 = 21;
+    /// Drawing surface.
     pub const CANVAS: u64 = 22;
+    /// Embedded content.
     pub const EMBED: u64 = 23;
+    /// Inline text run.
     pub const TEXT: u64 = 32;
+    /// Inline hyperlink.
     pub const LINK: u64 = 33;
+    /// Explicit line break.
     pub const BREAK: u64 = 34;
 
     /// Name used by the text syntax and dumps.
@@ -49,10 +75,12 @@ pub mod ty {
         NAMES.iter().find(|n| n.1 == t).map(|n| n.0)
     }
 
+    /// Looks up a node type by its markup name.
     pub fn by_name(s: &str) -> Option<u64> {
         NAMES.iter().find(|n| n.0 == s).map(|n| n.1)
     }
 
+    /// Checks whether a type belongs in inline content.
     pub fn is_inline(t: u64) -> bool {
         matches!(t, TEXT | LINK | BREAK)
     }
@@ -89,43 +117,81 @@ pub mod ty {
 
 /// Content fields, IDs 1–63.
 pub mod f {
+    /// Identifier used to target a node.
     pub const ID: u64 = 1;
+    /// Name of the applied style.
     pub const STYLE: u64 = 2;
+    /// Text content.
     pub const TEXT: u64 = 3;
+    /// Heading rank.
     pub const LEVEL: u64 = 4;
+    /// Whether list items are numbered.
     pub const ORDERED: u64 = 5;
+    /// Link destination.
     pub const HREF: u64 = 6;
+    /// Referenced site identifier.
     pub const SITE: u64 = 7;
+    /// Content digest.
     pub const HASH: u64 = 8;
+    /// Resource location.
     pub const SRC: u64 = 9;
+    /// Alternative text.
     pub const ALT: u64 = 10;
+    /// Intrinsic media width.
     pub const NATURAL_WIDTH: u64 = 11;
+    /// Intrinsic media height.
     pub const NATURAL_HEIGHT: u64 = 12;
+    /// Language identifier.
     pub const LANG: u64 = 13;
+    /// Inline formatting bits.
     pub const MARKS: u64 = 14;
+    /// Control or content subtype.
     pub const KIND: u64 = 15;
+    /// Name of a control or token.
     pub const NAME: u64 = 16;
+    /// Visible control label.
     pub const LABEL: u64 = 17;
+    /// Control value.
     pub const VALUE: u64 = 18;
+    /// Prompt shown for empty input.
     pub const PLACEHOLDER: u64 = 19;
+    /// Form submission target.
     pub const ACTION: u64 = 20;
+    /// Semantic role.
     pub const ROLE: u64 = 21;
+    /// Whether a table cell is a header.
     pub const HEADER: u64 = 22;
+    /// Number of columns occupied.
     pub const COLSPAN: u64 = 23;
+    /// Number of rows occupied.
     pub const ROWSPAN: u64 = 24;
+    /// Document title.
     pub const TITLE: u64 = 25;
+    /// Whether interaction is disabled.
     pub const DISABLED: u64 = 26;
+    /// Whether a toggle is selected.
     pub const CHECKED: u64 = 27;
+    /// Whether input is mandatory.
     pub const REQUIRED: u64 = 28;
+    /// Video preview image.
     pub const POSTER: u64 = 29;
+    /// Color for light mode.
     pub const LIGHT: u64 = 30;
+    /// Color for dark mode.
     pub const DARK: u64 = 31;
+    /// Size token in pixels.
     pub const PX: u64 = 32;
+    /// Font family token.
     pub const FAMILY: u64 = 33;
+    /// Narrow layout breakpoint.
     pub const NARROW: u64 = 34;
+    /// Medium layout breakpoint.
     pub const MEDIUM: u64 = 35;
+    /// Content width.
     pub const WIDTH: u64 = 36;
+    /// Content height.
     pub const HEIGHT: u64 = 37;
+    /// Media caption.
     pub const CAPTION: u64 = 38;
     /// Page field: the hash of the page's WebAssembly module.
     pub const MODULE: u64 = 39;
@@ -177,33 +243,61 @@ pub mod f {
 
 /// Style properties, IDs 64–127. Allowed in style entries and directly on nodes.
 pub mod p {
+    /// Stack layout axis.
     pub const DIRECTION: u64 = 64;
+    /// Spacing between children.
     pub const GAP: u64 = 65;
+    /// Padding on all sides.
     pub const PADDING: u64 = 66;
+    /// Padding along the block axis.
     pub const PADDING_BLOCK: u64 = 67;
+    /// Padding along the inline axis.
     pub const PADDING_INLINE: u64 = 68;
+    /// Cross-axis alignment.
     pub const ALIGN: u64 = 69;
+    /// Main-axis distribution.
     pub const JUSTIFY: u64 = 70;
+    /// Whether children wrap onto new lines.
     pub const WRAP: u64 = 71;
+    /// Grid column definition.
     pub const COLUMNS: u64 = 72;
+    /// Grid row definition.
     pub const ROWS: u64 = 73;
+    /// Preferred element width.
     pub const WIDTH: u64 = 74;
+    /// Preferred element height.
     pub const HEIGHT: u64 = 75;
+    /// Lower bound on width.
     pub const MIN_WIDTH: u64 = 76;
+    /// Upper bound on width.
     pub const MAX_WIDTH: u64 = 77;
+    /// Share of remaining space.
     pub const GROW: u64 = 78;
+    /// Background fill.
     pub const BACKGROUND: u64 = 79;
+    /// Foreground color.
     pub const COLOR: u64 = 80;
+    /// Border thickness.
     pub const BORDER_WIDTH: u64 = 81;
+    /// Border color.
     pub const BORDER_COLOR: u64 = 82;
+    /// Corner radius.
     pub const RADIUS: u64 = 83;
+    /// Font selection.
     pub const FONT: u64 = 84;
+    /// Text size.
     pub const SIZE: u64 = 85;
+    /// Font weight.
     pub const WEIGHT: u64 = 86;
+    /// Horizontal alignment of text.
     pub const TEXT_ALIGN: u64 = 87;
+    /// Grid track span.
     pub const SPAN: u64 = 88;
+    /// Element opacity.
     pub const OPACITY: u64 = 89;
+    /// Lower bound on height.
     pub const MIN_HEIGHT: u64 = 90;
+    /// Upper bound on height.
     pub const MAX_HEIGHT: u64 = 91;
 
     /// How a property's value is written.
@@ -274,22 +368,30 @@ pub mod p {
         ("opacity", OPACITY, Kind::Int),
     ];
 
+    /// Returns the value type expected for a property.
     pub fn kind(id: u64) -> Option<Kind> {
         NAMES.iter().find(|n| n.1 == id).map(|n| n.2)
     }
 
     /// Size units (low 2 bits of a size).
     pub const UNIT_AUTO: u64 = 0;
+    /// Size measured in pixels.
     pub const UNIT_PX: u64 = 1;
+    /// Fraction of available space.
     pub const UNIT_FR: u64 = 2;
+    /// Percentage size.
     pub const UNIT_PERCENT: u64 = 3;
 }
 
 /// Text marks (bits of [`f::MARKS`]).
 pub mod marks {
+    /// Emphasized text.
     pub const EMPHASIS: u64 = 1;
+    /// Strong emphasis.
     pub const STRONG: u64 = 2;
+    /// Inline code.
     pub const CODE: u64 = 4;
+    /// Struck-through text.
     pub const STRIKE: u64 = 8;
 }
 
@@ -318,16 +420,24 @@ pub const TOKEN_KINDS: &[&str] = &["color", "space", "type", "radius", "font"];
 /// Decoder limits. [`Limits::DEFAULT`] is what browsers must accept at least.
 #[derive(Debug, Clone, Copy)]
 pub struct Limits {
+    /// Maximum encoded document size in bytes.
     pub document: usize,
+    /// Maximum number of string table entries.
     pub strings: usize,
+    /// Byte limit for string data.
     pub string_bytes: usize,
+    /// Maximum number of nodes.
     pub nodes: usize,
+    /// Maximum nesting depth.
     pub depth: usize,
+    /// Limit on decoded fields.
     pub fields: usize,
+    /// Maximum number of styles.
     pub styles: usize,
 }
 
 impl Limits {
+    /// Minimum decoding limits a browser must support.
     pub const DEFAULT: Limits = Limits {
         document: 8 << 20,
         strings: 1 << 16,
@@ -348,12 +458,16 @@ impl Default for Limits {
 /// A node of the tree.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Node {
+    /// Node type from [`ty`].
     pub ty: u64,
+    /// Attributes attached to the node.
     pub fields: Vec<Field>,
+    /// Child nodes in document order.
     pub children: Vec<Node>,
 }
 
 impl Node {
+    /// Creates an empty node of the given type.
     pub fn new(ty: u64) -> Node {
         Node {
             ty,
@@ -362,11 +476,13 @@ impl Node {
         }
     }
 
+    /// Adds a field and returns the updated node.
     pub fn with(mut self, f: Field) -> Node {
         self.fields.push(f);
         self
     }
 
+    /// Appends a child and returns the parent.
     pub fn child(mut self, n: Node) -> Node {
         self.children.push(n);
         self
@@ -377,6 +493,7 @@ impl Node {
         self.fields.iter().find(|f| f.id == id).map(|f| &f.value)
     }
 
+    /// Reads a text field by number.
     pub fn str(&self, id: u64) -> Option<&str> {
         match self.field(id)? {
             Value::Str(s) => Some(s),
@@ -384,6 +501,7 @@ impl Node {
         }
     }
 
+    /// Reads an integer field by number.
     pub fn int(&self, id: u64) -> Option<u64> {
         match self.field(id)? {
             Value::Int(v) => Some(*v),
@@ -391,6 +509,7 @@ impl Node {
         }
     }
 
+    /// Returns the node identifier if present.
     pub fn id(&self) -> Option<&str> {
         self.str(f::ID)
     }
@@ -419,7 +538,9 @@ impl Node {
 /// A named style: properties, and overrides per breakpoint.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Style {
+    /// Name used to select the style.
     pub name: String,
+    /// Base properties before breakpoint overrides.
     pub props: Vec<Field>,
     /// (breakpoint index into [`BREAKPOINTS`], properties).
     pub variants: Vec<(u64, Vec<Field>)>,
@@ -430,7 +551,9 @@ pub struct Style {
 pub struct Page {
     /// Page-level fields: [`f::TITLE`], [`f::LANG`], [`f::HASH`] (the theme).
     pub fields: Vec<Field>,
+    /// Named styles available to this page.
     pub styles: Vec<Style>,
+    /// Top node of the page tree.
     pub root: Node,
 }
 
@@ -439,6 +562,7 @@ pub struct Page {
 pub struct Token {
     /// Index into [`TOKEN_KINDS`].
     pub kind: u64,
+    /// Name used to refer to this design token.
     pub name: String,
     /// [`f::LIGHT`]/[`f::DARK`] for colors, [`f::PX`] for sizes, [`f::FAMILY`] for fonts.
     pub fields: Vec<Field>,
@@ -450,16 +574,22 @@ pub struct Theme {
     /// [`f::NAME`], and the breakpoints [`f::NARROW`], [`f::MEDIUM`] (widths in px below which
     /// they apply).
     pub fields: Vec<Field>,
+    /// Named design values supplied by the theme.
     pub tokens: Vec<Token>,
 }
 
 /// One patch operation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Op {
+    /// Replace the identified node with a subtree.
     Replace(String, Node),
+    /// Insert a sibling before the identified node.
     InsertBefore(String, Node),
+    /// Insert a sibling after the identified node.
     InsertAfter(String, Node),
+    /// Add a final child to the identified node.
     Append(String, Node),
+    /// Delete the identified subtree.
     Remove(String),
     /// Replaces every field with one of these IDs, then adds these.
     Set(String, Vec<Field>),
@@ -470,14 +600,18 @@ pub enum Op {
 /// A patch (document kind 2).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Patch {
+    /// Changes to apply in order.
     pub ops: Vec<Op>,
 }
 
 /// Any RWP document.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Doc {
+    /// A complete page tree.
     Page(Page),
+    /// A collection of theme tokens.
     Theme(Theme),
+    /// An update to an existing page.
     Patch(Patch),
 }
 
@@ -670,10 +804,12 @@ impl Doc {
         out
     }
 
+    /// Reads a document using the default limits.
     pub fn decode(buf: &[u8]) -> Result<Doc, DecodeError> {
         Doc::decode_with(buf, &Limits::DEFAULT)
     }
 
+    /// Reads a document subject to the supplied resource limits.
     pub fn decode_with(buf: &[u8], lim: &Limits) -> Result<Doc, DecodeError> {
         let mut r = Reader::new(buf);
         if buf.len() > lim.document {
@@ -816,6 +952,7 @@ impl Dec<'_> {
 pub struct Invalid {
     /// Child indexes from the root to the offending node.
     pub path: Vec<usize>,
+    /// Reason the document failed validation.
     pub what: String,
 }
 
@@ -1011,6 +1148,7 @@ pub fn validate(page: &Page) -> Vec<Invalid> {
 pub struct PatchError {
     /// Index of the failed operation; the ones before it were applied.
     pub op: usize,
+    /// Reason the patch could not be applied.
     pub what: &'static str,
 }
 

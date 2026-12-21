@@ -7,7 +7,7 @@
 //! spliced, reordered, deleted, or modified after signing).
 //!
 //! Senders select the cheapest verified, policy-compliant [`PathSegment`] and wrap their
-//! `HandshakeInit` inside a [`CONTROL_HOP`](crate::wire::packet::CONTROL_HOP) kind-5
+//! `HandshakeInit` inside a [`CONTROL_HOP`] kind-5
 //! ([`KIND_SOURCE_PATH`]) envelope:
 //! ```text
 //! [0x37][5][cursor u8][src_loc 8][dst_loc 8][seg_len u16 LE][PathSegment bytes][HandshakeInit]

@@ -4,7 +4,7 @@
 //!
 //! The TNC handles channel access (carrier sense, persistence). Without `node=` the link has
 //! one peer; with it, every Kin station on the channel is a peer, with the same addressing as
-//! a multi-drop serial line ([`super::serial::Bus`]).
+//! a multi-drop serial line (`super::serial::Bus`).
 //!
 //! Threads (inside [`crate::driver::Runner::run`]'s scope): a supervisor that (re)opens the
 //! connection, retrying after 1 s and doubling up to 30 s, and per connection a reader and a
@@ -37,7 +37,12 @@ pub const DEFAULT_MTU: u16 = 500;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum KissTarget {
     /// A serial port at a baud rate.
-    Serial { device: PathBuf, baud: u32 },
+    Serial {
+        /// Path to the serial device connected to the TNC.
+        device: PathBuf,
+        /// Line speed in baud.
+        baud: u32,
+    },
     /// A TCP `host:port` (Direwolf's KISS port, a network TNC).
     Tcp(String),
 }
@@ -54,6 +59,7 @@ impl std::fmt::Display for KissTarget {
 /// What a KISS interface is configured with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KissConfig {
+    /// Serial device or TCP address used to reach the TNC.
     pub target: KissTarget,
     /// TNC port (0–15) for multi-port TNCs.
     pub port: u8,

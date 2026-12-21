@@ -30,7 +30,9 @@ use super::wire::{Field, Value};
 /// A compile error at a 1-based line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SyntaxError {
+    /// Source line where parsing failed.
     pub line: usize,
+    /// Description of the syntax error.
     pub what: String,
 }
 

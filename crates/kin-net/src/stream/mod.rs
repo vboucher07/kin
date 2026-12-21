@@ -808,7 +808,7 @@ fn put_stream(out: &mut [u8], id: u64, off: u64, a: &[u8], b: &[u8], fin: bool) 
     Some(w.len())
 }
 /// Paths a session may use at once besides the first. None without
-/// `alloc` (microcontrollers): a [`PathCc`] is ~700 bytes in every session, and the Heltec node
+/// `alloc` (microcontrollers): a `PathCc` is ~700 bytes in every session, and the Heltec node
 /// builds its sessions on the stack once at boot, so it would cost twice that in RAM.
 pub const ALT_PATHS: usize = if cfg!(feature = "alloc") { 3 } else { 0 };
 

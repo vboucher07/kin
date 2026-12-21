@@ -17,7 +17,18 @@
 //!   live reactive patches, site records, and DNS `_kin` TXT / `AAAA` codecs.
 //! - [`zone`]: Global hierarchical naming: signed zone grants, append-only logs, root lists,
 //!   recovery/handover records, and phone-number/script normalization.
+//!
+//! Resolve a local alias without opening a connection.
+//!
+//! ```
+//! use kin_apps::config::AliasTable;
+//!
+//! let aliases = AliasTable::parse("sensor 01010101010101010101010101010101").unwrap();
+//! assert_eq!(aliases.get("sensor"), Some([1; 16]));
+//! assert_eq!(aliases.get("camera"), None);
+//! ```
 #![forbid(unsafe_code)]
+#![warn(missing_docs)]
 
 pub mod config;
 pub mod files;

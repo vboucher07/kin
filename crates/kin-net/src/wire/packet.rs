@@ -363,7 +363,7 @@ pub const HOP_FLAG_AREA: u8 = 0x80;
 pub const HOP_FLAG_REROUTE: u8 = 0x40;
 /// Hop byte bit 6, on an announce's [`PathMetric`] only: at least one hop along the path
 /// recovers lost frames per hop (`arq=on`). Old parsers mask it
-/// off with [`HOPS_MASK`] and interoperate unchanged.
+/// off with `HOPS_MASK` and interoperate unchanged.
 pub const HOP_FLAG_ARQ: u8 = 0x40;
 /// What follows a re-route initiation's header: `[token 8][counter u32 LE][MAC 16]`.
 pub const REROUTE_INIT_BODY: usize = 28;
@@ -464,16 +464,23 @@ fn read_init_hops(r: &mut Reader<'_>) -> Result<(u8, bool), Error> {
 /// The clear-text header of an initiation, handshake or re-route alike: what relays read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InitHeader<'a> {
+    /// Number of relays traversed since the initiator.
     pub hops: u8,
     /// Hop byte bit 6: a re-route ([`HOP_FLAG_REROUTE`]).
     pub reroute: bool,
+    /// Minimum rate the initiator requests, encoded by [`super::rate`].
     pub min_rate: u8,
+    /// Slowest rate so far toward the responder.
     pub path_rate: u8,
+    /// Slowest rate so far toward the initiator.
     pub reverse_rate: u8,
+    /// Largest packet all links so far can carry, or [`NO_MTU`].
     pub path_mtu: u16,
+    /// Address of the destination being contacted.
     pub destination: &'a [u8; ADDRESS_LEN],
     /// The destination's area ID, when the hop byte's area flag is set.
     pub area: Option<&'a [u8; AREA_ID_LEN]>,
+    /// Label requested by the previous hop for traffic toward the initiator.
     pub reverse_label: &'a [u8],
 }
 
@@ -512,9 +519,13 @@ impl<'a> InitHeader<'a> {
 /// The clear-text header of a response, handshake or re-route alike: what relays read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RespHeader<'a> {
+    /// Label used by the receiver to identify the response.
     pub label: &'a [u8],
+    /// Label to use for traffic toward the responder.
     pub forward_label: &'a [u8],
+    /// Slowest rate on the path toward the responder.
     pub path_rate: u8,
+    /// Largest packet the path supports, or [`NO_MTU`].
     pub path_mtu: u16,
 }
 
@@ -1319,18 +1330,29 @@ impl<'a> KemReply<'a> {
 /// `[type=4 | 0b101][hops 1 (bit 7 = area)][min_rate 1][path_rate 1][reverse_rate 1][path_mtu u16 LE][dest 16]{[area 8]}[label_len-1: 1][reverse_label: L][frag_idx 1][frag_total 1][offset u16 LE][chunk...]`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HandshakeFrag<'a> {
+    /// Number of relays traversed since the initiator.
     pub hops: u8,
+    /// Minimum rate the initiator requests, encoded by [`super::rate`].
     pub min_rate: u8,
+    /// Slowest rate so far toward the responder.
     pub path_rate: u8,
+    /// Slowest rate so far toward the initiator.
     pub reverse_rate: u8,
+    /// Largest packet all links so far can carry, or [`NO_MTU`].
     pub path_mtu: u16,
+    /// Address of the destination being contacted.
     pub destination: &'a [u8; ADDRESS_LEN],
+    /// Destination area supplied by the boundary, when present.
     pub area: Option<&'a [u8; AREA_ID_LEN]>,
+    /// Label requested by the previous hop for traffic toward the initiator.
     pub reverse_label: &'a [u8],
+    /// Index of this fragment in the initiation.
     pub frag_idx: u8,
+    /// Total number of fragments in the initiation.
     pub frag_total: u8,
     /// Byte offset inside the Noise initiation body (starting at `suite`).
     pub offset: u16,
+    /// Bytes of the initiation body starting at `offset`.
     pub chunk: &'a [u8],
 }
 

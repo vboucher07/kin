@@ -19,6 +19,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 /// Resolves a short alias (the label before `.kin`) to a node address.
 pub trait AliasLookup {
+    /// Resolves a local alias to a Kin address.
     fn lookup(&self, name: &str) -> Option<[u8; 16]>;
 }
 
@@ -55,24 +56,48 @@ pub fn parse_kin_domain(name: &str, aliases: &dyn AliasLookup) -> Option<[u8; 16
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Target {
     /// A node address; the caller connects to its `kin.forward` service with host `localhost`.
-    Rtr { addr: [u8; 16], port: u16 },
+    Rtr {
+        /// Kin address selected by the client.
+        addr: [u8; 16],
+        /// Requested port at the Kin destination.
+        port: u16,
+    },
     /// A literal IP (only produced when [`Server::allow_ip`] is enabled).
-    Ip { ip: IpAddr, port: u16 },
+    Ip {
+        /// IPv4 or IPv6 address to contact.
+        ip: IpAddr,
+        /// Requested IP port.
+        port: u16,
+    },
     /// Any other domain, lowercase (only produced when [`Server::allow_names`] is enabled).
-    Name { host: String, port: u16 },
+    Name {
+        /// Host name for the exit to resolve.
+        host: String,
+        /// Requested port on the host.
+        port: u16,
+    },
 }
 
 /// SOCKS5 reply codes (REP field).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reply {
+    /// The proxy established the connection.
     Succeeded = 0,
+    /// The proxy failed without a more specific code.
     GeneralFailure = 1,
+    /// Policy forbids this connection.
     NotAllowed = 2,
+    /// The network is unreachable.
     NetworkUnreachable = 3,
+    /// The requested host is unreachable.
     HostUnreachable = 4,
+    /// The host refused the connection.
     ConnectionRefused = 5,
+    /// The packet lifetime expired.
     TtlExpired = 6,
+    /// The proxy does not implement this command.
     CommandNotSupported = 7,
+    /// The proxy does not support this address type.
     AddressTypeNotSupported = 8,
 }
 
@@ -119,6 +144,7 @@ impl Default for Server {
 }
 
 impl Server {
+    /// Starts a server waiting for the client greeting.
     pub fn new() -> Server {
         Server {
             state: State::Greeting,

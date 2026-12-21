@@ -33,16 +33,27 @@ pub const MAX_DEPTH: usize = 32;
 /// A scalar field type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Scalar {
+    /// Boolean value.
     Bool,
+    /// Unsigned 8-bit integer.
     U8,
+    /// Signed 8-bit integer.
     I8,
+    /// Unsigned 16-bit integer.
     U16,
+    /// Signed 16-bit integer.
     I16,
+    /// Unsigned 32-bit integer.
     U32,
+    /// Signed 32-bit integer.
     I32,
+    /// Unsigned 64-bit integer.
     U64,
+    /// Signed 64-bit integer.
     I64,
+    /// Single-precision floating point.
     F32,
+    /// Double-precision floating point.
     F64,
     /// `i64` nanoseconds in site time.
     Time,
@@ -64,6 +75,7 @@ impl Scalar {
         (Scalar::Time, "time"),
     ];
 
+    /// Canonical spelling used in schema text.
     pub fn name(self) -> &'static str {
         Self::ALL
             .iter()
@@ -105,6 +117,7 @@ impl Scalar {
 /// The type of an element: what a field holds before any array suffix.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Base {
+    /// A primitive scalar type.
     Scalar(Scalar),
     /// `string<N>`
     Str(u64),
@@ -117,6 +130,7 @@ pub enum Base {
 /// A field type.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Ty {
+    /// A single value of this base type.
     One(Base),
     /// `T[N]`
     Array(Base, u64),
@@ -146,6 +160,7 @@ impl fmt::Display for Ty {
 }
 
 impl Ty {
+    /// Returns the element type without the array or sequence bound.
     pub fn base(&self) -> &Base {
         match self {
             Ty::One(b) | Ty::Array(b, _) | Ty::Seq(b, _) => b,
@@ -156,13 +171,20 @@ impl Ty {
 /// A member of a type, in the order written.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Member {
+    /// A named value carried in each message.
     Field {
+        /// Field identifier within the message.
         name: String,
+        /// Type used to encode the field.
         ty: Ty,
     },
+    /// A named integer constant in the schema.
     Const {
+        /// Constant identifier.
         name: String,
+        /// Declared scalar type.
         ty: Scalar,
+        /// Integer assigned to this constant.
         value: i128,
     },
 }
@@ -172,6 +194,7 @@ pub enum Member {
 pub struct TypeDef {
     /// `package.Name`, e.g. `arm.JointState`.
     pub name: String,
+    /// Fields and constants in declaration order.
     pub members: Vec<Member>,
 }
 
@@ -189,7 +212,9 @@ impl TypeDef {
 /// schema as a whole).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SchemaError {
+    /// Source line associated with the error.
     pub line: usize,
+    /// Explanation of the schema error.
     pub msg: String,
 }
 

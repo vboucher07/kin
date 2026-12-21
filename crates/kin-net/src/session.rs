@@ -1233,7 +1233,7 @@ impl<const WORDS: usize> Session<WORDS> {
     }
 
     /// This session's receive key, for another thread to open its packets with
-    /// ([`OpenShare::open_in_place`]); the same one every time.
+    /// ([`OpenShare::open_into`]); the same one every time.
     #[cfg(all(feature = "alloc", target_has_atomic = "64"))]
     pub fn open_share(&mut self) -> alloc::sync::Arc<OpenShare> {
         use core::sync::atomic::{AtomicU64, Ordering};
@@ -1259,7 +1259,7 @@ impl<const WORDS: usize> Session<WORDS> {
         sh
     }
 
-    /// Takes a packet [`OpenShare::open_in_place`] opened (`pn` and `id` as it returned them):
+    /// Takes a packet [`OpenShare::open_into`] opened (`pn` and `id` as it returned them):
     /// checks it came from this session's share and that the packet number is new, then
     /// records it like [`Self::open_in_place`] would. Returns where the frames are.
     #[cfg(all(feature = "alloc", target_has_atomic = "64"))]

@@ -32,7 +32,18 @@
 //! - `std`: enables `alloc`, `relay`, and `pq` for host builds.
 //!
 //! For OS sockets, interfaces, daemon, and high-level `Endpoint` API, see `kin-std`.
+//!
+//! Convert a timer deadline into the remaining delay for a host event loop.
+//!
+//! ```
+//! use kin_net::time::Instant;
+//!
+//! let now = Instant::from_ms(100);
+//! let deadline = now.add_ms(25);
+//! assert_eq!(deadline.since_us(now), 25_000);
+//! ```
 #![no_std]
+#![warn(missing_docs)]
 #![forbid(unsafe_code)]
 
 #[cfg(feature = "alloc")]

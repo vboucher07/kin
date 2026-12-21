@@ -11,14 +11,19 @@ use super::{Base, Scalar, Schema, Ty, TypeDef};
 /// A decoded value.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value {
+    /// Boolean field value.
     Bool(bool),
     /// Any integer type (u8 … u64, i8 … i64).
     Int(i128),
+    /// Single-precision field value.
     F32(f32),
+    /// Double-precision field value.
     F64(f64),
     /// Nanoseconds in site time.
     Time(i64),
+    /// UTF-8 string value.
     Str(String),
+    /// Sequence of raw bytes.
     Bytes(Vec<u8>),
     /// A fixed array or a sequence.
     List(Vec<Value>),
