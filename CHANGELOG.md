@@ -14,6 +14,11 @@ to the wire format) is a new minor version; see [CONTRIBUTING.md](CONTRIBUTING.m
   (`Schema::parse_text`, the inverse of `Value`'s `Display`; omitted fields are zero).
   `kin topic echo --watch` serves a topic's latest values as a `kin.web` live page.
   Book chapter "The graph from the command line".
+- A graph node for microcontrollers (`docs/spec/graph.md` §15.1): `kin_net::graph::mcu::McuGraph`
+  serves the catalog, subscriptions (unsealed topics, rate, deadline, urgency, "latest
+  only") and service calls from fixed tables, without a heap. The ESP32-C6 firmware
+  publishes the chip's temperature and serves `kin/time` with it. Example `graph_latency`
+  measures how old a topic's values are on arrival.
 - Site time (`docs/spec/graph.md` §11): `SiteClock` estimates the offset to a site's time
   source (the `kin/time` service) from the lowest-round-trip of 8 calls and keeps it within
   an error budget, allowing 100 ppm of drift; it never changes the system clock.
@@ -113,6 +118,8 @@ to the wire format) is a new minor version; see [CONTRIBUTING.md](CONTRIBUTING.m
 - `TunDevice::open_offload`, `TunDevice::offload` and `run_tun_bridge`.
 
 ### Changed
+- `SiteClock` keeps one session to its time source between estimates, instead of opening a
+  new one each time.
 - `graph::Value::data` is a `graph::Data` instead of a `Vec<u8>`: owned bytes, or a view
   of shared memory on the local path. It dereferences to `[u8]` and compares with byte
   slices, arrays and vectors; `into_vec` gives a `Vec<u8>`.

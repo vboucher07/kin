@@ -162,6 +162,18 @@ the daemon.
 The XIAO has an RF switch: the firmware sets GPIO3 low (switch on) and GPIO14 low (built-in antenna). Without
 this, Wi-Fi fails to join with `AuthenticationExpired`.
 
+The node also runs a graph node (`kin.graph`, [graph.md §15](../docs/spec/graph.md#15-microcontrollers)):
+the chip's temperature as topic `board/temperature` (`board.Temperature`, latest only, 20 a second, sampled
+only while someone subscribes) and the `kin/time` service, the board's clock. It prints its `kin.graph`
+address at start. With the `iface` line above:
+
+```sh
+kin graph                                             # the board's topic and service
+kin topic echo <kin.graph address>/board/temperature
+cargo run --release -p kin-std --example graph_latency -- --config kin.conf \
+    --node <kin.graph address> --topic board/temperature    # age of each value on arrival
+```
+
 Not yet supported on this board: updates over the network, Bluetooth LE and 802.15.4.
 
 ## RP2350 (Raspberry Pi Pico 2)
