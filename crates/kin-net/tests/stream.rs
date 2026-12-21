@@ -157,12 +157,25 @@ struct Outcome {
 /// `read_after_ms`), checks every byte, and finishes its own side. Panics on corruption,
 /// a protocol violation, a flow-control overrun, or a stall.
 fn transfer<B: Storage, const N: usize, const P: usize, const R: usize>(
+    ep: [Box<Transport<B, N, P, R>>; 2],
+    link_cfg: LinkCfg,
+    seed: u64,
+    total: u64,
+    read_after_ms: u64,
+    limit_ms: u64,
+) -> Outcome {
+    transfer_changing(ep, link_cfg, seed, total, read_after_ms, limit_ms, None)
+}
+
+/// [`transfer`], with the link changing to `change.1` at `change.0` ms (a new route).
+fn transfer_changing<B: Storage, const N: usize, const P: usize, const R: usize>(
     mut ep: [Box<Transport<B, N, P, R>>; 2],
     link_cfg: LinkCfg,
     seed: u64,
     total: u64,
     read_after_ms: u64,
     limit_ms: u64,
+    mut change: Option<(u64, LinkCfg)>,
 ) -> Outcome {
     let window = ep[1].local_params().initial_max_stream_data;
     let mut link = Link::new(link_cfg, seed);
@@ -182,6 +195,12 @@ fn transfer<B: Storage, const N: usize, const P: usize, const R: usize>(
     let mut next_trace = 0;
     let mut last_now = u64::MAX;
     loop {
+        if let Some((at_ms, cfg)) = change
+            && now >= at_ms * 1000
+        {
+            link.cfg = cfg;
+            change = None;
+        }
         // Timers.
         for e in ep.iter_mut() {
             if e.poll_timeout().is_some_and(|t| t.0 <= now) {
@@ -2082,6 +2101,42 @@ fn random_loss_doesnt_hold_bbr_down() {
             let mb_s = (16 * MIB) as f64 / 1e3 / o.ms.max(1) as f64;
             assert!(mb_s >= floor, "{loss} loss, seed {seed}: {mb_s:.2} MB/s");
         }
+    }
+}
+
+/// The path gets longer mid-transfer (0 ms → 40 ms RTT at 100 Mbit/s, as when a session moves
+/// to a route through a relay): BBR mustn't keep the window sized for the old RTT. Before, it
+/// stayed at ~0.6 MB/s until min_rtt expired 10 s later, then took tens of seconds of ProbeBW
+/// cycles to grow back (`kin tun` on the bench's `wan` profile: 0.7, 2.6, 9.4 MB/s in three
+/// 10-second runs).
+#[test]
+fn bbr_path_getting_longer_restarts_startup() {
+    let fast = LinkCfg {
+        delay_ms: 0,
+        queue: 10_000 * 1400,
+        ..LAN100
+    };
+    let wan = LinkCfg {
+        delay_ms: 20,
+        ..fast
+    };
+    for seed in [1, 2] {
+        let o = transfer_changing(
+            pc_pair(8 * MIB as usize),
+            fast,
+            seed,
+            32 * MIB,
+            0,
+            60_000,
+            Some((200, wan)),
+        );
+        report(
+            &format!("32 MiB, 100 Mbit/s, 0 → 40 ms RTT at 200 ms (seed {seed})"),
+            32 * MIB,
+            &o,
+        );
+        // At the link rate (12.5 MB/s) this takes ~2.7 s.
+        assert!(o.ms < 5_000, "seed {seed}: {} ms", o.ms);
     }
 }
 

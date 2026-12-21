@@ -84,6 +84,12 @@ const PROBE_RTT_DURATION_MS: u64 = 200;
 /// Packets in the initial window.
 const INITIAL_CWND_PKTS: u64 = 10;
 const NONE: u64 = u64::MAX;
+/// A round's smallest RTT above this many times the RTT the window plans for
+/// ([`Bbr::planned_rtt_us`]), plus `PATH_LONGER_MARGIN_US`, can't be a queue of our own.
+const PATH_LONGER_FACTOR: u64 = 4;
+const PATH_LONGER_MARGIN_US: u64 = 2_000;
+/// Rounds in a row that must show it before the path counts as longer.
+const PATH_LONGER_ROUNDS: u8 = 2;
 
 /// BBR's state machine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -182,6 +188,8 @@ pub(crate) struct Bbr {
     round_loss_events: u32,
     /// Smallest RTT sample this round, µs (`NONE` before one).
     round_min_rtt_us: u64,
+    /// Rounds in a row whose smallest RTT says the path got longer ([`Bbr::check_path_longer`]).
+    longer_rounds: u8,
     /// Background loss rate of the path, basis points: an average of the loss rate of rounds
     /// that neither probed for bandwidth nor built a queue ([`Self::update_base_loss`]).
     /// `None` until the first sample.
@@ -250,6 +258,7 @@ impl Bbr {
             round_acked: 0,
             round_loss_events: 0,
             round_min_rtt_us: NONE,
+            longer_rounds: 0,
             base_loss_bp: None,
             base_acc_lost: 0,
             base_acc_total: 0,
@@ -288,12 +297,54 @@ impl Bbr {
         // deviation says the delay is jitter. A standing queue raises the mean but not the
         // deviation, so BBR still drains it; a clean path has a deviation near 0. The mean is
         // over every packet, not SRTT: under reordering SRTT samples the fast packets.
+        mul_div(bw, self.planned_rtt_us() * gain, 100 * 1_000_000)
+    }
+
+    /// The RTT the window is sized for ([`Self::bdp`]): min_rtt, at least 1 ms, plus jitter.
+    fn planned_rtt_us(&self) -> u64 {
         let min = self.min_rtt_us.max(1000);
         let jitter = (2 * self.flight_var_us)
             .min(self.flight_us.saturating_sub(min))
             .min(MAX_JITTER_US);
-        let rtt = min + jitter;
-        mul_div(bw, rtt * gain, 100 * 1_000_000)
+        min + jitter
+    }
+
+    /// At a round's end: has the path got longer (a new route, through a relay, a link whose
+    /// delay went up)? min_rtt only expires after 10 s, and until then the window stays sized
+    /// for the old, shorter RTT: Startup then sees the delivery rate stop growing at that small
+    /// window, ends at a fraction of the bandwidth, and ProbeBW's +25% per cycle takes tens of
+    /// seconds to recover. Our own queue can't explain it: the window holds at most
+    /// `STARTUP_CWND_GAIN` (or `UP_CWND_GAIN`) × the BDP at the planned RTT, so it delays a
+    /// packet by about that many planned RTTs at most. A round's smallest RTT above
+    /// `PATH_LONGER_FACTOR` × the planned RTT plus `PATH_LONGER_MARGIN_US`, for
+    /// `PATH_LONGER_ROUNDS` rounds in a row, takes that RTT as min_rtt and looks for the
+    /// bandwidth again in Startup. (Other flows filling a queue can do it too; BBR takes their
+    /// queue into min_rtt after 10 s anyway.)
+    fn check_path_longer(&mut self, now: Instant) {
+        if self.state == BbrState::ProbeRtt
+            || self.min_rtt_us == NONE
+            || self.round_min_rtt_us == NONE
+            || self.round_min_rtt_us
+                <= PATH_LONGER_FACTOR * self.planned_rtt_us() + PATH_LONGER_MARGIN_US
+        {
+            self.longer_rounds = 0;
+            return;
+        }
+        self.longer_rounds += 1;
+        if self.longer_rounds < PATH_LONGER_ROUNDS {
+            return;
+        }
+        self.longer_rounds = 0;
+        self.min_rtt_us = self.round_min_rtt_us;
+        self.min_rtt_stamp = now;
+        self.probe_rtt_min_us = self.round_min_rtt_us;
+        self.probe_rtt_min_stamp = now;
+        // The old path's limits don't apply to this one.
+        self.inflight_hi = NONE;
+        self.reset_lower_bounds();
+        self.full_bw_reached = false;
+        self.reset_full_bw();
+        self.set_state(BbrState::Startup);
     }
 
     /// Bytes per pacing burst: 1 ms at the pacing rate, within [2, 48] packets.
@@ -445,6 +496,7 @@ impl Bbr {
             self.loss_in_round = true;
         }
         if self.round_start {
+            self.check_path_longer(a.now);
             self.update_base_loss();
             self.check_full_bw(rs);
             self.check_startup_high_loss();

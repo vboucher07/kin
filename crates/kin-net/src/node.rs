@@ -10539,20 +10539,25 @@ pub struct BoxFactory {
     /// Bytes of stream buffers a session may hold ([`stream::Config::buffer_budget`]);
     /// 0 means twice the session window.
     pub buffer_budget: u64,
-    /// Bytes per datagram queue.
-    pub datagram_queue: usize,
+    /// Bytes of datagrams queued to send.
+    pub datagram_send_queue: usize,
+    /// Bytes of received datagrams queued for the application; the rest are dropped. A
+    /// tunnel receives bursts of hundreds of datagrams between two reads.
+    pub datagram_recv_queue: usize,
 }
 
 #[cfg(feature = "alloc")]
 impl Default for BoxFactory {
-    /// 4 MiB stream windows, a 16 MiB session window, a 32 MiB buffer budget, 64 KiB datagram
-    /// queues.
+    /// 4 MiB stream windows, a 16 MiB session window, a 32 MiB buffer budget, a 256 KiB
+    /// datagram send queue and a 1 MiB receive queue (allocated up front, but its pages are only
+    /// touched as datagrams arrive).
     fn default() -> Self {
         BoxFactory {
             window: 4 << 20,
             conn_window: 0,
             buffer_budget: 0,
-            datagram_queue: 64 << 10,
+            datagram_send_queue: 256 << 10,
+            datagram_recv_queue: 1 << 20,
         }
     }
 }
@@ -10573,8 +10578,8 @@ impl TransportFactory for BoxFactory {
             cfg,
             ZERO_PARAMS,
             self.window,
-            vec![0u8; self.datagram_queue],
-            vec![0u8; self.datagram_queue],
+            vec![0u8; self.datagram_send_queue],
+            vec![0u8; self.datagram_recv_queue],
         )))
     }
 }

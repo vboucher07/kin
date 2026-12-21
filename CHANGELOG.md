@@ -134,6 +134,19 @@ to the wire format) is a new minor version; see [CONTRIBUTING.md](CONTRIBUTING.m
   back, and the buffers used to join segments, instead of allocating per read and per packet.
   About 9 % less CPU per GB through the tunnel.
 
+### Fixed
+- `kin tun` reaches 1460 MB/s with no link limit (from 210) and uses 2.3 CPU-s/GB (from 3.3):
+  the session's datagram receive queue (64 KiB, ~50 packets) and the endpoint's (1024
+  datagrams) overflowed between reads, and each drop slowed the TCP inside the tunnel.
+  `BoxFactory` now has a 256 KiB datagram send queue and a 1 MiB receive queue
+  (`datagram_send_queue`, `datagram_recv_queue`, replacing `datagram_queue`); the endpoint
+  keeps 4096 received datagrams (#168).
+- BBR notices a path that got longer (a new route, a relay): a round's smallest RTT above 4×
+  the RTT its window plans for, two rounds in a row, can't be its own queue, so it takes that
+  RTT and looks for the bandwidth again in Startup. Before, the window stayed sized for the
+  old RTT until min_rtt expired 10 s later, and ProbeBW took tens of seconds to recover
+  (`kin tun` on a 40 ms, 100 Mbit/s link: 0.7 MB/s in the first 10 s, now 10.8) (#166).
+
 ## [0.2.0] - 2026-12-19
 
 First public release.
