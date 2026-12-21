@@ -120,6 +120,12 @@ to the wire format) is a new minor version; see [CONTRIBUTING.md](CONTRIBUTING.m
 - `TunDevice::open_offload`, `TunDevice::offload` and `run_tun_bridge`.
 
 ### Changed
+- **Breaking:** `kin tun` datagrams start with a 4-byte sequence number (`docs/spec/transport.md` §5.1),
+  and the receiving side delivers packets to the TUN device in order, holding early ones for at most
+  1.25 × the reordering it has seen plus 1 ms (at most 50 ms). Peers running an older `kin tun` can't
+  exchange packets with this one. The largest tunnel MTU is 1343 (was 1347). TCP through the tunnel
+  with 0–10 ms of per-packet jitter on a 4-core VM: 98–114 → 174–322 Mbit/s over 30 s, with no TCP
+  retransmissions. Without jitter it costs ~5 % (8.8 → 8.4 Gbit/s on the same VM).
 - `SiteClock` keeps one session to its time source between estimates, instead of opening a
   new one each time.
 - `graph::Value::data` is a `graph::Data` instead of a `Vec<u8>`: owned bytes, or a view
