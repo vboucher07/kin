@@ -7,8 +7,9 @@
 #   rp2040:    <prefix>-rp2040.uf2
 #   rp2350:    <prefix>-rp2350.uf2
 #   nrf52840:  <prefix>-nrf52840.uf2
-#   heltec-v3: <prefix>-heltec-v3.bin     (full flash image from 0x0: kinboot, partitions, recovery, slot A)
+#   heltec-v3: <prefix>-heltec-v3.bin     (full flash image from 0x0: kinboot, partitions, updater, slot A)
 #              <prefix>-heltec-v3-app.bin (app image for `kin fw push` OTA or flashing at 0x200000)
+#              <prefix>-heltec-v3-updater.bin (recovery updater image for flashing at 0x10000)
 #   esp32c6:   <prefix>-esp32c6.bin       (merged image from 0x0: ESP-IDF bootloader, partitions, node)
 set -euo pipefail
 
@@ -77,13 +78,16 @@ case "$board" in
     heltec-v3)
         cd "$root/firmware/heltec-v3"
         cargo build --release --locked -p kinboot -p kin-heltec-v3
+        ./build-updater.sh
         t=target/xtensa-esp32s3-none-elf/release
         check_node_bss xtensa-esp32s3-elf-nm "$t/node"
         python3 -I tools/elf2boot.py "$t/kinboot" target/kinboot.bin
         espflash partition-table --to-binary -o target/partitions.bin partitions.csv
         espflash save-image --chip esp32s3 --flash-size 8mb "$t/node" "$outdir/$prefix-heltec-v3-app.bin"
+        cp target/kin-updater-heltec-v3.bin "$outdir/$prefix-heltec-v3-updater.bin"
         python3 -I tools/merge.py target/kinboot.bin target/partitions.bin \
-            "$outdir/$prefix-heltec-v3-app.bin" "$outdir/$prefix-heltec-v3.bin"
+            "$outdir/$prefix-heltec-v3-app.bin" "$outdir/$prefix-heltec-v3-updater.bin" \
+            "$outdir/$prefix-heltec-v3.bin"
         ;;
     esp32c6)
         cd "$root/firmware/esp32c6"

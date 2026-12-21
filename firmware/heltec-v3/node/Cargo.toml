@@ -1,6 +1,6 @@
 [package]
 name = "kin-heltec-v3"
-description = "kin node firmware for the Heltec V3; also the recovery image (updater)."
+description = "Kin node and update-only recovery firmware for the Heltec V3."
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
@@ -10,6 +10,21 @@ name = "node"
 path = "src/main.rs"
 test = false
 bench = false
+
+[[bin]]
+name = "updater"
+path = "src/main.rs"
+required-features = ["updater", "link-uart"]
+test = false
+bench = false
+
+[features]
+default = ["link-uart", "link-lora", "link-wifi", "link-ble"]
+updater = []
+link-uart = []
+link-lora = []
+link-wifi = []
+link-ble = []
 
 [dependencies]
 hv3-common = { path = "../common" }

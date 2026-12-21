@@ -35,7 +35,8 @@ Each GitHub release attaches ready-to-flash images and `.sha256` checksums for e
 | `kin-<ver>-heltec-v3-app.bin` | Update without touching identity or config: `kin fw push <addr> <file>` (OTA) or `espflash write-bin --chip esp32s3 0x200000 <file>` |
 | `kin-<ver>-esp32c6.bin` | `espflash write-bin --chip esp32c6 0x0 <file>` |
 
-`scripts/build-firmware.sh <board> <out-dir> [prefix]` builds the same images from source.
+`scripts/build-firmware.sh <board> <out-dir> [prefix]` builds the same images from source. For Heltec it
+also emits separate app and updater binaries alongside the full flash image.
 
 ## Setup
 
@@ -96,8 +97,8 @@ Attach an antenna before the radio transmits.
 | Crate | Contents |
 |---|---|
 | `kinboot/` | Second-stage bootloader: A and B slots, a recovery image, trial boots and rollback |
-| `node/` | The Kin node, the `kin.fw` service and the OLED status screen; also used as the recovery image |
-| `common/` | Flash layout, boot state, image parser, OLED font; shared by both |
+| `node/` | The node and updater Cargo targets. The updater advertises `kin.fw` only and does not relay traffic. |
+| `common/` | Flash layout, boot state, image parser, OLED font; shared by both targets |
 | `sx1262/` | SX1262 LoRa driver (`no_std`) |
 | `loratest/` | Radio test program: `LORA_ROLE=tx\|rx\|cad cargo build` |
 | `pqbench/` | Times post-quantum record checks and announce-chain steps on the board |
@@ -105,10 +106,18 @@ Attach an antenna before the radio transmits.
 The board's USB is a CP2102 USB-UART; its DTR and RTS lines reset the chip into the ROM loader, so flashing
 needs no button.
 
+The recovery image has a dedicated Cargo target, `updater`, which serves signed updates at `kin.fw` and
+does not announce `kin.node` or relay traffic. Build it with `./build-updater.sh`; pass a comma-separated
+subset of `link-uart`, `link-lora`, `link-wifi`, and `link-ble` to select links (UART is required). The
+default all-link image is 1,030,448 bytes, 50.7% of the recovery slot's 2,031,616-byte budget. A UART-only
+image is 489,088 bytes (24.1%).
+
 ```sh
 . ~/export-esp.sh
-./flash.sh /dev/serial/by-path/<port>        # bootloader, partition table, node as recovery and slot A
+./flash.sh /dev/serial/by-path/<port>        # bootloader, partition table, updater in recovery, node in slot A
 ./flash.sh /dev/serial/by-path/<port> app    # only the node into slot A
+./build-updater.sh link-uart,link-wifi       # optional smaller updater variant
+./flash.sh /dev/serial/by-path/<port> recovery
 kin fw push <kin.fw address> target/node.bin   # an update over any link, signed
 ```
 

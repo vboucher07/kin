@@ -50,7 +50,7 @@ cd firmware/heltec-v3
 ./flash.sh /dev/serial/by-path/<port>
 ```
 
-This writes `kinboot`, the partition table, and the node firmware into the recovery slot and slot A. The board's
+This writes `kinboot`, the partition table, the updater into the recovery slot, and node firmware into slot A. The board's
 identity is never overwritten, so its address stays the same across reflashes.
 
 ### Connecting to a PC
@@ -84,9 +84,16 @@ kin fw screen <fw-address>      # prints the OLED contents
 advanced and synced to disk before each signature, so a crash cannot cause a key to be reused. On the ESP32-S3,
 checking a signature takes 113 ms (92 ms Ed25519, about 21 ms LMS).
 
-`kin fw push <fw-address> <image>` sends the image over any link the board has, writes it to the inactive slot,
-and reboots into it on trial. If the new image does not confirm itself within 3 boots, `kinboot` goes back to the
-previous slot, or to the recovery image.
+`kin fw push <fw-address> <image>` sends the image over any enabled link the board has, writes it to the
+inactive slot, and reboots into it on trial. If the new image does not confirm itself within 3 boots,
+`kinboot` goes back to the previous slot, or to the recovery image.
+
+The recovery slot contains the dedicated updater image. It advertises only `kin.fw`, accepts the same
+owner-signed app, recovery, and config updates, and can be requested with `kin fw recovery <fw-address>`.
+On the Heltec V3, build it with `firmware/heltec-v3/build-updater.sh [link-features]`; available features
+are `link-uart`, `link-lora`, `link-wifi`, and `link-ble` (`link-uart` is required). The all-link image
+is about 1.03 MB of the recovery slot's 1.94 MiB budget; a UART-only image is 489 KB. The board's app can enter the updater without
+running Kin by writing a one-shot recovery request through the `kinboot-core` boot-state API and rebooting.
 
 ## LoRa and other slow links
 
