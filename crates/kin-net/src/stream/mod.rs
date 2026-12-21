@@ -148,6 +148,14 @@ use crate::wire::{self, Writer, varint};
 const REORDER_SLACK_US: u64 = 25_000;
 /// Spurious losses before the path counts as reordering (one could be a fluke).
 const REORDER_SEEN: u32 = 2;
+/// Late packets (received below the largest) remembered until the peer acknowledges an ACK
+/// frame that reported them; the oldest are forgotten past this.
+#[cfg(feature = "std")]
+const ACK_LATE: usize = 1024;
+#[cfg(not(feature = "std"))]
+const ACK_LATE: usize = 32;
+/// Bytes kept in an ACK frame for each late packet's range: two varints of up to 8 bytes.
+const ACK_LATE_BYTES: usize = 16;
 
 /// [`Chunk::start`] marking a RESET_STREAM in a sent-packet record (stream offsets stay below
 /// 2^62, so these can't collide with data).
@@ -933,6 +941,14 @@ pub struct Transport<B: Storage, const N: usize, const P: usize, const R: usize>
     hint_in: Option<([u8; MAX_PATH_HINT], usize)>,
     // ACK generation.
     recv_pns: FixedRanges<R>,
+    /// Packets received late (below the largest) that the peer may not know about yet, oldest
+    /// first, a ring ([`ACK_LATE`]): every ACK frame reports them, even one that can't hold
+    /// every range, and acknowledging an ACK frame doesn't drop them unless it reported them.
+    ack_late: [u64; ACK_LATE],
+    ack_late_head: usize,
+    ack_late_len: usize,
+    /// Late packets recorded so far, wrapping (the newest in the ring is this minus one).
+    ack_late_seq: u32,
     largest_recv: Option<(u64, Instant)>,
     ack_pending: bool,
     ack_count: u32,
@@ -1088,6 +1104,10 @@ impl<B: Storage, const N: usize, const P: usize, const R: usize> Transport<B, N,
             hint_out: None,
             hint_in: None,
             recv_pns: FixedRanges::new(),
+            ack_late: [0; ACK_LATE],
+            ack_late_head: 0,
+            ack_late_len: 0,
+            ack_late_seq: 0,
             largest_recv: None,
             ack_pending: false,
             ack_count: 0,
@@ -2175,6 +2195,15 @@ impl<B: Storage, const N: usize, const P: usize, const R: usize> Transport<B, N,
         }
         self.recv_pns.insert_drop_lowest(pn, pn + 1);
         let prev = self.largest_recv;
+        if prev.is_some_and(|(l, _)| pn < l) {
+            if self.ack_late_len == ACK_LATE {
+                self.ack_late_head = (self.ack_late_head + 1) % ACK_LATE;
+                self.ack_late_len -= 1;
+            }
+            self.ack_late[(self.ack_late_head + self.ack_late_len) % ACK_LATE] = pn;
+            self.ack_late_len += 1;
+            self.ack_late_seq = self.ack_late_seq.wrapping_add(1);
+        }
         if prev.is_none_or(|(l, _)| pn > l) {
             self.largest_recv = Some((pn, now));
         }
@@ -2580,8 +2609,18 @@ impl<B: Storage, const N: usize, const P: usize, const R: usize> Transport<B, N,
                 self.maybe_free(i);
             }
         }
+        // The peer has the ACK frame this packet carried: what it reported needn't be reported
+        // again (RFC 9000 §13.2.4). Not the packets below that frame's largest that arrived
+        // after it was written: forgetting them, nothing would ever acknowledge them, and
+        // their sender would count them as lost (under per-packet jitter, ~1 % of a busy flow).
         if let Some(l) = p.ack_largest {
-            self.recv_pns.remove_below(l + 1);
+            // Late packets recorded before the frame was written: it reported them.
+            let after = self.ack_late_seq.wrapping_sub(p.ack_late_seq) as usize;
+            let known = self.ack_late_len.saturating_sub(after);
+            self.ack_late_head = (self.ack_late_head + known) % ACK_LATE;
+            self.ack_late_len -= known;
+            let floor = self.late_iter().fold(l + 1, u64::min);
+            self.recv_pns.remove_below(floor);
         }
     }
 
@@ -2906,6 +2945,7 @@ impl<B: Storage, const N: usize, const P: usize, const R: usize> Transport<B, N,
             if let Some((n, largest)) = self.write_ack(now, out) {
                 pos += n;
                 rec.ack_largest = Some(largest);
+                rec.ack_late_seq = self.ack_late_seq;
             }
             self.ack_pending = false;
             self.ack_count = 0;
@@ -2974,6 +3014,11 @@ impl<B: Storage, const N: usize, const P: usize, const R: usize> Transport<B, N,
     }
 
     /// Writes an ACK frame with as many ranges as fit; returns (length, largest acked).
+    /// The late packets the peer may not know about ([`Self::ack_late`]).
+    fn late_iter(&self) -> impl Iterator<Item = u64> + '_ {
+        (0..self.ack_late_len).map(|i| self.ack_late[(self.ack_late_head + i) % ACK_LATE])
+    }
+
     fn write_ack(&self, now: Instant, out: &mut [u8]) -> Option<(usize, u64)> {
         let vl = varint::encoded_len;
         let v = self.recv_pns.as_slice();
@@ -2981,8 +3026,34 @@ impl<B: Storage, const N: usize, const P: usize, const R: usize> Transport<B, N,
         let largest = le - 1;
         let delay = self.largest_recv.map_or(0, |(_, t)| now.since_us(t));
         let base = 1 + vl(largest) + vl(delay) + vl(largest - ls);
-        let (mut k, mut pairs, mut prev) = (0u64, 0, ls);
+        // Newest ranges first, as many as fit, but leaving room for the ranges holding packets
+        // that arrived late: those are older, and the peer would count them as lost.
+        // Which of `rest` hold a late packet (by index), and how many.
+        let mut late = [false; R];
+        let mut n_late = 0;
+        for p in self.late_iter() {
+            let i = rest.partition_point(|&(_, e)| e <= p);
+            if i < rest.len() && rest[i].0 <= p && !late[i] {
+                late[i] = true;
+                n_late += 1;
+            }
+        }
+        // (At most half the frame: the newest ranges matter most.)
+        let reserve = (n_late * ACK_LATE_BYTES).min(out.len() / 2);
+        let (mut newest, mut pairs, mut prev) = (0usize, 0, ls);
         for &(s, e) in rest.iter().rev() {
+            let add = vl(prev - e - 1) + vl(e - 1 - s);
+            if base + 8 + pairs + add + reserve > out.len() {
+                break;
+            }
+            pairs += add;
+            newest += 1;
+            prev = s;
+        }
+        let all = newest == rest.len();
+        let take = |i: usize, _: &(u64, u64)| all || i < newest || late[rest.len() - 1 - i];
+        let (mut k, mut pairs, mut prev) = (0u64, 0, ls);
+        for (_, &(s, e)) in rest.iter().rev().enumerate().filter(|(i, r)| take(*i, r)) {
             let add = vl(prev - e - 1) + vl(e - 1 - s);
             if base + vl(k + 1) + pairs + add > out.len() {
                 break;
@@ -2998,7 +3069,13 @@ impl<B: Storage, const N: usize, const P: usize, const R: usize> Transport<B, N,
         w.varint(k).ok()?;
         w.varint(largest - ls).ok()?;
         let mut prev = ls;
-        for &(s, e) in rest.iter().rev().take(k as usize) {
+        for (_, &(s, e)) in rest
+            .iter()
+            .rev()
+            .enumerate()
+            .filter(|(i, r)| take(*i, r))
+            .take(k as usize)
+        {
             w.varint(prev - e - 1).ok()?;
             w.varint(e - 1 - s).ok()?;
             prev = s;

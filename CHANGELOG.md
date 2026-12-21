@@ -141,6 +141,12 @@ to the wire format) is a new minor version; see [CONTRIBUTING.md](CONTRIBUTING.m
   About 9 % less CPU per GB through the tunnel.
 
 ### Fixed
+- A packet that arrived late, below the largest in an ACK frame the peer had already
+  acknowledged, was never acknowledged, so its sender counted it as lost and resent it. Under
+  per-packet jitter that was about 1 % of a busy flow, all of it delivered. The receiver now
+  keeps such packets until an ACK frame that reported them is acknowledged, and an ACK frame
+  that can't hold every range still reports them. TCP through `kin tun` with 0–10 ms of
+  jitter: 174–322 → 876–887 Mbit/s (#172).
 - Under reordering, about 0.1 % of a fast session's packets failed to decode and were lost: right
   after the ACK of a packet that overtook older ones, few packets looked unacknowledged and the
   next one got a 1-byte packet number, though hundreds more were sent behind it within the

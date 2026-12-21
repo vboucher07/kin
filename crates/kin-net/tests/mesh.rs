@@ -1730,11 +1730,27 @@ fn a_dead_relay_on_a_forty_bit_line_ends_its_sessions() {
     assert_eq!(m.closed(0), Some((sa, CloseReason::PathLost)));
 }
 
+/// Seeds the multipath tests run, comparing the medians: one run's stalls and throughput
+/// depend on where its losses fall, and a single seed sits near the thresholds either way.
+/// Odd: the links' losses come from `seed | 1`.
+const MULTIPATH_SEEDS: [u64; 3] = [3, 5, 7];
+const MULTIPATH_RELAYED_SEEDS: [u64; 3] = [11, 13, 15];
+
+fn median(mut v: Vec<u64>) -> u64 {
+    v.sort_unstable();
+    v[v.len() / 2]
+}
+
 /// Two nodes joined by `links` 100 Mbit/s links (5 and 10 ms). The initiator takes the second
 /// direct link as a second path. `cut`: link 1 is cut this many ms into the transfer. Returns
 /// Mbit/s, the longest wait between deliveries (ms), and node 0's stats.
-fn multipath_run(links: usize, len: u64, cut: Option<u64>) -> (u64, u64, kin_net::node::NodeStats) {
-    let mut m = Mesh::new(2, 3, &[]);
+fn multipath_run(
+    seed: u64,
+    links: usize,
+    len: u64,
+    cut: Option<u64>,
+) -> (u64, u64, kin_net::node::NodeStats) {
+    let mut m = Mesh::new(2, seed, &[]);
     let segs: Vec<usize> = (0..links)
         .map(|k| m.join(&[0, 1], link(1, 100_000_000), 5 + 5 * k as u64))
         .collect();
@@ -1774,13 +1790,19 @@ fn multipath_run(links: usize, len: u64, cut: Option<u64>) -> (u64, u64, kin_net
 #[test]
 fn multipath_two_links_add_up() {
     let len = 64 << 20;
-    let (one, g1, _) = multipath_run(1, len, None);
-    let (two, g2, st) = multipath_run(2, len, None);
-    eprintln!(
-        "one link: {one} Mbit/s (longest stall {g1} ms), two links: {two} Mbit/s ({g2} ms; paths added {})",
-        st.paths_added
-    );
-    assert_eq!(st.paths_added, 1);
+    let (mut ones, mut twos) = (Vec::new(), Vec::new());
+    for seed in MULTIPATH_SEEDS {
+        let (one, g1, _) = multipath_run(seed, 1, len, None);
+        let (two, g2, st) = multipath_run(seed, 2, len, None);
+        eprintln!(
+            "seed {seed}: one link: {one} Mbit/s (longest stall {g1} ms), two links: {two} Mbit/s ({g2} ms; paths added {})",
+            st.paths_added
+        );
+        assert_eq!(st.paths_added, 1);
+        ones.push(one);
+        twos.push(two);
+    }
+    let (one, two) = (median(ones), median(twos));
     // These segments are shared media (data and ACKs take turns): one carries 88 Mbit/s of
     // 100, and ACKs of each path's data cost airtime on both. The 180 Mbit/s target is
     // measured on full-duplex links (`tests/stream.rs` `multipath_two_paths_add_up`, the
@@ -1794,23 +1816,35 @@ fn multipath_a_cut_link_stalls_briefly() {
     // This simulator's links drop from a short queue: even one link has stalls of loss
     // recovery (~200 ms). The cut must not add a longer one (the transport test
     // `multipath_a_dying_path_stalls_briefly` measures the cut alone, on clean links).
-    let (_, base, _) = multipath_run(1, len, None);
-    let (mbit, gap, st) = multipath_run(2, len, Some(1_200));
-    eprintln!("link 1 cut at 1.2 s: {mbit} Mbit/s, longest stall {gap} ms (one link: {base} ms)");
-    assert_eq!(st.paths_added, 1);
-    assert!(gap <= base + 20, "stalled {gap} ms");
+    let (mut bases, mut gaps) = (Vec::new(), Vec::new());
+    for seed in MULTIPATH_SEEDS {
+        let (_, base, _) = multipath_run(seed, 1, len, None);
+        let (mbit, gap, st) = multipath_run(seed, 2, len, Some(1_200));
+        eprintln!(
+            "seed {seed}: link 1 cut at 1.2 s: {mbit} Mbit/s, longest stall {gap} ms (one link: {base} ms)"
+        );
+        assert_eq!(st.paths_added, 1);
+        bases.push(base);
+        gaps.push(gap);
+    }
+    let (base, gap) = (median(bases), median(gaps));
+    assert!(
+        gap <= base + 20,
+        "stalled {gap} ms (median; one link: {base} ms)"
+    );
 }
 
 /// Two endpoints (0 and `relays + 1`) joined by `relays` disjoint 100 Mbit/s relayed routes (each
 /// relay on its own pair of segments, `relay_share = 100`). `cut`: `(relay_index, at_ms)` cuts that
 /// relay's segments `at_ms` into the transfer.
 fn multipath_relayed_run(
+    seed: u64,
     relays: usize,
     len: u64,
     cut: Option<(usize, u64)>,
 ) -> (u64, u64, kin_net::node::NodeStats, kin_net::node::NodeStats) {
     let dst = relays + 1;
-    let mut m = Mesh::new(dst + 1, 11, &[0, dst]);
+    let mut m = Mesh::new(dst + 1, seed, &[0, dst]);
     let mut relay_segs: Vec<Vec<usize>> = Vec::with_capacity(relays + 1);
     relay_segs.push(Vec::new());
     for r in 1..=relays {
@@ -1843,14 +1877,20 @@ fn multipath_relayed_run(
 #[test]
 fn multipath_two_relayed_routes_add_up() {
     let len = 64 << 20;
-    let (one, g1, _, _) = multipath_relayed_run(1, len, None);
-    let (two, g2, st_a, st_b) = multipath_relayed_run(2, len, None);
-    eprintln!(
-        "one relayed route: {one} Mbit/s (longest stall {g1} ms), two relayed routes: {two} Mbit/s ({g2} ms; paths added {} / {})",
-        st_a.paths_added, st_b.paths_added
-    );
-    assert_eq!(st_a.paths_added, 1);
-    assert_eq!(st_b.paths_added, 1);
+    let (mut ones, mut twos) = (Vec::new(), Vec::new());
+    for seed in MULTIPATH_RELAYED_SEEDS {
+        let (one, g1, _, _) = multipath_relayed_run(seed, 1, len, None);
+        let (two, g2, st_a, st_b) = multipath_relayed_run(seed, 2, len, None);
+        eprintln!(
+            "seed {seed}: one relayed route: {one} Mbit/s (longest stall {g1} ms), two relayed routes: {two} Mbit/s ({g2} ms; paths added {} / {})",
+            st_a.paths_added, st_b.paths_added
+        );
+        assert_eq!(st_a.paths_added, 1);
+        assert_eq!(st_b.paths_added, 1);
+        ones.push(one);
+        twos.push(two);
+    }
+    let (one, two) = (median(ones), median(twos));
     assert!(
         two * 10 >= one * 17,
         "two relayed routes: {two} Mbit/s, one: {one}"
@@ -1860,32 +1900,42 @@ fn multipath_two_relayed_routes_add_up() {
 #[test]
 fn multipath_a_dying_relayed_route_stalls_briefly() {
     let len = 64 << 20;
-    let (_, base, _, _) = multipath_relayed_run(1, len, None);
-    let (_, uncut_two, _, _) = multipath_relayed_run(2, len, None);
+    let mut v: [Vec<u64>; 4] = Default::default();
+    let mut promoted = 0;
+    for seed in MULTIPATH_RELAYED_SEEDS {
+        let (_, base, _, _) = multipath_relayed_run(seed, 1, len, None);
+        let (_, uncut_two, _, _) = multipath_relayed_run(seed, 2, len, None);
+        // Second relayed route dies mid-transfer: primary carries on seamlessly.
+        let (mbit2, gap2, st_a2, st_b2) = multipath_relayed_run(seed, 2, len, Some((2, 1_000)));
+        eprintln!(
+            "seed {seed}: second relayed route cut at 1.0 s: {mbit2} Mbit/s, longest stall {gap2} ms (one route: {base} ms, two uncut: {uncut_two} ms)"
+        );
+        assert_eq!(st_a2.paths_added, 1);
+        assert_eq!(st_b2.paths_added, 1);
+        // Primary relayed route dies mid-transfer: second route is promoted and carries on.
+        let (mbit1, gap1, st_a1, st_b1) = multipath_relayed_run(seed, 2, len, Some((1, 1_000)));
+        eprintln!(
+            "seed {seed}: primary relayed route cut at 1.0 s: {mbit1} Mbit/s, longest stall {gap1} ms (promoted {} / {})",
+            st_a1.paths_promoted, st_b1.paths_promoted
+        );
+        assert_eq!(st_a1.paths_added, 1);
+        assert_eq!(st_b1.paths_added, 1);
+        // (Whether relay 1 carries the session's primary path depends on the seed.)
+        promoted += st_a1.paths_promoted;
+        for (k, x) in [base, uncut_two, gap2, gap1].into_iter().enumerate() {
+            v[k].push(x);
+        }
+    }
+    assert!(promoted >= 1, "no run promoted the second route");
+    let [base, uncut_two, gap2, gap1] = v.map(median);
     let ceiling = base.max(uncut_two) + 20;
-    // Second relayed route dies mid-transfer: primary carries on seamlessly.
-    let (mbit2, gap2, st_a2, st_b2) = multipath_relayed_run(2, len, Some((2, 1_000)));
-    eprintln!(
-        "second relayed route cut at 1.0 s: {mbit2} Mbit/s, longest stall {gap2} ms (one route: {base} ms, two uncut: {uncut_two} ms)"
-    );
-    assert_eq!(st_a2.paths_added, 1);
-    assert_eq!(st_b2.paths_added, 1);
     assert!(
         gap2 <= ceiling,
-        "second route cut stalled {gap2} ms (one route: {base} ms, two uncut: {uncut_two} ms)"
+        "second route cut stalled {gap2} ms (medians; one route: {base} ms, two uncut: {uncut_two} ms)"
     );
-    // Primary relayed route dies mid-transfer: second route is promoted and carries on.
-    let (mbit1, gap1, st_a1, st_b1) = multipath_relayed_run(2, len, Some((1, 1_000)));
-    eprintln!(
-        "primary relayed route cut at 1.0 s: {mbit1} Mbit/s, longest stall {gap1} ms (one route: {base} ms, two uncut: {uncut_two} ms; promoted {} / {})",
-        st_a1.paths_promoted, st_b1.paths_promoted
-    );
-    assert_eq!(st_a1.paths_added, 1);
-    assert_eq!(st_b1.paths_added, 1);
-    assert!(st_a1.paths_promoted >= 1);
     assert!(
         gap1 <= ceiling,
-        "primary route cut stalled {gap1} ms (one route: {base} ms, two uncut: {uncut_two} ms)"
+        "primary route cut stalled {gap1} ms (medians; one route: {base} ms, two uncut: {uncut_two} ms)"
     );
 }
 
