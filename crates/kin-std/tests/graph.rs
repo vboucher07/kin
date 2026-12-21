@@ -293,9 +293,17 @@ fn a_subscriber_too_far_behind_is_dropped() {
     }
     assert!(fast.ended().is_empty());
     assert!(sent > 10);
-    let deadline = std::time::Instant::now() + T;
+    // REFUSED can arrive behind megabytes of queued values. Bound the time
+    // without progress, allowing a slow runner to drain that finite backlog.
+    let mut deadline = std::time::Instant::now() + T;
+    let mut drained = 0;
     loop {
-        let _ = slow.recv(Duration::from_millis(50)).unwrap();
+        if let Some(v) = slow.recv(Duration::from_millis(50)).unwrap() {
+            assert_eq!(v.seq, drained);
+            drained += 1;
+            assert!(drained <= sent);
+            deadline = std::time::Instant::now() + T;
+        }
         let ended = slow.ended();
         if !ended.is_empty() {
             assert_eq!(ended, [(0, kin_net::graph::control::reason::BEHIND)]);

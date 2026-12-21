@@ -111,6 +111,14 @@ fn large_values_come_in_shared_memory_and_buffers_are_reused() {
     assert!(c.is_local());
     let len = 3 * LOCAL_INLINE + 5;
     for seq in 0..200 {
+        // Dropping the previous value sends RELEASE. The node processes it
+        // on another thread, which may not have run before the pool fills.
+        // Probe with an unpublished loan so we still test regular publish.
+        let deadline = Instant::now() + T;
+        while !x.loan(len).unwrap().is_shared() {
+            assert!(Instant::now() < deadline, "no free buffer at value {seq}");
+            thread::sleep(Duration::from_millis(1));
+        }
         x.publish(&value(len, seq)).unwrap();
         let v = c.recv(T).unwrap().expect("no value");
         assert_eq!(v.seq, seq);
