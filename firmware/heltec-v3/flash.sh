@@ -5,10 +5,10 @@
 #
 # <port> is a serial device path (prefer `/dev/serial/by-path/...` or `/dev/serial/by-id/...`
 # over `/dev/ttyUSBn`, which can shuffle across re-enumeration).
-#   all       kinboot + partition table + node as recovery and slot A + fresh boot state (default)
+#   all       kinboot + partition table + updater in recovery + node in slot A + fresh boot state (default)
 #   boot      kinboot only (keeps images, state, identity, config)
 #   app       node into slot A and clears the boot state (USB dev loop; OTA uses `kin fw push`)
-#   recovery  node into the recovery slot
+#   recovery  updater into the recovery slot (build link variants with build-updater.sh)
 #   config F  a config blob made by `kin fw config` (owner key, name, Wi-Fi …) at 0xC000
 # Identity (0xB000) is never written: a board keeps its address across reflashes.
 set -euo pipefail
@@ -43,13 +43,20 @@ wb() {
 erase_state() { espflash erase-region --non-interactive --chip esp32s3 --port "$port" 0x9000 0x2000 2>&1 | tail -1; }
 
 [[ $# -eq 0 ]] && set -- all
+for step in "$@"; do
+  if [[ $step == all ]]; then
+    ./build-updater.sh >/dev/null
+    break
+  fi
+done
 while [[ $# -gt 0 ]]; do
   case $1 in
-    all) wb 0x10000 target/node.bin; wb 0x200000 target/node.bin; erase_state
+    all) wb 0x10000 target/kin-updater-heltec-v3.bin; wb 0x200000 target/node.bin; erase_state
          wb 0x8000 target/partitions.bin; wb 0x0 target/kinboot.bin ;;
     boot) wb 0x0 target/kinboot.bin ;;
     app) wb 0x200000 target/node.bin; erase_state ;;
-    recovery) wb 0x10000 target/node.bin ;;
+    recovery) [[ -f target/kin-updater-heltec-v3.bin ]] || ./build-updater.sh >/dev/null
+              wb 0x10000 target/kin-updater-heltec-v3.bin ;;
     config) wb 0xC000 "${2:?config FILE}"; shift ;;
     *) echo "unknown step $1" >&2; exit 1 ;;
   esac

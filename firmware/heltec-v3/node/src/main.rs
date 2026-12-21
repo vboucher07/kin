@@ -435,17 +435,23 @@ async fn main(spawner: Spawner) {
     let ssid = config.as_ref().and_then(|c| c.get_str(fw::config::WIFI_SSID));
     let wifi_pass = config.as_ref().and_then(|c| c.get_str(fw::config::WIFI_PASSWORD)).unwrap_or("");
     let wifi_peer = config.as_ref().and_then(|c| c.get_str(fw::config::WIFI_PEER)).and_then(parse_endpoint);
-    let mut wifi: Option<Wifi> = ssid.and_then(|ssid| {
-        let seed = u64::from_le_bytes(seed[..8].try_into().unwrap()) ^ u64::from(HwRng::new().random());
-        Wifi::start(&spawner, p.WIFI, ssid, wifi_pass, seed, wifi_peer)
-    });
+    let mut wifi: Option<Wifi> = if cfg!(feature = "link-wifi") {
+        ssid.and_then(|ssid| {
+            let seed = u64::from_le_bytes(seed[..8].try_into().unwrap()) ^ u64::from(HwRng::new().random());
+            Wifi::start(&spawner, p.WIFI, ssid, wifi_pass, seed, wifi_peer)
+        })
+    } else {
+        None
+    };
     // Bluetooth LE (shares the radio with Wi-Fi: esp-radio's coexistence).
-    let ble_on = ble::task(p.BT, name).map(|t| spawner.spawn(t)).is_ok();
+    let ble_on = cfg!(feature = "link-ble") && ble::task(p.BT, name).map(|t| spawner.spawn(t)).is_ok();
 
     let mut ncfg = NodeConfig::new();
     ncfg.max_packet_size = MAX_PACKET;
     ncfg.link_id_len = 4;
-    ncfg.relay = true;
+    // An updater has one job: accept signed firmware/config updates. It does not relay traffic or
+    // advertise the application's `kin.node` service.
+    ncfg.relay = !cfg!(feature = "updater");
     ncfg.relay_sessions = true;
     let node = make_node(&seed, ncfg);
     let stack_after_node = stack::untouched();
@@ -456,7 +462,7 @@ async fn main(spawner: Spawner) {
     ip.shared = false;
     ip.relay_share = 100;
     let _ = node.set_interface(SERIAL_IFACE, ip);
-    if radio.ok {
+    if cfg!(feature = "link-lora") && radio.ok {
         // Half duplex, shared by every board in range, at most 255 bytes a packet.
         let mut ip = IfaceParams::DEFAULT;
         ip.cost = 1 + 100_000_000 / u64::from(lora_bps);
@@ -484,9 +490,13 @@ async fn main(spawner: Spawner) {
         ip.shared = true;
         let _ = node.set_interface(WIFI_IFACE, ip);
     }
-    let node_dest = node.add_destination("kin.node").unwrap();
+    let node_dest = if cfg!(feature = "updater") {
+        None
+    } else {
+        Some(node.add_destination("kin.node").unwrap())
+    };
     let fw_dest = node.add_destination(fw::SERVICE).unwrap();
-    let node_addr = node.destination_address(node_dest).unwrap();
+    let node_addr = node_dest.and_then(|dest| node.destination_address(dest));
     let fw_addr = node.destination_address(fw_dest).unwrap();
 
     // Screen.
@@ -527,32 +537,47 @@ async fn main(spawner: Spawner) {
     }
     screen.draw(&mut oled);
 
-    log!(
-        "kin.node {} kin.fw {} slot {:?} why {:?} crashes {} reset {} owner {}",
-        Hex(&node_addr.0),
-        Hex(&fw_addr.0),
-        info.slot,
-        info.why,
-        info.crashes,
-        info.reset_reason,
-        if owner.is_some() { "set" } else { "none" }
-    );
+    if let Some(addr) = node_addr {
+        log!(
+            "kin.node {} kin.fw {} slot {:?} why {:?} crashes {} reset {} owner {}",
+            Hex(&addr.0), Hex(&fw_addr.0), info.slot, info.why, info.crashes, info.reset_reason,
+            if owner.is_some() { "set" } else { "none" }
+        );
+    } else {
+        log!(
+            "updater kin.fw {} slot {:?} why {:?} crashes {} reset {} owner {}",
+            Hex(&fw_addr.0), info.slot, info.why, info.crashes, info.reset_reason,
+            if owner.is_some() { "set" } else { "none" }
+        );
+    }
     if let Some(p) = last_panic {
         log!("last run panicked: {p}");
         screen.print("last run crashed");
     }
-    log!("lora {} link {:04x} preset {preset}", if radio.ok { "up" } else { "DOWN" }, radio.id());
-    match (ssid, wifi.is_some()) {
-        (None, _) => log!("wifi off (no wifi-ssid in the config)"),
-        (Some(n), true) => log!("wifi joining {n}"),
-        (Some(n), false) => log!("wifi FAILED to start (network {n})"),
+    if cfg!(feature = "link-lora") {
+        log!("lora {} link {:04x} preset {preset}", if radio.ok { "up" } else { "DOWN" }, radio.id());
+    } else {
+        log!("lora disabled by build features");
+    }
+    if !cfg!(feature = "link-wifi") {
+        log!("wifi disabled by build features");
+    } else {
+        match (ssid, wifi.is_some()) {
+            (None, _) => log!("wifi off (no wifi-ssid in the config)"),
+            (Some(n), true) => log!("wifi joining {n}"),
+            (Some(n), false) => log!("wifi FAILED to start (network {n})"),
+        }
     }
     {
         log!("stack: {} KiB, {} B never used after making the node", stack::size() / 1024, stack_after_node);
         // Making the node (built on the stack, then moved into its static) is the boot's peak;
         // paint again so `rtr fw info` also shows the peak since then.
         stack::paint();
-        log!("ble {} as \"kin {name}\", psm {:#x}", if ble_on { "advertising" } else { "FAILED" }, ble::PSM);
+        if cfg!(feature = "link-ble") {
+            log!("ble {} as \"kin {name}\", psm {:#x}", if ble_on { "advertising" } else { "FAILED" }, ble::PSM);
+        } else {
+            log!("ble disabled by build features");
+        }
     }
 
     let mut deframer = Deframer::<MAX_FRAME>::new();
@@ -605,7 +630,9 @@ async fn main(spawner: Spawner) {
             boot::reboot();
         }
         if t >= next_announce {
-            let _ = node.announce(now(), node_dest, name.as_bytes());
+            if let Some(dest) = node_dest {
+                let _ = node.announce(now(), dest, name.as_bytes());
+            }
             let _ = node.announce(now(), fw_dest, name.as_bytes());
             // Jitter, so boards started together do not announce on top of each other on LoRa.
             next_announce = t + ANNOUNCE_EVERY + Duration::from_millis(u64::from(HwRng::new().random() % 5000));
@@ -649,7 +676,7 @@ async fn main(spawner: Spawner) {
         }
         // The radio: received packets in, queued ones out.
         let mut rbuf = [0u8; lora::MTU];
-        while let Some((from, len)) = radio.poll(Now::now(), &mut rbuf) {
+        while cfg!(feature = "link-lora") && let Some((from, len)) = radio.poll(Now::now(), &mut rbuf) {
             pkt[..len].copy_from_slice(&rbuf[..len]);
             match node.relay_packet(now(), LORA_IFACE, from, &pkt[..len], &mut out) {
                 Relayed::No => node.handle_packet(now(), LORA_IFACE, from, &mut pkt[..len]),
