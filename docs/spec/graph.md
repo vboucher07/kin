@@ -1,8 +1,7 @@
 # The Kin graph: topics, services, actions and time
 
-**Status: design.** §3 (types) is implemented; the rest is not yet. This page fixes the model and the
-formats before code is written. Field numbers and type codes in a section may still change until that
-section is implemented; after that they follow the rules in [README.md](README.md). The issues that implement it are listed in §17.
+The graph features listed in §17 have landed. The [capability token proposal](capabilities.md)
+for §12 is still a draft. The microcontroller subset is described in §15.1.
 
 The graph is how a set of devices (a robot, a lab, a house full of sensors) exchange typed data: topics that
 publish values, services that answer requests, actions that run longer tasks, and a shared clock. It is meant
@@ -684,8 +683,7 @@ service:
 
 ## 17. Implementation issues
 
-Each step is an issue in the Kin repository and lands with its part of this page made exact (field numbers
-fixed, test vectors added):
+The implementation steps tracked by #47 are complete (#129–#138).
 
 1. Typed messages: schema language, type hashes, encoding, generated Rust code, `.msg` import (§3)
 2. Catalogs, `kin.graph` discovery and sites as robots (§4, §5)
