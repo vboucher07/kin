@@ -123,6 +123,10 @@ fn generate() -> Vec<(String, String)> {
     let mut ctl = [0u8; 64];
     let n = control::catalog_changed(&mut ctl, &hash).unwrap();
     v.push(("control.catalog_changed".into(), hex(&ctl[..n])));
+    // The local path (§9.1): a node's socket and a session's ticket.
+    let mut ctl = [0u8; 96];
+    let n = control::local(&mut ctl, Some((b"/run/kin-graph/a1.sock", &[0x5a; 32]))).unwrap();
+    v.push(("control.local".into(), hex(&ctl[..n])));
 
     // A sealed value (§8.2) of the joint topic, unsigned and signed, with fixed keys.
     let node = [0x11u8; 16];

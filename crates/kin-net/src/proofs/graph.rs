@@ -257,6 +257,14 @@ fn control_body_topic_key() {
     control_body::<{ crate::graph::control::TOPIC_KEY }, 4>();
 }
 
+/// LOCAL, 0–4 bytes.
+#[kani::proof]
+#[kani::unwind(7)]
+#[kani::stub(crate::wire::varint::decode, any_varint)]
+fn control_body_local() {
+    control_body::<{ crate::graph::control::LOCAL }, 4>();
+}
+
 #[allow(dead_code)]
 fn any_name(_: &[u8]) -> Result<&'static str, Error> {
     if kani::any() {

@@ -65,7 +65,7 @@ fn catalog_announced_fetched_and_changed() {
     assert_eq!(announced_hash(&client, &node.address()).unwrap(), Some(h1));
 
     // A session fetches it.
-    let mut c = GraphClient::connect(&client, &node.address(), T).unwrap();
+    let mut c = GraphClient::connect_network(&client, &node.address(), T).unwrap();
     assert_eq!(c.catalog(T).unwrap(), first);
 
     // A new catalog: the open session hears its hash, a new fetch gets it, and so does the
@@ -158,7 +158,7 @@ fn serve(seed: u8, catalog: Vec<u8>) -> (GraphNode, GraphClient, Endpoint, Endpo
     let serving = node.clone();
     thread::spawn(move || serving.run());
     client.wait_announce(&node.address(), T).unwrap();
-    let c = GraphClient::connect(&client, &node.address(), T).unwrap();
+    let c = GraphClient::connect_network(&client, &node.address(), T).unwrap();
     (node, c, client, server)
 }
 
@@ -166,7 +166,7 @@ fn recv_n(c: &mut GraphClient, n: usize) -> Vec<(u64, u64, Vec<u8>)> {
     (0..n)
         .map(|_| {
             let v = c.recv(T).unwrap().expect("no value");
-            (v.topic_id, v.seq, v.data)
+            (v.topic_id, v.seq, v.data.into_vec())
         })
         .collect()
 }
@@ -272,7 +272,7 @@ fn a_subscriber_too_far_behind_is_dropped() {
     let (node, mut slow, client, _se) = pubsub(40, &[("a/x", EVERY)]);
     let x = node.publisher(0).unwrap();
     slow.subscribe(0, &Delivery::default(), T).unwrap();
-    let mut fast = GraphClient::connect(&client, &node.address(), T).unwrap();
+    let mut fast = GraphClient::connect_network(&client, &node.address(), T).unwrap();
     fast.subscribe(0, &Delivery::default(), T).unwrap();
     let v = vec![1u8; 256 * 1024];
     let deadline = std::time::Instant::now() + Duration::from_secs(60);
@@ -345,11 +345,11 @@ fn signed_sealed_values() {
     c.subscribe(0, &Delivery::default(), T).unwrap();
     x.publish(b"go").unwrap();
     let v = c.recv(T).unwrap().expect("no value");
-    assert_eq!((v.seq, v.data.as_slice()), (0, &b"go"[..]));
+    assert_eq!((v.seq, &v.data[..]), (0, &b"go"[..]));
     x.new_epoch().unwrap();
     x.publish(b"stop").unwrap();
     let v = c.recv(T).unwrap().expect("no value");
-    assert_eq!((v.seq, v.data.as_slice()), (1, &b"stop"[..]));
+    assert_eq!((v.seq, &v.data[..]), (1, &b"stop"[..]));
     assert_eq!(c.refused_values(), 0);
 }
 
@@ -397,7 +397,7 @@ fn a_repeater_passes_sealed_values_on() {
     // Give the values time to reach the repeater, which keeps the last 3.
     let rx = repeater.publisher(0).unwrap();
     thread::sleep(Duration::from_millis(500));
-    let mut c = GraphClient::connect(&s, &repeater.address(), T).unwrap();
+    let mut c = GraphClient::connect_network(&s, &repeater.address(), T).unwrap();
     c.subscribe(0, &EVERY, T).unwrap();
     c.subscribe(1, &EVERY, T).unwrap();
     // History from the repeater: the last 3 values of `x`.
@@ -444,6 +444,6 @@ fn only_sealed_topics_are_repeated() {
     assert_eq!(e.kind(), std::io::ErrorKind::InvalidInput);
     repeater.repeat(&origin.address(), 0, T).unwrap();
     s.wait_announce(&repeater.address(), T).unwrap();
-    let c = GraphClient::connect(&s, &repeater.address(), T).unwrap();
+    let c = GraphClient::connect_network(&s, &repeater.address(), T).unwrap();
     drop(c);
 }

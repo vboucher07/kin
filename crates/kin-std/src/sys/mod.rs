@@ -45,6 +45,98 @@ pub(crate) mod freebsd;
     )
 ))]
 mod linux;
+/// The graph's local path (shared memory, `SOCK_SEQPACKET`): Linux only.
+#[cfg(all(
+    target_os = "linux",
+    any(
+        target_pointer_width = "64",
+        all(
+            target_pointer_width = "32",
+            target_endian = "little",
+            target_env = "musl"
+        )
+    )
+))]
+pub(crate) use linux::shm;
+/// No local path here: every call fails with `Unsupported` (graphs use the network path).
+#[cfg(not(all(
+    target_os = "linux",
+    any(
+        target_pointer_width = "64",
+        all(
+            target_pointer_width = "32",
+            target_endian = "little",
+            target_env = "musl"
+        )
+    )
+)))]
+pub(crate) mod shm {
+    use std::convert::Infallible;
+    use std::io;
+    use std::path::Path;
+
+    pub(crate) const AVAILABLE: bool = false;
+
+    fn none() -> io::Error {
+        io::ErrorKind::Unsupported.into()
+    }
+
+    #[derive(Debug)]
+    pub(crate) struct Fd(Infallible);
+    #[derive(Debug)]
+    pub(crate) struct Buf(Infallible);
+    #[derive(Debug)]
+    pub(crate) struct Seq(Infallible);
+
+    pub(crate) fn uid() -> u32 {
+        0
+    }
+
+    impl Buf {
+        pub(crate) fn create(_: usize) -> io::Result<Buf> {
+            Err(none())
+        }
+        pub(crate) fn map_readonly(fd: Fd) -> io::Result<Buf> {
+            match fd.0 {}
+        }
+        pub(crate) fn len(&self) -> usize {
+            match self.0 {}
+        }
+        pub(crate) fn as_slice(&self) -> &[u8] {
+            match self.0 {}
+        }
+        pub(crate) fn as_mut_slice(&mut self) -> &mut [u8] {
+            match self.0 {}
+        }
+    }
+
+    impl Seq {
+        pub(crate) fn listen(_: &Path) -> io::Result<Seq> {
+            Err(none())
+        }
+        pub(crate) fn connect(_: &Path) -> io::Result<Seq> {
+            Err(none())
+        }
+        pub(crate) fn accept(&self) -> io::Result<Seq> {
+            match self.0 {}
+        }
+        pub(crate) fn peer_uid(&self) -> io::Result<u32> {
+            match self.0 {}
+        }
+        pub(crate) fn raw(&self) -> super::PollHandle {
+            match self.0 {}
+        }
+        pub(crate) fn send(&self, _: &[u8], _: Option<&Buf>, _: bool) -> io::Result<()> {
+            match self.0 {}
+        }
+        pub(crate) fn recv(&self, _: &mut [u8], _: bool) -> io::Result<(usize, Option<Fd>)> {
+            match self.0 {}
+        }
+        pub(crate) fn shutdown(&self) {
+            match self.0 {}
+        }
+    }
+}
 #[cfg(target_os = "macos")]
 pub(crate) mod macos;
 mod portable;
