@@ -5,9 +5,9 @@
 use embedded_storage::nor_flash::{NorFlash, ReadNorFlash};
 use hv3_common::layout::{self, Region, Slot};
 use hv3_common::state::{SlotInfo, SlotState};
+use kin_crypto::blake2s::Blake2s;
 use kin_net::fw::proto::Refusal;
 use kin_net::fw::{Manifest, Target, config::Config};
-use kin_crypto::blake2s::Blake2s;
 
 use crate::boot::{BootInfo, BootState, Flash};
 
@@ -24,8 +24,11 @@ pub enum Dest {
 impl Dest {
     fn region(self) -> Region {
         match self {
-            Dest::Slot(s) => s.region(),
-            Dest::Config => Region { offset: layout::CONFIG, size: layout::CONFIG_SIZE },
+            Dest::Slot(s) => layout::region(s),
+            Dest::Config => Region {
+                offset: layout::CONFIG,
+                size: layout::CONFIG_SIZE,
+            },
         }
     }
 }
@@ -62,7 +65,9 @@ pub fn app_slot(st: &BootState, info: &BootInfo) -> Slot {
     match info.slot {
         Some(s @ (Slot::A | Slot::B)) => s.other().unwrap_or(Slot::B),
         _ => match st.rec {
-            Some(r) if st.slot_state(r.active) == SlotState::Confirmed => r.active.other().unwrap_or(Slot::B),
+            Some(r) if st.slot_state(r.active) == SlotState::Confirmed => {
+                r.active.other().unwrap_or(Slot::B)
+            }
             Some(r) => r.active,
             None => Slot::A,
         },
@@ -105,7 +110,10 @@ pub fn begin(
         }
         Target::Config => Dest::Config,
     };
-    if m.len == 0 || m.len > dest.region().size || (dest == Dest::Config && m.len as usize > kin_net::fw::config::MAX_LEN) {
+    if m.len == 0
+        || m.len > dest.region().size
+        || (dest == Dest::Config && m.len as usize > kin_net::fw::config::MAX_LEN)
+    {
         return Err(Refusal::TooLarge);
     }
     let start = match resume {
@@ -113,7 +121,15 @@ pub fn begin(
         _ => 0,
     };
     Ok((
-        Update { manifest: m, dest, received: start, written: start, buf: [0xFF; SECTOR], start: 0, fill: 0 },
+        Update {
+            manifest: m,
+            dest,
+            received: start,
+            written: start,
+            buf: [0xFF; SECTOR],
+            start: 0,
+            fill: 0,
+        },
         start,
     ))
 }
@@ -125,7 +141,11 @@ impl Update {
 
     pub fn resume_point(&self) -> Resume {
         // Page-aligned, so programming resumes on a fresh page.
-        Resume { hash: self.manifest.hash, dest: self.dest, written: self.written - self.written % PAGE as u32 }
+        Resume {
+            hash: self.manifest.hash,
+            dest: self.dest,
+            written: self.written - self.written % PAGE as u32,
+        }
     }
 
     pub fn region_offset(&self) -> u32 {
@@ -139,7 +159,12 @@ impl Update {
 
     /// Bytes [`Update::accept`] can take now.
     pub fn room(&self) -> usize {
-        if self.start == self.fill { SECTOR } else { SECTOR - self.fill }.min((self.manifest.len - self.received) as usize)
+        if self.start == self.fill {
+            SECTOR
+        } else {
+            SECTOR - self.fill
+        }
+        .min((self.manifest.len - self.received) as usize)
     }
 
     /// Buffers the next bytes (at most [`Update::room`]).
@@ -167,7 +192,12 @@ impl Update {
         let padded = n.next_multiple_of(4);
         let mut page = [0xFFu8; PAGE];
         page[..n].copy_from_slice(&self.buf[self.start..self.start + n]);
-        NorFlash::write(flash, self.dest.region().offset + self.written, &page[..padded]).map_err(|_| Refusal::Flash)?;
+        NorFlash::write(
+            flash,
+            self.dest.region().offset + self.written,
+            &page[..padded],
+        )
+        .map_err(|_| Refusal::Flash)?;
         self.start += n;
         self.written += n as u32;
         Ok(())
@@ -187,7 +217,12 @@ impl Update {
 
     /// All bytes received: reads the slot back, checks the hash, and installs it (a new boot record,
     /// or the config). After `Ok`, reboot.
-    pub fn finish(self, flash: &mut Flash, st: &mut BootState, info: &BootInfo) -> Result<(), Refusal> {
+    pub fn finish(
+        self,
+        flash: &mut Flash,
+        st: &mut BootState,
+        info: &BootInfo,
+    ) -> Result<(), Refusal> {
         if self.received != self.manifest.len {
             return Err(Refusal::HashMismatch);
         }
@@ -215,7 +250,11 @@ impl Update {
         };
         let mut rec = st.folded(info.slot);
         let info_new = SlotInfo {
-            state: if slot == Slot::Recovery { SlotState::Confirmed } else { SlotState::Pending },
+            state: if slot == Slot::Recovery {
+                SlotState::Confirmed
+            } else {
+                SlotState::Pending
+            },
             version: self.manifest.version,
             len: self.manifest.len,
             hash,
@@ -230,6 +269,10 @@ impl Update {
             }
             rec.active = slot;
         }
-        if st.write_record(flash, rec) { Ok(()) } else { Err(Refusal::Flash) }
+        if crate::boot::write_record(flash, st, rec) {
+            Ok(())
+        } else {
+            Err(Refusal::Flash)
+        }
     }
 }

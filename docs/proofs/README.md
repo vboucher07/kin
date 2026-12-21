@@ -190,3 +190,15 @@ unit tests are unchanged and pass):
 - **Packet-number length** (`packet_number_len`, the sender's side) is proved with Kani
   (`packet::packet_number_len_then_decode`), not here.
 - **The tools**: the proofs are as sound as Charon's and Aeneas's translation and Lean's kernel.
+
+## Boot-state flash records
+
+The portable bootloader core proves that boot-state and mark decoders do not panic on arbitrary
+flash bytes. Its state-update tests cut power at each byte of the alternate-sector write and trial
+mark writes, then verify a usable slot is still selected.
+
+```sh
+cargo kani --manifest-path firmware/kinboot-core/Cargo.toml --harness proofs::record_decode_is_total
+cargo kani --manifest-path firmware/kinboot-core/Cargo.toml --harness proofs::marks_decode_is_total
+cargo kani -p kin-net -Z stubbing --harness fw::manifest_any
+```

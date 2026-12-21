@@ -22,8 +22,9 @@ use hv3_common::display::{self, Frame, Line, Num};
 use hv3_common::image::{self, Image, Kind};
 use hv3_common::layout::{self, Slot};
 use hv3_common::rtc::{self, BootWord};
-use hv3_common::state::{self, Choice, Inputs, Marks, Record, Why};
+use hv3_common::state::{self, Choice, Inputs, Why};
 use kin_crypto::blake2s::Blake2s;
+use kinboot_core::{BootState, Flash as CoreFlash, Jump};
 
 const VERSION: &str = "kinboot 1";
 
@@ -34,6 +35,7 @@ unsafe extern "C" {
     fn software_reset();
     fn esp_rom_spiflash_read(src: u32, dst: *mut u32, len: u32) -> i32;
     fn esp_rom_spiflash_write(dst: u32, src: *const u32, len: u32) -> i32;
+    fn esp_rom_spiflash_erase_sector(sector: u32) -> i32;
     fn esp_rom_spiflash_unlock() -> i32;
     fn Cache_Disable_ICache() -> u32;
     fn Cache_Enable_ICache(autoload: u32);
@@ -42,8 +44,22 @@ unsafe extern "C" {
     fn Cache_Invalidate_ICache_All();
     fn Cache_Invalidate_DCache_All();
     fn Cache_MMU_Init();
-    fn Cache_Ibus_MMU_Set(ext_ram: u32, vaddr: u32, paddr: u32, psize: u32, num: u32, fixed: u32) -> i32;
-    fn Cache_Dbus_MMU_Set(ext_ram: u32, vaddr: u32, paddr: u32, psize: u32, num: u32, fixed: u32) -> i32;
+    fn Cache_Ibus_MMU_Set(
+        ext_ram: u32,
+        vaddr: u32,
+        paddr: u32,
+        psize: u32,
+        num: u32,
+        fixed: u32,
+    ) -> i32;
+    fn Cache_Dbus_MMU_Set(
+        ext_ram: u32,
+        vaddr: u32,
+        paddr: u32,
+        psize: u32,
+        num: u32,
+        fixed: u32,
+    ) -> i32;
     static mut _bss_start: u32;
     static mut _bss_end: u32;
 }
@@ -112,11 +128,61 @@ fn set_flash_size() {
         write_volatile(chip.add(1), layout::FLASH_SIZE);
         old
     };
-    log!("flash %d KiB (ROM said %d)", layout::FLASH_SIZE / 1024, old / 1024);
+    log!(
+        "flash %d KiB (ROM said %d)",
+        layout::FLASH_SIZE / 1024,
+        old / 1024
+    );
+}
+
+struct RomFlash;
+
+impl CoreFlash for RomFlash {
+    type Error = ();
+
+    fn read(&mut self, offset: u32, out: &mut [u8]) -> Result<(), Self::Error> {
+        flash_read(offset, out).then_some(()).ok_or(())
+    }
+
+    fn erase(&mut self, offset: u32, len: u32) -> Result<(), Self::Error> {
+        if !offset.is_multiple_of(layout::SECTOR) || !len.is_multiple_of(layout::SECTOR) {
+            return Err(());
+        }
+        for sector in offset / layout::SECTOR..(offset + len) / layout::SECTOR {
+            if unsafe { esp_rom_spiflash_erase_sector(sector) } != 0 {
+                return Err(());
+            }
+        }
+        Ok(())
+    }
+
+    fn write(&mut self, offset: u32, data: &[u8]) -> Result<(), Self::Error> {
+        if !offset.is_multiple_of(4) || !data.len().is_multiple_of(4) {
+            return Err(());
+        }
+        let (words, remainder) = data.as_chunks::<4>();
+        if !remainder.is_empty() {
+            return Err(());
+        }
+        for (index, word) in words.iter().enumerate() {
+            let value = u32::from_le_bytes(*word);
+            if !flash_write_word(offset + index as u32 * 4, value) {
+                return Err(());
+            }
+        }
+        Ok(())
+    }
+
+    fn erase_size(&self) -> u32 {
+        layout::SECTOR
+    }
+    fn write_size(&self) -> u32 {
+        4
+    }
 }
 
 fn parse_slot(slot: Slot) -> Result<Image, image::Error> {
-    let r = slot.region();
+    let r = layout::region(slot);
     let mut read = |off: u32, out: &mut [u8]| flash_read(r.offset + off, out);
     image::parse(&mut read, r.size, RESERVED)
 }
@@ -135,24 +201,32 @@ fn watchdogs_off() {
     rtc.swd_wprotect().write(|w| unsafe { w.bits(0) });
     // The ROM arms the RTC watchdog and TIMG0's watchdog in "flash boot" mode.
     rtc.wdtwprotect().write(|w| unsafe { w.bits(WDT_KEY) });
-    rtc.wdtconfig0().modify(|_, w| w.wdt_flashboot_mod_en().clear_bit().wdt_en().clear_bit());
+    rtc.wdtconfig0()
+        .modify(|_, w| w.wdt_flashboot_mod_en().clear_bit().wdt_en().clear_bit());
     rtc.wdtwprotect().write(|w| unsafe { w.bits(0) });
     let tg = unsafe { &*pac::TIMG0::ptr() };
     tg.wdtwprotect().write(|w| unsafe { w.bits(WDT_KEY) });
-    tg.wdtconfig0().modify(|_, w| w.wdt_flashboot_mod_en().clear_bit().wdt_en().clear_bit());
+    tg.wdtconfig0()
+        .modify(|_, w| w.wdt_flashboot_mod_en().clear_bit().wdt_en().clear_bit());
     tg.wdtwprotect().write(|w| unsafe { w.bits(0) });
 }
 
 fn arm_app_watchdog() {
     let rtc = unsafe { &*pac::RTC_CNTL::ptr() };
     rtc.wdtwprotect().write(|w| unsafe { w.bits(WDT_KEY) });
-    rtc.wdtconfig1().write(|w| unsafe { w.bits(APP_START_WDT_TICKS) });
+    rtc.wdtconfig1()
+        .write(|w| unsafe { w.bits(APP_START_WDT_TICKS) });
     rtc.wdtconfig0().write(|w| unsafe {
-        w.wdt_stg0().bits(3) // stage 0: reset the digital system (RTC memory survives)
-            .wdt_sys_reset_length().bits(7)
-            .wdt_cpu_reset_length().bits(7)
-            .wdt_flashboot_mod_en().clear_bit()
-            .wdt_en().set_bit()
+        w.wdt_stg0()
+            .bits(3) // stage 0: reset the digital system (RTC memory survives)
+            .wdt_sys_reset_length()
+            .bits(7)
+            .wdt_cpu_reset_length()
+            .bits(7)
+            .wdt_flashboot_mod_en()
+            .clear_bit()
+            .wdt_en()
+            .set_bit()
     });
     rtc.wdtfeed().write(|w| w.wdt_feed().set_bit());
     rtc.wdtwprotect().write(|w| unsafe { w.bits(0) });
@@ -172,17 +246,31 @@ const PIN_VEXT: u32 = 36;
 fn gpio_setup(pin: u32, pull_up: bool) {
     let io = unsafe { &*pac::IO_MUX::ptr() };
     io.gpio(pin as usize).modify(|_, w| unsafe {
-        w.mcu_sel().bits(1).fun_ie().set_bit().fun_wpu().bit(pull_up).fun_wpd().clear_bit().fun_drv().bits(2)
+        w.mcu_sel()
+            .bits(1)
+            .fun_ie()
+            .set_bit()
+            .fun_wpu()
+            .bit(pull_up)
+            .fun_wpd()
+            .clear_bit()
+            .fun_drv()
+            .bits(2)
     });
     let g = unsafe { &*pac::GPIO::ptr() };
-    g.func_out_sel_cfg(pin as usize).write(|w| unsafe { w.out_sel().bits(256) }); // GPIO_OUT register
+    g.func_out_sel_cfg(pin as usize)
+        .write(|w| unsafe { w.out_sel().bits(256) }); // GPIO_OUT register
 }
 
 fn gpio_level(pin: u32, high: bool) {
     let g = unsafe { &*pac::GPIO::ptr() };
     unsafe {
         if pin < 32 {
-            if high { g.out_w1ts().write(|w| w.bits(1 << pin)); } else { g.out_w1tc().write(|w| w.bits(1 << pin)); }
+            if high {
+                g.out_w1ts().write(|w| w.bits(1 << pin));
+            } else {
+                g.out_w1tc().write(|w| w.bits(1 << pin));
+            }
         } else if high {
             g.out1_w1ts().write(|w| w.bits(1 << (pin - 32)));
         } else {
@@ -195,7 +283,11 @@ fn gpio_drive(pin: u32, on: bool) {
     let g = unsafe { &*pac::GPIO::ptr() };
     unsafe {
         if pin < 32 {
-            if on { g.enable_w1ts().write(|w| w.bits(1 << pin)); } else { g.enable_w1tc().write(|w| w.bits(1 << pin)); }
+            if on {
+                g.enable_w1ts().write(|w| w.bits(1 << pin));
+            } else {
+                g.enable_w1tc().write(|w| w.bits(1 << pin));
+            }
         } else if on {
             g.enable1_w1ts().write(|w| w.bits(1 << (pin - 32)));
         } else {
@@ -206,7 +298,11 @@ fn gpio_drive(pin: u32, on: bool) {
 
 fn gpio_read(pin: u32) -> bool {
     let g = unsafe { &*pac::GPIO::ptr() };
-    if pin < 32 { g.in_().read().bits() & (1 << pin) != 0 } else { g.in1().read().bits() & (1 << (pin - 32)) != 0 }
+    if pin < 32 {
+        g.in_().read().bits() & (1 << pin) != 0
+    } else {
+        g.in1().read().bits() & (1 << (pin - 32)) != 0
+    }
 }
 
 fn output(pin: u32, high: bool) {
@@ -318,7 +414,10 @@ fn draw_choice(oled: &mut Option<Oled>, c: &Choice, crashes: u32, reason: u32) {
     let mut l = Line::new();
     l.push(c.why.label());
     if let Why::Trial(n) = c.why {
-        l.push(" ").push(Num::dec(n).as_str()).push("/").push(Num::dec(state::TRIALS).as_str());
+        l.push(" ")
+            .push(Num::dec(n).as_str())
+            .push("/")
+            .push(Num::dec(state::TRIALS).as_str());
     }
     f.line(3, l.as_str(), false);
     let mut l = Line::new();
@@ -332,7 +431,7 @@ fn draw_choice(oled: &mut Option<Oled>, c: &Choice, crashes: u32, reason: u32) {
 
 /// BLAKE2s-256 of the first `len` bytes of a slot, with a progress bar.
 fn hash_slot(slot: Slot, len: u32, oled: &mut Option<Oled>) -> Option<[u8; 32]> {
-    let base = slot.region().offset;
+    let base = layout::region(slot).offset;
     let mut h = Blake2s::new(32);
     let mut done = 0u32;
     let mut chunk = [0u8; 1024];
@@ -359,9 +458,18 @@ fn hash_slot(slot: Slot, len: u32, oled: &mut Option<Oled>) -> Option<[u8; 32]> 
     Some(out)
 }
 
+/// The ESP32-S3's Xtensa handoff after this board's image loader has prepared memory and caches.
+struct XtensaJump;
+
+impl kinboot_core::Jump for XtensaJump {
+    unsafe fn jump(entry: u32) -> ! {
+        unsafe { kinboot_core::jump::xtensa(entry) }
+    }
+}
+
 /// Copies RAM segments, maps flash segments, and jumps to the app. Doesn't return.
 fn start(slot: Slot, img: &Image, deep_sleep_wake: bool) -> ! {
-    let base = slot.region().offset;
+    let base = layout::region(slot).offset;
     let b = buf();
     for seg in &img.segments[..img.count] {
         match image::kind(seg.addr) {
@@ -375,7 +483,9 @@ fn start(slot: Slot, img: &Image, deep_sleep_wake: bool) -> ! {
                 while off < seg.len {
                     let n = (seg.len - off).min(4096);
                     let n4 = (n + 3) & !3;
-                    if unsafe { esp_rom_spiflash_read(base + seg.data + off, b.as_mut_ptr(), n4) } != 0 {
+                    if unsafe { esp_rom_spiflash_read(base + seg.data + off, b.as_mut_ptr(), n4) }
+                        != 0
+                    {
                         log!("flash read failed at %x", base + seg.data + off);
                         unsafe { software_reset() };
                     }
@@ -411,8 +521,18 @@ fn start(slot: Slot, img: &Image, deep_sleep_wake: bool) -> ! {
             }
         }
         let ext = &*pac::EXTMEM::ptr();
-        ext.icache_ctrl1().modify(|_, w| w.icache_shut_core0_bus().clear_bit().icache_shut_core1_bus().clear_bit());
-        ext.dcache_ctrl1().modify(|_, w| w.dcache_shut_core0_bus().clear_bit().dcache_shut_core1_bus().clear_bit());
+        ext.icache_ctrl1().modify(|_, w| {
+            w.icache_shut_core0_bus()
+                .clear_bit()
+                .icache_shut_core1_bus()
+                .clear_bit()
+        });
+        ext.dcache_ctrl1().modify(|_, w| {
+            w.dcache_shut_core0_bus()
+                .clear_bit()
+                .dcache_shut_core1_bus()
+                .clear_bit()
+        });
         Cache_Invalidate_ICache_All();
         Cache_Invalidate_DCache_All();
         Cache_Enable_ICache(ia);
@@ -427,8 +547,7 @@ fn start(slot: Slot, img: &Image, deep_sleep_wake: bool) -> ! {
     unsafe { esp_rom_spiflash_unlock() };
     arm_app_watchdog();
     log!("start %s at %x", slot_cstr(slot), img.entry);
-    let entry: extern "C" fn() -> ! = unsafe { core::mem::transmute(img.entry as usize) };
-    entry()
+    unsafe { XtensaJump::jump(img.entry) }
 }
 
 fn slot_cstr(s: Slot) -> *const u8 {
@@ -487,7 +606,12 @@ fn boot() -> ! {
     let deep = reason == rtc::RESET_DEEPSLEEP;
     let prev = read_boot_word();
     let crashes = rtc::crashes_after_reset(Some(prev), reason);
-    log!("%s, reset %d, crashes %d", concat!(env!("CARGO_PKG_NAME"), "\0").as_ptr(), reason, crashes);
+    log!(
+        "%s, reset %d, crashes %d",
+        concat!(env!("CARGO_PKG_NAME"), "\0").as_ptr(),
+        reason,
+        crashes
+    );
 
     gpio_setup(PIN_PRG, true);
     let mut oled = None;
@@ -514,32 +638,28 @@ fn boot() -> ! {
         }
     }
 
-    // Boot state: both sectors' record + marks.
-    let mut s0 = [0u8; 288];
-    let mut s1 = [0u8; 288];
-    let ok0 = flash_read(layout::STATE[0], &mut s0);
-    let ok1 = flash_read(layout::STATE[1], &mut s1);
-    if !ok0 {
-        s0.fill(0xFF);
-    }
-    if !ok1 {
-        s1.fill(0xFF);
-    }
-    let mut cur: Option<(Record, usize, Marks)> = state::current([&s0, &s1]);
+    // Boot state and slot decisions are portable; only ROM flash access and image loading are
+    // specific to this board.
+    let mut rom_flash = RomFlash;
+    let mut cur = BootState::read(&mut rom_flash, &layout::Heltec);
     let inputs = Inputs { crashes, button };
     let mut failed = 0u8;
 
     for _ in 0..4 {
         let c = {
             let mut usable = |s: Slot| parse_slot(s).is_ok();
-            state::choose(cur.as_ref().map(|(r, _, m)| (r, m)), &inputs, failed, &mut usable)
+            state::choose(
+                cur.rec.as_ref().map(|r| (r, &cur.marks)),
+                &inputs,
+                failed,
+                &mut usable,
+            )
         };
-        if let Some((_, idx, marks)) = cur.as_mut() {
-            for (mark, value) in c.writes.into_iter().flatten() {
-                if !flash_write_word(layout::STATE[*idx] + mark.offset(), value) {
+        if cur.rec.is_some() {
+            for (mark, _) in c.writes.into_iter().flatten() {
+                if !cur.write_mark(&mut rom_flash, &layout::Heltec, mark) {
                     log!("boot state write failed");
                 }
-                marks.0[mark.index()] = value;
             }
         }
         draw_choice(&mut oled, &c, crashes, reason);
@@ -552,9 +672,11 @@ fn boot() -> ! {
             }
         };
         if c.verify {
-            let want = cur.as_ref().map(|(r, _, _)| r.slots[slot as usize]);
+            let want = cur.rec.map(|r| r.slots[slot as usize]);
             let good = want.is_some_and(|w| {
-                w.len >= img.len && w.len <= slot.region().size && hash_slot(slot, w.len, &mut oled) == Some(w.hash)
+                w.len >= img.len
+                    && w.len <= layout::region(slot).size
+                    && hash_slot(slot, w.len, &mut oled) == Some(w.hash)
             });
             if !good {
                 log!("slot %s: hash mismatch", slot_cstr(slot));

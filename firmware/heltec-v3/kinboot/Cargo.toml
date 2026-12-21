@@ -13,6 +13,7 @@ bench = false
 
 [dependencies]
 hv3-common = { path = "../common" }
+kinboot-core = { path = "../../kinboot-core" }
 kin-crypto = { path = "../../../crates/kin-crypto" }
 # Register definitions only (no runtime): watchdogs, cache bus gates, GPIO.
 esp32s3 = { version = "0.36", default-features = false }

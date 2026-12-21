@@ -5,7 +5,9 @@ use embedded_storage::nor_flash::{NorFlash, ReadNorFlash};
 use esp_storage::FlashStorage;
 use hv3_common::layout::{self, Slot};
 use hv3_common::rtc::{self, BootWord};
-use hv3_common::state::{self, Mark, Marks, Record, SlotInfo, SlotState, Why};
+use hv3_common::state::{Mark, SlotState, Why};
+pub use kinboot_core::BootState;
+use kinboot_core::Flash as CoreFlash;
 
 pub type Flash = FlashStorage<'static>;
 
@@ -32,7 +34,12 @@ fn set_word(w: BootWord) {
 pub fn info() -> BootInfo {
     let w = word();
     if !w.valid() {
-        return BootInfo { slot: None, why: None, crashes: 0, reset_reason: 0 };
+        return BootInfo {
+            slot: None,
+            why: None,
+            crashes: 0,
+            reset_reason: 0,
+        };
     }
     BootInfo {
         slot: w.slot(),
@@ -98,105 +105,62 @@ pub fn panic_reset() -> ! {
     esp_hal::system::software_reset()
 }
 
-/// The boot state as found in flash.
-#[derive(Clone, Copy, Debug)]
-pub struct BootState {
-    pub rec: Option<Record>,
-    /// Sector holding `rec` (0 or 1).
-    pub idx: usize,
-    pub marks: Marks,
+/// Adapts the ESP HAL flash to the portable boot-state store.
+pub struct FlashPort<'a>(pub &'a mut Flash);
+
+impl CoreFlash for FlashPort<'_> {
+    type Error = ();
+
+    fn read(&mut self, offset: u32, out: &mut [u8]) -> Result<(), Self::Error> {
+        ReadNorFlash::read(self.0, offset, out).map_err(|_| ())
+    }
+
+    fn erase(&mut self, offset: u32, len: u32) -> Result<(), Self::Error> {
+        NorFlash::erase(self.0, offset, offset + len).map_err(|_| ())
+    }
+
+    fn write(&mut self, offset: u32, data: &[u8]) -> Result<(), Self::Error> {
+        NorFlash::write(self.0, offset, data).map_err(|_| ())
+    }
+
+    fn erase_size(&self) -> u32 {
+        <Flash as NorFlash>::ERASE_SIZE as u32
+    }
+
+    fn write_size(&self) -> u32 {
+        <Flash as NorFlash>::WRITE_SIZE as u32
+    }
 }
 
-impl BootState {
-    pub fn read(flash: &mut Flash) -> BootState {
-        let mut s = [[0xFFu8; 288]; 2];
-        for (i, buf) in s.iter_mut().enumerate() {
-            if ReadNorFlash::read(flash, layout::STATE[i], buf).is_err() {
-                buf.fill(0xFF);
-            }
-        }
-        match state::current([&s[0], &s[1]]) {
-            Some((rec, idx, marks)) => BootState { rec: Some(rec), idx, marks },
-            None => BootState { rec: None, idx: 1, marks: Marks::ERASED },
-        }
-    }
+pub fn read(flash: &mut Flash) -> BootState {
+    BootState::read(&mut FlashPort(flash), &layout::Heltec)
+}
 
-    /// A slot's state with the marks applied.
-    pub fn slot_state(&self, slot: Slot) -> SlotState {
-        match &self.rec {
-            Some(r) => self.marks.effective(r, slot),
-            None => SlotState::Empty,
-        }
-    }
+pub fn write_mark(flash: &mut Flash, st: &mut BootState, mark: Mark) -> bool {
+    st.write_mark(&mut FlashPort(flash), &layout::Heltec, mark)
+}
 
-    pub fn slot_info(&self, slot: Slot) -> SlotInfo {
-        self.rec.map_or(SlotInfo::EMPTY, |r| r.slots[slot as usize])
-    }
-
-    /// Programs one mark in the current sector (bits only go from 1 to 0: no erase).
-    pub fn write_mark(&mut self, flash: &mut Flash, mark: Mark) -> bool {
-        if self.rec.is_none() {
-            return false;
-        }
-        let v = self.marks.next(mark);
-        let ok = NorFlash::write(flash, layout::STATE[self.idx] + mark.offset(), &v.to_le_bytes()).is_ok();
-        if ok {
-            self.marks.0[mark.index()] = v;
-        }
-        ok
-    }
-
-    /// The current record with the marks folded into slot states, ready to be changed and written
-    /// as the next record.
-    pub fn folded(&self, running: Option<Slot>) -> Record {
-        let mut r = self.rec.unwrap_or(Record {
-            seq: 0,
-            active: match running {
-                Some(Slot::B) => Slot::B,
-                _ => Slot::A,
-            },
-            min_version: 0,
-            slots: [SlotInfo::EMPTY; 3],
-        });
-        for s in [Slot::A, Slot::B] {
-            r.slots[s as usize].state = match self.rec {
-                Some(_) => self.marks.effective(&r, s),
-                // No record: the slot we run from evidently works.
-                None if running == Some(s) => SlotState::Confirmed,
-                None => SlotState::Empty,
-            };
-        }
-        r
-    }
-
-    /// Writes `rec` (with `seq` bumped) to the other sector: erase, then program. A power cut in
-    /// between leaves the current record in force.
-    pub fn write_record(&mut self, flash: &mut Flash, mut rec: Record) -> bool {
-        rec.seq = self.rec.map_or(1, |r| r.seq.wrapping_add(1));
-        let other = 1 - self.idx;
-        let base = layout::STATE[other];
-        if NorFlash::erase(flash, base, base + layout::SECTOR).is_err() {
-            return false;
-        }
-        if NorFlash::write(flash, base, &rec.encode()).is_err() {
-            return false;
-        }
-        *self = BootState { rec: Some(rec), idx: other, marks: Marks::ERASED };
-        true
-    }
+pub fn write_record(
+    flash: &mut Flash,
+    st: &mut BootState,
+    rec: kinboot_core::state::Record,
+) -> bool {
+    st.write_record(&mut FlashPort(flash), &layout::Heltec, rec)
 }
 
 /// Confirms the running image if it is on trial, and writes a first record on a board flashed
 /// over USB (so later updates know which slot is live). Returns true if a trial was confirmed.
 pub fn confirm(flash: &mut Flash, st: &mut BootState, info: &BootInfo) -> bool {
-    let Some(slot @ (Slot::A | Slot::B)) = info.slot else { return false };
+    let Some(slot @ (Slot::A | Slot::B)) = info.slot else {
+        return false;
+    };
     if st.rec.is_none() {
         let rec = st.folded(Some(slot));
-        st.write_record(flash, rec);
+        write_record(flash, st, rec);
         return false;
     }
     if st.slot_state(slot) == SlotState::Pending {
-        return st.write_mark(flash, Mark::Confirmed(slot));
+        return write_mark(flash, st, Mark::Confirmed(slot));
     }
     false
 }
@@ -205,13 +169,13 @@ pub fn confirm(flash: &mut Flash, st: &mut BootState, info: &BootInfo) -> bool {
 pub fn reboot_to_recovery(flash: &mut Flash, st: &mut BootState, info: &BootInfo) -> ! {
     if st.rec.is_none() {
         let rec = st.folded(info.slot);
-        st.write_record(flash, rec);
+        write_record(flash, st, rec);
     }
     if st.marks.get(Mark::RecoveryRequest) == 0 {
         // 32 requests used up in this record: start a fresh one.
         let rec = st.folded(info.slot);
-        st.write_record(flash, rec);
+        write_record(flash, st, rec);
     }
-    st.write_mark(flash, Mark::RecoveryRequest);
+    write_mark(flash, st, Mark::RecoveryRequest);
     reboot()
 }
