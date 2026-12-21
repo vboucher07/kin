@@ -169,7 +169,7 @@ specifies the wire format.
 
 ## Crates
 
-All crates except `kintv` are published on crates.io, with API documentation on docs.rs. They share one
+All crates except `kintv` and `kin-ros2` are published on crates.io, with API documentation on docs.rs. They share one
 version number and are released together.
 
 | Crate | Description |
@@ -180,9 +180,11 @@ version number and are released together.
 | [`kin-apps`](crates/kin-apps) [crates.io](https://crates.io/crates/kin-apps) [docs](https://docs.rs/kin-apps) | Application protocols: file transfer, port forwarding, SOCKS5, video pipe, web pages, names. |
 | [`kin-web`](crates/kin-web) [crates.io](https://crates.io/crates/kin-web) [docs](https://docs.rs/kin-web) | Client side of `kin://` URLs: resolving names and site records, fetching pages. |
 | [`kin-cli`](crates/kin-cli) [crates.io](https://crates.io/crates/kin-cli) [docs](https://docs.rs/kin-cli) | The `kin` command and daemon. |
+| [`kin-ros2`](crates/kin-ros2) | [ROS 2 bridge](docs/book/src/getting-started/ros2.md) for graph topics, services and actions. |
 | [`kintv`](crates/kintv) | A desktop video player for files and live streams served over Kin. Optional; needs libmpv. |
 
-`kin-apps` depends on three Unicode crates for name handling and `kintv` on `eframe` and `serde_json`. The other
+`kin-apps` depends on three Unicode crates for name handling and `kintv` on `eframe` and `serde_json`.
+`kin-ros2` uses `ros2-client` and RustDDS. The other
 crates have no dependencies outside this workspace.
 
 ## Where it runs

@@ -8,6 +8,8 @@ to the wire format) is a new minor version; see [CONTRIBUTING.md](CONTRIBUTING.m
 ## [Unreleased]
 
 ### Added
+- Bridge ROS 2 topics, services and actions in either direction with `kin-ros2`. The bridge
+  reads ROS interface files at startup. See the book for a microcontroller example (#137).
 - Graph tools (`docs/spec/graph.md` §13): `kin graph`, `kin topic echo|hz|bw|pub`,
   `kin call`, `kin action send` and `kin bag record|play|info`. Values are decoded with the
   schemas in the nodes' catalogs (or `--types FILE`) and written as text

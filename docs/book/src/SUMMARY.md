@@ -9,6 +9,7 @@
 - [Microcontrollers and LoRa](getting-started/microcontrollers.md)
 - [Through web proxies and firewalls](getting-started/websocket.md)
 - [The graph from the command line](getting-started/graph-cli.md)
+- [Connecting ROS 2 to Kin](getting-started/ros2.md)
 
 # Concepts
 
