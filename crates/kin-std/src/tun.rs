@@ -6,7 +6,7 @@
 //! over one lazily opened session per peer IPv6 address, closed automatically after an idle
 //! period.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 #[cfg(unix)]
 use std::fs::File;
 use std::io::{self, Read, Write};
@@ -33,8 +33,20 @@ pub const SERVICE_IP: &str = "kin.ip";
 pub const DEFAULT_MTU: u16 = 1280;
 
 /// Largest IPv6 packet that fits in one default Kin datagram (`1350 - 3` bytes for the
-/// `DATAGRAM_LEN` frame header).
-pub const MAX_MTU: u16 = 1347;
+/// `DATAGRAM_LEN` frame header, `- 4` for the sequence number).
+pub const MAX_MTU: u16 = 1343;
+
+/// Each tunnel datagram is `[sequence u32 BE][IPv6 packet]`. The sequence counts the
+/// datagrams a session has sent, from 0, so the receiver can put them back in order
+/// ([`Reorder`]).
+const SEQ_LEN: usize = 4;
+
+/// Shortest hold for a packet that arrived ahead of a missing one.
+const HOLD_MIN: Duration = Duration::from_millis(1);
+/// Longest hold: well under TCP's 200 ms minimum retransmission timeout.
+const HOLD_MAX: Duration = Duration::from_millis(50);
+/// Most packets held for one peer; past it the oldest gap is given up on.
+const HELD_MAX: usize = 4096;
 
 /// Default idle timeout before closing an unused peer session.
 pub const DEFAULT_IDLE: Duration = Duration::from_secs(120);
@@ -423,32 +435,40 @@ impl Write for TunDevice {
 const OFFLOAD_FRAME: usize = 65_536 + tun_offload::VNET_HDR_LEN;
 
 /// IPv6 packets stored back to back in one reused buffer.
+/// With headroom, each packet has that many spare bytes in front of it, so a sequence number
+/// can be written there without copying the packet ([`Self::frame`]).
 #[derive(Debug, Default)]
 pub(crate) struct PacketBuf {
     data: Vec<u8>,
     spans: Vec<(usize, usize)>,
+    head: usize,
 }
 
 impl PacketBuf {
+    /// An empty buffer that leaves `head` bytes in front of each packet.
+    fn with_headroom(head: usize) -> Self {
+        PacketBuf {
+            head,
+            ..PacketBuf::default()
+        }
+    }
+
     pub(crate) fn clear(&mut self) {
         self.data.clear();
         self.spans.clear();
     }
 
-    #[cfg(all(test, unix, not(any(target_os = "macos", target_os = "freebsd"))))]
     pub(crate) fn len(&self) -> usize {
         self.spans.len()
     }
 
     pub(crate) fn push(&mut self, p: &[u8]) {
-        let start = self.data.len();
-        self.data.extend_from_slice(p);
-        self.spans.push((start, self.data.len()));
+        self.push_parts(&[p]);
     }
 
     /// Appends `parts` as one packet and returns it for editing.
-    #[cfg(all(unix, not(any(target_os = "macos", target_os = "freebsd"))))]
     pub(crate) fn push_parts(&mut self, parts: &[&[u8]]) -> &mut [u8] {
+        self.data.resize(self.data.len() + self.head, 0);
         let start = self.data.len();
         for p in parts {
             self.data.extend_from_slice(p);
@@ -457,12 +477,29 @@ impl PacketBuf {
         &mut self.data[start..]
     }
 
-    #[cfg(all(test, unix, not(any(target_os = "macos", target_os = "freebsd"))))]
     pub(crate) fn get(&self, i: usize) -> &[u8] {
         let (a, b) = self.spans[i];
         &self.data[a..b]
     }
 
+    /// Writes sequence numbers `first..` in front of the packets `idx` (needs [`SEQ_LEN`] of
+    /// headroom) and returns them as tunnel datagrams.
+    fn frame(&mut self, idx: &[usize], first: u32) -> Vec<&[u8]> {
+        assert_eq!(self.head, SEQ_LEN);
+        for (k, &i) in idx.iter().enumerate() {
+            let a = self.spans[i].0;
+            let seq = first.wrapping_add(k as u32);
+            self.data[a - SEQ_LEN..a].copy_from_slice(&seq.to_be_bytes());
+        }
+        idx.iter()
+            .map(|&i| {
+                let (a, b) = self.spans[i];
+                &self.data[a - SEQ_LEN..b]
+            })
+            .collect()
+    }
+
+    #[cfg(all(unix, not(any(target_os = "macos", target_os = "freebsd"))))]
     pub(crate) fn iter(&self) -> impl Iterator<Item = &[u8]> {
         self.spans.iter().map(|&(a, b)| &self.data[a..b])
     }
@@ -480,7 +517,7 @@ trait PacketRead: Send + 'static {
 
 /// Whole IPv6 packets to the TUN side of the bridge.
 trait PacketWrite: Send + 'static {
-    fn write_packets(&mut self, pkts: &[Vec<u8>]);
+    fn write_packets(&mut self, pkts: &[&[u8]]);
 }
 
 /// A [`Read`] / [`Write`] that carries one IPv6 packet per call.
@@ -499,7 +536,7 @@ impl<R: Read + Send + 'static> PacketRead for Plain<R> {
 }
 
 impl<W: Write + Send + 'static> PacketWrite for Plain<W> {
-    fn write_packets(&mut self, pkts: &[Vec<u8>]) {
+    fn write_packets(&mut self, pkts: &[&[u8]]) {
         for p in pkts {
             let _ = self.0.write_all(p);
         }
@@ -534,7 +571,7 @@ impl PacketRead for TunDevice {
 }
 
 impl PacketWrite for TunDevice {
-    fn write_packets(&mut self, pkts: &[Vec<u8>]) {
+    fn write_packets(&mut self, pkts: &[&[u8]]) {
         #[cfg(all(unix, not(any(target_os = "macos", target_os = "freebsd"))))]
         if self.offload {
             let c = &mut self.coalescer;
@@ -588,6 +625,8 @@ enum PeerEntry {
         last_active: Instant,
         /// When it became the peer's session (for [`install_active`]'s tie-break).
         since: Instant,
+        /// Sequence number of the next datagram sent on `conn`.
+        next_seq: u32,
     },
 }
 
@@ -772,7 +811,7 @@ fn bridge<R: PacketRead, W: PacketWrite>(
 
     // Outbound TUN reader loop: each read gives one or more packets (a split 64 KB packet with
     // offload); consecutive packets to the same peer go to its session in one batch.
-    let mut pkts = PacketBuf::default();
+    let mut pkts = PacketBuf::with_headroom(SEQ_LEN);
     let read_res = loop {
         if stop.load(Ordering::Relaxed) {
             break Ok(());
@@ -793,9 +832,10 @@ fn bridge<R: PacketRead, W: PacketWrite>(
             }
             Err(e) => break Err(e),
         }
-        let mut run: Vec<&[u8]> = Vec::new();
+        let mut run: Vec<usize> = Vec::new();
         let mut run_dst = None;
-        for pkt in pkts.iter() {
+        for i in 0..pkts.len() {
+            let pkt = pkts.get(i);
             if pkt.len() > mtu {
                 continue;
             }
@@ -807,15 +847,19 @@ fn bridge<R: PacketRead, W: PacketWrite>(
             }
             if run_dst != Some(dst) {
                 if let Some(d) = run_dst {
-                    send_run(&ep, &state, &writer, &stop, &cfg, self_ip, d, &run);
+                    send_run(
+                        &ep, &state, &writer, &stop, &cfg, self_ip, d, &mut pkts, &run,
+                    );
                 }
                 run.clear();
                 run_dst = Some(dst);
             }
-            run.push(pkt);
+            run.push(i);
         }
         if let Some(d) = run_dst {
-            send_run(&ep, &state, &writer, &stop, &cfg, self_ip, d, &run);
+            send_run(
+                &ep, &state, &writer, &stop, &cfg, self_ip, d, &mut pkts, &run,
+            );
         }
     };
 
@@ -838,8 +882,8 @@ fn bridge<R: PacketRead, W: PacketWrite>(
     read_res
 }
 
-/// Sends `pkts` (all to `dst`) on its session, queues them while one is being opened, or
-/// starts opening one.
+/// Sends the packets `run` of `pkts` (all to `dst`) on its session, queues them while one is
+/// being opened, or starts opening one.
 #[allow(clippy::too_many_arguments)]
 fn send_run<W: PacketWrite>(
     ep: &Arc<Endpoint>,
@@ -849,23 +893,28 @@ fn send_run<W: PacketWrite>(
     cfg: &TunConfig,
     self_ip: Ipv6Addr,
     dst: Ipv6Addr,
-    pkts: &[&[u8]],
+    pkts: &mut PacketBuf,
+    run: &[usize],
 ) {
     let mut connect_target: Option<Address> = None;
-    let mut active_conn: Option<Connection> = None;
+    let mut active_conn: Option<(Connection, u32)> = None;
     {
         let mut st = state.lock().unwrap();
         match st.peers.get_mut(&dst) {
             Some(PeerEntry::Active {
-                conn, last_active, ..
+                conn,
+                last_active,
+                next_seq,
+                ..
             }) => {
                 *last_active = Instant::now();
-                active_conn = Some(conn.clone());
+                active_conn = Some((conn.clone(), *next_seq));
+                *next_seq = next_seq.wrapping_add(run.len() as u32);
             }
             Some(PeerEntry::Connecting { queued, .. }) => {
-                for p in pkts {
+                for &i in run {
                     if queued.len() < CONNECT_QUEUE_MAX {
-                        queued.push_back(p.to_vec());
+                        queued.push_back(pkts.get(i).to_vec());
                     }
                 }
             }
@@ -878,10 +927,10 @@ fn send_run<W: PacketWrite>(
                     }
                 };
                 if let Some(addr) = addr {
-                    let queued: VecDeque<Vec<u8>> = pkts
+                    let queued: VecDeque<Vec<u8>> = run
                         .iter()
                         .take(CONNECT_QUEUE_MAX)
-                        .map(|p| p.to_vec())
+                        .map(|&i| pkts.get(i).to_vec())
                         .collect();
                     st.peers.insert(
                         dst,
@@ -896,8 +945,8 @@ fn send_run<W: PacketWrite>(
         }
     }
 
-    if let Some(conn) = active_conn {
-        if let Err(e) = conn.send_datagrams(pkts)
+    if let Some((conn, first_seq)) = active_conn {
+        if let Err(e) = conn.send_datagrams(&pkts.frame(run, first_seq))
             && matches!(
                 e.kind(),
                 io::ErrorKind::BrokenPipe
@@ -965,39 +1014,61 @@ fn install_active<W: PacketWrite>(
                 let _ = old.close();
             }
         }
-        let prev = st.peers.insert(
+        let queued = match st.peers.remove(&peer_ip) {
+            Some(PeerEntry::Connecting { queued, .. }) => queued,
+            _ => VecDeque::new(),
+        };
+        st.peers.insert(
             peer_ip,
             PeerEntry::Active {
                 conn: conn.clone(),
                 last_active: Instant::now(),
                 since: Instant::now(),
+                next_seq: queued.len() as u32,
             },
         );
-        match prev {
-            Some(PeerEntry::Connecting { queued, .. }) => queued,
-            _ => VecDeque::new(),
-        }
+        queued
     };
 
-    let queued: Vec<&[u8]> = queued.iter().map(Vec::as_slice).collect();
-    let _ = conn.send_datagrams(&queued);
+    let mut framed = PacketBuf::with_headroom(SEQ_LEN);
+    for p in &queued {
+        framed.push(p);
+    }
+    let idx: Vec<usize> = (0..framed.len()).collect();
+    let _ = conn.send_datagrams(&framed.frame(&idx, 0));
 
     let state = Arc::clone(state);
     let writer = Arc::clone(writer);
     let stop = Arc::clone(stop);
     thread::spawn(move || {
         let mut batch: Vec<Vec<u8>> = Vec::new();
+        let mut ready: Vec<Vec<u8>> = Vec::new();
+        let mut reorder = Reorder::new(Instant::now());
         while !stop.load(Ordering::Relaxed) {
             batch.clear();
-            match conn.recv_datagrams_timeout(&mut batch, RECV_BATCH, Duration::from_millis(200)) {
+            let wait = reorder.deadline().map_or(Duration::from_millis(200), |d| {
+                d.saturating_duration_since(Instant::now())
+                    .max(Duration::from_micros(100))
+            });
+            match conn.recv_datagrams_timeout(&mut batch, RECV_BATCH, wait) {
                 Ok(_) => {
-                    // Source spoofing check: each packet must claim the authenticated peer's
-                    // IPv6 address and target our own IPv6 address.
-                    batch.retain(|pkt| parse_ipv6_addrs(pkt) == Some((peer_ip, self_ip)));
-                    if batch.is_empty() {
-                        continue;
+                    let now = Instant::now();
+                    let mut any = false;
+                    for d in batch.drain(..) {
+                        // Source spoofing check: each packet must claim the authenticated
+                        // peer's IPv6 address and target our own IPv6 address.
+                        let Some(seq) = d.first_chunk::<SEQ_LEN>().map(|s| u32::from_be_bytes(*s))
+                        else {
+                            continue;
+                        };
+                        if parse_ipv6_addrs(&d[SEQ_LEN..]) != Some((peer_ip, self_ip)) {
+                            continue;
+                        }
+                        any = true;
+                        reorder.push(now, seq, d, &mut ready);
                     }
-                    {
+                    reorder.expire(now, &mut ready);
+                    if any {
                         let mut st = state.lock().unwrap();
                         if let Some(PeerEntry::Active {
                             conn: cur,
@@ -1006,22 +1077,257 @@ fn install_active<W: PacketWrite>(
                         }) = st.peers.get_mut(&peer_ip)
                             && cur.id() == conn.id()
                         {
-                            *last_active = Instant::now();
+                            *last_active = now;
                         }
                     }
-                    writer.lock().unwrap().write_packets(&batch);
                 }
-                Err(e) if e.kind() == io::ErrorKind::TimedOut => {}
+                Err(e) if e.kind() == io::ErrorKind::TimedOut => {
+                    reorder.expire(Instant::now(), &mut ready);
+                }
                 Err(_) => break,
+            }
+            if !ready.is_empty() {
+                let pkts: Vec<&[u8]> = ready.iter().map(|d| &d[SEQ_LEN..]).collect();
+                writer.lock().unwrap().write_packets(&pkts);
+                ready.clear();
             }
         }
         remove_if_same(&state, peer_ip, conn.id());
     });
 }
 
+/// Puts one session's tunnel datagrams back in sequence order. Under per-packet jitter TCP
+/// inside the tunnel reads reordering as loss and shrinks its window; the hold costs a little
+/// latency instead.
+///
+/// A datagram ahead of a missing one is held until the missing one arrives or the oldest held
+/// datagram has waited [`Self::hold`]; then the gap is given up on (the packet was lost, or is
+/// too late) and the held ones are delivered. A datagram older than the next expected one (it
+/// arrived after its gap was given up on) is delivered at once.
+///
+/// The hold follows the reordering seen: 1.25 × the longest wait a gap needed over about the
+/// last second, plus [`HOLD_MIN`], at most [`HOLD_MAX`]. A late datagram counts as having
+/// needed the hold plus the time since its gap was given up on. On a path that doesn't reorder
+/// a loss delays what follows by about [`HOLD_MIN`].
+struct Reorder {
+    /// Sequence number expected next, extended past 32 bits.
+    next: u64,
+    held: BTreeMap<u64, Vec<u8>>,
+    /// Arrival of the datagram that has waited longest in `held`.
+    gap_since: Option<Instant>,
+    /// When the last gap was given up on.
+    last_skip: Option<Instant>,
+    /// Longest wait a gap needed, kept for about a second.
+    est: Duration,
+    window_max: Duration,
+    window_start: Instant,
+}
+
+impl Reorder {
+    fn new(now: Instant) -> Self {
+        Reorder {
+            next: 0,
+            held: BTreeMap::new(),
+            gap_since: None,
+            last_skip: None,
+            est: Duration::from_millis(4),
+            window_max: Duration::ZERO,
+            window_start: now,
+        }
+    }
+
+    fn hold(&self) -> Duration {
+        (self.est * 5 / 4 + HOLD_MIN).min(HOLD_MAX)
+    }
+
+    /// When the current gap is given up on, if datagrams are held.
+    fn deadline(&self) -> Option<Instant> {
+        self.gap_since.map(|t| t + self.hold())
+    }
+
+    fn sample(&mut self, wait: Duration) {
+        self.window_max = self.window_max.max(wait);
+        self.est = self.est.max(wait);
+    }
+
+    /// Ages the estimate: each second it falls to 3/4, or to that second's longest wait.
+    fn tick(&mut self, now: Instant) {
+        if now.duration_since(self.window_start) >= Duration::from_secs(1) {
+            self.est = self.window_max.max(self.est * 3 / 4);
+            self.window_max = Duration::ZERO;
+            self.window_start = now;
+        }
+    }
+
+    /// Takes datagram `seq` (`d` starts with it) and appends to `out` what can be delivered.
+    fn push(&mut self, now: Instant, seq: u32, d: Vec<u8>, out: &mut Vec<Vec<u8>>) {
+        self.tick(now);
+        let delta = seq.wrapping_sub(self.next as u32) as i32;
+        if delta < 0 {
+            if let Some(t) = self.last_skip {
+                let wait = self.hold() + now.duration_since(t);
+                self.sample(wait.min(HOLD_MAX));
+            }
+            out.push(d);
+            return;
+        }
+        let ext = self.next + delta as u64;
+        if ext != self.next {
+            if self.held.len() >= HELD_MAX {
+                self.skip(now, out);
+            }
+            if self.held.is_empty() {
+                self.gap_since = Some(now);
+            }
+            self.held.entry(ext).or_insert(d);
+            return;
+        }
+        out.push(d);
+        self.next += 1;
+        if let Some(t) = self.gap_since {
+            self.sample(now.duration_since(t));
+        }
+        self.release(now, out);
+    }
+
+    /// Gives up on the current gap if it has been waited on for [`Self::hold`].
+    fn expire(&mut self, now: Instant, out: &mut Vec<Vec<u8>>) {
+        self.tick(now);
+        while self.deadline().is_some_and(|d| d <= now) {
+            self.skip(now, out);
+        }
+    }
+
+    fn skip(&mut self, now: Instant, out: &mut Vec<Vec<u8>>) {
+        if let Some((&first, _)) = self.held.first_key_value() {
+            self.next = first;
+            self.last_skip = Some(now);
+            self.release(now, out);
+        }
+    }
+
+    /// Delivers the held datagrams that now follow on, and restarts the wait for the next gap.
+    fn release(&mut self, now: Instant, out: &mut Vec<Vec<u8>>) {
+        while let Some(entry) = self.held.first_entry() {
+            if *entry.key() != self.next {
+                break;
+            }
+            out.push(entry.remove());
+            self.next += 1;
+        }
+        // The datagrams still held arrived after the gap they wait behind opened; counting
+        // their wait from now keeps a burst of gaps from all expiring at once.
+        self.gap_since = (!self.held.is_empty()).then_some(now);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn dg(seq: u32) -> Vec<u8> {
+        seq.to_be_bytes().to_vec()
+    }
+
+    fn seqs(out: &mut Vec<Vec<u8>>) -> Vec<u32> {
+        let v = out
+            .iter()
+            .map(|d| u32::from_be_bytes(d[..4].try_into().unwrap()))
+            .collect();
+        out.clear();
+        v
+    }
+
+    #[test]
+    fn reorder_puts_datagrams_back_in_order() {
+        let t0 = Instant::now();
+        let mut r = Reorder::new(t0);
+        let mut out = Vec::new();
+        r.push(t0, 0, dg(0), &mut out);
+        r.push(t0, 2, dg(2), &mut out);
+        r.push(t0, 3, dg(3), &mut out);
+        assert_eq!(seqs(&mut out), [0]);
+        assert!(r.deadline().is_some());
+        r.push(t0 + Duration::from_millis(2), 1, dg(1), &mut out);
+        assert_eq!(seqs(&mut out), [1, 2, 3]);
+        assert_eq!(r.deadline(), None);
+    }
+
+    #[test]
+    fn reorder_gives_up_on_a_lost_datagram_after_the_hold() {
+        let t0 = Instant::now();
+        let mut r = Reorder::new(t0);
+        let mut out = Vec::new();
+        r.push(t0, 1, dg(1), &mut out);
+        r.push(t0, 2, dg(2), &mut out);
+        let hold = r.hold();
+        r.expire(t0 + hold - Duration::from_micros(1), &mut out);
+        assert!(out.is_empty());
+        r.expire(t0 + hold, &mut out);
+        assert_eq!(seqs(&mut out), [1, 2]);
+        // 0 arrives after all: delivered at once, and the hold grows to cover it.
+        r.push(t0 + hold + Duration::from_millis(5), 0, dg(0), &mut out);
+        assert_eq!(seqs(&mut out), [0]);
+        assert!(r.hold() > hold);
+        r.push(t0 + hold, 3, dg(3), &mut out);
+        assert_eq!(seqs(&mut out), [3]);
+    }
+
+    #[test]
+    fn reorder_hold_follows_the_reordering() {
+        let t0 = Instant::now();
+        let mut r = Reorder::new(t0);
+        let mut out = Vec::new();
+        let mut t = t0;
+        // 20 ms of reordering: the hold grows past it.
+        for k in 0..10u32 {
+            r.push(t, 2 * k + 1, dg(2 * k + 1), &mut out);
+            t += Duration::from_millis(20);
+            r.push(t, 2 * k, dg(2 * k), &mut out);
+        }
+        assert!(r.hold() >= Duration::from_millis(25), "{:?}", r.hold());
+        // 10 s in order: it falls to 3/4 each second, to under 4 ms.
+        let mut seq = 20;
+        for _ in 0..1000 {
+            t += Duration::from_millis(10);
+            r.push(t, seq, dg(seq), &mut out);
+            seq += 1;
+        }
+        assert!(r.hold() < Duration::from_millis(4), "{:?}", r.hold());
+        assert_eq!(seqs(&mut out), (0..seq).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn reorder_wraps_and_caps_what_it_holds() {
+        let t0 = Instant::now();
+        let mut r = Reorder::new(t0);
+        r.next = u64::from(u32::MAX) - 1;
+        let mut out = Vec::new();
+        r.push(t0, u32::MAX, dg(u32::MAX), &mut out);
+        r.push(t0, 0, dg(0), &mut out);
+        r.push(t0, u32::MAX - 1, dg(u32::MAX - 1), &mut out);
+        assert_eq!(seqs(&mut out), [u32::MAX - 1, u32::MAX, 0]);
+        // Past HELD_MAX the oldest gap is given up on.
+        let base = 2;
+        for k in 0..=HELD_MAX as u32 {
+            r.push(t0, base + k, dg(base + k), &mut out);
+        }
+        assert_eq!(seqs(&mut out).len(), HELD_MAX);
+    }
+
+    #[test]
+    fn packet_buf_frames_with_sequence_numbers() {
+        let mut b = PacketBuf::with_headroom(SEQ_LEN);
+        b.push(b"abc");
+        b.push_parts(&[b"de", b"f"]);
+        b.push(b"g");
+        assert_eq!(b.get(1), b"def");
+        let f = b.frame(&[0, 2], 7);
+        assert_eq!(
+            f,
+            [&[0, 0, 0, 7, b'a', b'b', b'c'][..], &[0, 0, 0, 8, b'g'][..]]
+        );
+    }
     use crate::endpoint::EndpointConfig;
     use kin_net::identity::Identity;
     use std::sync::mpsc;

@@ -98,6 +98,21 @@ either credit closes the session with FLOW_CONTROL_ERROR. Credit only grows; a s
   A side that wants to keep a quiet session alive sends PING.
 - **Key update** isn't defined in version 0: key phase is always 0.
 
+### 5.1 Tunnel datagrams (`kin.ip`)
+
+`kin tun` carries one IPv6 packet per DATAGRAM on a session to the peer's `kin.ip` destination:
+
+```
+[sequence u32 BE][IPv6 packet]
+```
+
+The sequence counts the datagrams the session has sent, from 0, wrapping at 2^32. The receiver uses it to
+deliver packets to its TUN device in order: TCP inside the tunnel reads reordering as loss. A packet that
+arrives ahead of a missing one is held until the missing one arrives, or until the oldest held packet has
+waited the hold time; then the missing one is given up on. A packet behind the next expected one (it came
+after its gap was given up on) is delivered at once. The hold is the receiver's choice; `kin tun` uses 1.25 ×
+the longest a gap needed to fill over about the last second, plus 1 ms, at most 50 ms.
+
 ## 6. What the sender decides alone
 
 Congestion control (Kin uses BBR-style pacing on PCs), pacing, how frames are packed, retransmission

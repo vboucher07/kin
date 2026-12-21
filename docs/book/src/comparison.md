@@ -79,7 +79,7 @@ figure considerably.
 | 100 Mbit/s, 40 ms RTT, 1% loss | 0.574 | 0.431 | 0.483 | 0.522 | 1.64 |
 | 100 Mbit/s, 40 ms RTT, 5% loss | 0.170 | 0.131 | 0.170 | 0.117 | 0.295 |
 | 100 Mbit/s, 40 ms RTT, 10% loss | 0.0914 | 0.0633 | 0.0902 | 0.0653 | 0.102 |
-| 0–10 ms jitter each way | 9.90 | 1.58 | 29.7 | 5.02 | 0.832 |
+| 0–10 ms jitter each way | 23.0 | 1.58 | 29.7 | 5.02 | 0.832 |
 | 1 Mbit/s, 100 ms RTT, 2% loss | 0.0778 | 0.0778 | 0.104 | 0.0908 | 0.103 |
 | First path, 100 Mbit/s, 10 ms RTT | 10.9 | 11.4 | 11.4 | 11.3 | 11.8 |
 
@@ -94,7 +94,7 @@ figure considerably.
 | 100 Mbit/s, 40 ms RTT, 1% loss | 40.6 | 40.6 | 40.3 | 40.3 | 40.5 |
 | 100 Mbit/s, 40 ms RTT, 5% loss | 40.5 | 40.4 | 40.3 | 40.2 | 120 |
 | 100 Mbit/s, 40 ms RTT, 10% loss | 40.4 | 40.3 | 40.4 | 40.2 | 40.5 |
-| 0–10 ms jitter each way | 9.10 | 12.8 | 14.5 | 9.44 | 10.7 |
+| 0–10 ms jitter each way | 12.3 | 12.8 | 14.5 | 9.44 | 10.7 |
 | 1 Mbit/s, 100 ms RTT, 2% loss | 103 | 103 | 103 | 102 | 461 |
 | First path, 100 Mbit/s, 10 ms RTT | 10.4 | 10.3 | 10.2 | 10.4 | 10.4 |
 
@@ -109,7 +109,7 @@ figure considerably.
 | 100 Mbit/s, 40 ms RTT, 1% loss | 26.7 / 24.8 / 51.5 | 18.9 / 18.3 / 37.2 | 12.9 / 14.4 / 27.3 | 4.46 / 4.87 / 9.33 |
 | 100 Mbit/s, 40 ms RTT, 5% loss | 47.6 / 44.3 / 91.9 | 26.2 / 26.9 / 53.1 | 28.1 / 32.0 / 60.0 | 7.92 / 10.2 / 18.0 |
 | 100 Mbit/s, 40 ms RTT, 10% loss | 64.7 / 64.2 / 129 | 31.9 / 33.1 / 65.0 | 47.2 / 46.2 / 95.4 | 12.0 / 18.2 / 30.2 |
-| 0–10 ms jitter each way | 7.01 / 7.52 / 14.5 | 2.19 / 2.41 / 4.60 | 7.38 / 8.55 / 15.9 | 4.95 / 7.45 / 12.4 |
+| 0–10 ms jitter each way | 3.44 / 2.92 / 6.36 | 2.19 / 2.41 / 4.60 | 7.38 / 8.55 / 15.9 | 4.95 / 7.45 / 12.4 |
 | 1 Mbit/s, 100 ms RTT, 2% loss | 53.2 / 51.5 / 104 | 33.6 / 35.7 / 69.4 | 39.8 / 44.3 / 84.1 | 14.4 / 16.5 / 31.0 |
 | First path, 100 Mbit/s, 10 ms RTT | 7.58 / 8.77 / 16.4 | 4.07 / 4.40 / 8.47 | 5.03 / 6.74 / 11.8 | 2.64 / 2.67 / 5.32 |
 
@@ -122,9 +122,10 @@ What the tunnel tables show:
   wireguard-go).
 - On links with a rate limit, every tunnel reaches about the same throughput. Kin TUN is 3 to 8% below
   WireGuard there because its packets carry less data: Kin's packets are at most 1400 bytes, so the
-  tunnel's MTU is 1280 (at most 1347) against WireGuard's 1420.
+  tunnel's MTU is 1280 (at most 1343) against WireGuard's 1420.
 - With jitter, packets arrive out of order and the TCP inside the tunnel slows down. wireguard-go does best
-  there (29.7 MB/s), then Kin TUN (9.9).
+  there (29.7 MB/s), then Kin TUN (23.0), which puts packets back in order before the TUN device. Kin's
+  own loss detection still counts some late packets as lost there, which holds it back.
 - On lossy links, throughput is set by the TCP inside the tunnel and is low for all of them. Yggdrasil
   does best because it carries the tunnel over TCP, which recovers losses on the link before the inner TCP
   sees them.
