@@ -11,8 +11,10 @@ version 0.1.0. Where the two differ, the code is right and this text has a bug.
 | [handshake.md](handshake.md) | Noise IK and its hybrid post-quantum suites: messages, keys, payload |
 | [transport.md](transport.md) | Sessions: data packets, packet numbers, replay, ACKs, streams, flow control |
 | [routing.md](routing.md) | Identities and addresses, announces, path requests, relays and labels, re-routes, areas |
-| [graph.md](graph.md) | The graph (design; types implemented): typed topics, delivery settings, fan-out, services, actions, site time |
+| [graph.md](graph.md) | The graph with typed topics, delivery settings, fan-out, services, actions, site time |
 | [graph-vectors.txt](graph-vectors.txt) | Test vectors of the graph's types: canonical forms, type hashes, value encodings |
+| [capabilities.md](capabilities.md) | Proposed offline permissions, delegation and revocation (#46) |
+| [capability-vectors.txt](capability-vectors.txt) | Signed examples for the capability proposal |
 | [names.md](names.md) | Global names: labels, grants, zone logs, the root list, resolving, numbers, emergency, DNS on the TUN |
 | [vectors.txt](vectors.txt) | Test vectors made by the implementation, checked by a test |
 | [check.py](check.py) | A second, independent implementation of parts of the spec in plain Python, run against the vectors |
@@ -81,7 +83,7 @@ page says which vectors belong to it.
 
 `check.py` recomputes the classical part from this text alone: names and addresses, the announce
 signature, both handshake messages, the keys, the data packets, re-route values and the serial frame. It
-also recomputes the graph's type hashes and value encodings (`graph-vectors.txt`). It uses only the Python standard library, with its own X25519, Ed25519 and ChaCha20-Poly1305:
+also recomputes graph encodings (`graph-vectors.txt`) and signed capability examples (`capability-vectors.txt`). It uses only the Python standard library, with its own X25519, Ed25519 and ChaCha20-Poly1305:
 
 ```sh
 python3 -I docs/spec/check.py    # prints each vector it recomputes, exits non-zero on a mismatch

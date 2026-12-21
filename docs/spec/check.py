@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """A second implementation of the classical parts of the Kin spec (docs/spec/), written from the
-spec's text, checked against vectors.txt and graph-vectors.txt. Standard library only: its own X25519, Ed25519 and
+spec's text, checked against the vector files in this folder. Standard library only: its own X25519, Ed25519 and
 ChaCha20-Poly1305 (slow and not constant time: for checking, never for real keys).
 
     python3 -I docs/spec/check.py      # exits 1 on the first mismatch
@@ -448,5 +448,32 @@ check("sealed.example.signed", sealed + ed25519_sign(b"\x33" * 32, sealed))
 group = blake2s(b"kin/graph/group/0", node, struct.pack("<Q", topic_id))[:8]
 check("group.example", group)
 check("group.example.packet", bytes([0x37, 6]) + group + sealed)
+
+# ---- Offline capabilities (capabilities.md §6) --------------------------------------------------
+
+VECTORS.update(
+    line.split(" = ", 1)
+    for line in open(os.path.join(HERE, "capability-vectors.txt")).read().splitlines()
+    if line and not line.startswith("#")
+)
+
+
+def capability_link(seed, holder, serial, actions, expiry, depth, resource, parent=bytes(32)):
+    body = (ed25519_public(seed) + ed25519_public(holder) + bytes(range(16)) + serial
+            + struct.pack("<BQBB", actions, expiry, depth, len(resource)) + resource)
+    return body + ed25519_sign(seed, b"kin/cap/1" + parent + body)
+
+
+root_seed, delegate_seed, caller_seed = (bytes([i]) * 32 for i in (1, 2, 3))
+serial = b"\x11" * 16
+grant = capability_link(root_seed, delegate_seed, serial, 3, 2_000_000_000, 1, b"graph:arm/**")
+check("cap.root", b"KCAP\x01\x01" + grant)
+parent_hash = blake2s(b"kin/cap/link/1", grant)
+for case, name in [("delegated", b"graph:arm/joint"), ("broader", b"graph:arm2/joint")]:
+    child = capability_link(delegate_seed, caller_seed, b"\x22" * 16, 2, 1_900_000_000, 0, name, parent_hash)
+    check("cap." + case, b"KCAP\x01\x02" + grant + child)
+
+revoked = b"KCRL\x01" + ed25519_public(root_seed) + struct.pack("<QH", 1, 1) + serial
+check("cap.revoked", revoked + ed25519_sign(root_seed, b"kin/cap/revoke/1" + revoked))
 
 print(f"{checked} vectors recomputed from the spec")
