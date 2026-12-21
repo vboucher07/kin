@@ -499,6 +499,7 @@ impl PacketBuf {
             .collect()
     }
 
+    #[cfg(all(unix, not(any(target_os = "macos", target_os = "freebsd"))))]
     pub(crate) fn iter(&self) -> impl Iterator<Item = &[u8]> {
         self.spans.iter().map(|&(a, b)| &self.data[a..b])
     }
