@@ -120,6 +120,8 @@ to the wire format) is a new minor version; see [CONTRIBUTING.md](CONTRIBUTING.m
 - `TunDevice::open_offload`, `TunDevice::offload` and `run_tun_bridge`.
 
 ### Changed
+- **Breaking:** Heltec V3 LoRa preset 2 (SF5) now uses a 12-symbol preamble instead of 8.
+  Upgrade both ends together. Presets 0 and 1 are unchanged (#39).
 - **Breaking:** `kin tun` datagrams no longer carry the inner IPv6 header's addresses and payload
   length: both ends know them, and the receiver rebuilds the header (`docs/spec/transport.md` §5.1).
   That saves 34 bytes per packet, the largest tunnel MTU rises to 1377 (was 1343), and it is now

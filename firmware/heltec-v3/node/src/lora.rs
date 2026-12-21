@@ -58,6 +58,8 @@ pub fn preset(n: u8) -> (Config, u32) {
         // Fast, short range: SF5 (62.5 kbit/s on air; 255 bytes in ~34 ms).
         2 => {
             c.sf = 5;
+            // SX1262 datasheet §6.1 recommends 12 symbols for reliable SF5/SF6 detection.
+            c.preamble = 12;
             25_000
         }
         // SF7: 21.9 kbit/s on air.
