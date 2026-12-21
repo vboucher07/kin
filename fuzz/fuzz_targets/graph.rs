@@ -10,7 +10,7 @@ use std::sync::OnceLock;
 use kin_apps::types::Schema;
 use kin_net::graph::catalog::{self, Catalog, CatalogWriter, Entry};
 use kin_net::graph::codec::{Bytes, Field, Reader, Seq, Str};
-use kin_net::graph::{control, sealed};
+use kin_net::graph::{control, sealed, service};
 use libfuzzer_sys::fuzz_target;
 
 const SCHEMA: &str = "\
@@ -73,6 +73,20 @@ fuzz_target!(|data: &[u8]| {
         assert!(back.entries().eq(entries.iter().copied()));
         let _ = c.topic("a/b");
     }
+    // Service calls (§10): a parsed request's head written again gives the same request.
+    if let Ok(r) = service::parse_request(data) {
+        let mut head = [0u8; 2048];
+        let n = service::request_head(&mut head, r.service_id, r.token).expect("fits");
+        let mut again = head[..n].to_vec();
+        again.extend_from_slice(r.body);
+        assert_eq!(service::parse_request(&again), Ok(r));
+        let _ = service::parse_action(r.body);
+    }
+    let _ = service::parse_reply(data);
+    let _ = service::parse_outcome(data);
+    let _ = service::parse_goal_reply(data);
+    let _ = service::parse_cancel_reply(data);
+    let _ = service::parse_feedback(data);
     let _ = catalog::hash_from_app_data(data);
     if let Ok(text) = std::str::from_utf8(data)
         && let Some((p, n)) = text.split_once('\n')

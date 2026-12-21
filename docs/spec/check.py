@@ -419,6 +419,11 @@ check("control.catalog_changed", bytes([8]) + varint(len(body)) + body)
 body = field(1, b"/run/kin-graph/a1.sock") + field(2, b"\x5a" * 32)  # §9.1
 check("control.local", bytes([11]) + varint(len(body)) + body)
 
+# Service calls and actions (graph.md §10)
+check("service.request", varint(300) + varint(2) + b"tk" + b"abc")
+check("service.reply_failed", bytes([4]) + b"stalled")
+check("service.goal_reply", bytes([0, 1]) + (0x0102030405060708).to_bytes(8, "little"))
+
 
 # ---- Sealed values (graph.md §8.2) --------------------------------------------------------------
 

@@ -510,28 +510,49 @@ and Wi-Fi.
 
 ## 10. Services and actions
 
-**A service call** is a bidirectional stream to the node's `kin.graph` destination:
-- The request is `service_id:varint ‖ token (optional, §12) ‖ request value`. The stream's FIN ends the
-  request.
-- The reply is `status:u8 ‖ reply value`:
-  - `0`: ok;
-  - `1`: unknown service;
-  - `2`: not allowed;
-  - `3`: bad request;
-  - `4`: failed, followed by a UTF-8 reason instead of a value.
+**A service call** is a bidirectional stream of its own in the session to the node's `kin.graph`
+destination, so calls run at once and never wait on topics. The session's first bidirectional stream is
+its control stream (§5); every later one is a call. A client may call without ever using its control stream.
+
+```text
+request   service_id varint | token_len varint | token | body          (the stream's FIN ends it)
+reply     status u8 | body                                              (the stream's FIN ends it)
+```
+
+- `token` is a capability token (§12), at most 1024 bytes; `token_len` 0 means none.
+- The request's body is the request value. The reply's body depends on `status`:
+
+  | Status | Meaning | Body |
+  |---|---|---|
+  | 0 | ok | the reply value |
+  | 1 | unknown service | empty |
+  | 2 | not allowed | empty |
+  | 3 | bad request (the request couldn't be used, or names an unknown action) | empty |
+  | 4 | failed | a UTF-8 reason |
+
+- A node runs at most 16 calls of a session at once and answers more with status 4 (`busy`). It waits
+  30 s for a request's FIN.
 
 With early data (handshake.md), a first call to a node takes one round trip.
 
-**An action** is a service plus a topic:
-- **The goal:** a call to the action's `service_id` with the goal value starts the task. The reply carries an
-  `action_id:u64 LE` and whether the goal was accepted.
-- **Feedback:** published on the action's feedback topic, each value prefixed with the `action_id`.
-  Subscribers filter on it.
-- **The result:** a second call, `result(action_id)`, waits for and returns it.
-- **Cancel:** `cancel(action_id)`.
+**An action** is a service plus a topic. A call to an action's `service_id` starts its body with an
+`op:u8`:
 
-A call to an action's `service_id` carries an `op:u8` after the service ID: 0 goal, 1 result, 2 cancel. No
-other mechanism is specific to actions.
+| `op` | Request body after `op` | Reply value (status 0) |
+|---|---|---|
+| 0 goal | the goal value | `accepted u8` (1, or 0: refused) ‖ `action_id u64 LE` |
+| 1 result | `action_id u64 LE` | `outcome u8` ‖ the result value, or for outcome 2 a UTF-8 reason |
+| 2 cancel | `action_id u64 LE` | `running u8`: 1 if the action was running and is told to stop, else 0 |
+
+- **Outcome:** 0 succeeded, 1 canceled (with the value the action returned when it stopped, which may be
+  empty), 2 aborted.
+- **Result:** the call waits until the action ends. A node keeps the outcomes of at least the last 64
+  finished actions of each action, so a result call after the end still gets it; an `action_id` it neither
+  runs nor keeps gets status 3.
+- **Feedback:** published on the action's feedback topic (`feedback_topic_id`, §4), each value prefixed
+  with the `action_id` (`u64 LE`). Subscribers filter on it.
+
+No other mechanism is specific to actions.
 
 ## 11. Time
 

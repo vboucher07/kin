@@ -9,7 +9,7 @@ use kin_crypto::ed25519::SigningKey;
 use kin_net::graph::catalog::{
     self, Catalog, CatalogWriter, Delivery, Reliability, Service, Topic,
 };
-use kin_net::graph::{control, sealed};
+use kin_net::graph::{control, sealed, service};
 
 const FILE: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -127,6 +127,17 @@ fn generate() -> Vec<(String, String)> {
     let mut ctl = [0u8; 96];
     let n = control::local(&mut ctl, Some((b"/run/kin-graph/a1.sock", &[0x5a; 32]))).unwrap();
     v.push(("control.local".into(), hex(&ctl[..n])));
+
+    // A service call and an action goal (§10).
+    let mut req = [0u8; 64];
+    let n = service::request_head(&mut req, 300, Some(b"tk")).unwrap();
+    req[n..n + 3].copy_from_slice(b"abc");
+    v.push(("service.request".into(), hex(&req[..n + 3])));
+    let n = service::failed(&mut req, "stalled").unwrap();
+    v.push(("service.reply_failed".into(), hex(&req[..n])));
+    let mut goal = vec![service::status::OK];
+    goal.extend_from_slice(&service::goal_reply(true, 0x0102_0304_0506_0708));
+    v.push(("service.goal_reply".into(), hex(&goal)));
 
     // A sealed value (§8.2) of the joint topic, unsigned and signed, with fixed keys.
     let node = [0x11u8; 16];
