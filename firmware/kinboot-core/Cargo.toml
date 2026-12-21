@@ -1,0 +1,14 @@
+[package]
+name = "kinboot-core"
+description = "Portable no_std boot state and hardware traits for Kin bootloaders."
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+kin-crypto = { path = "../../crates/kin-crypto" }
+
+[workspace]
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)"] }

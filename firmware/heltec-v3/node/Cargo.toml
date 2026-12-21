@@ -13,6 +13,7 @@ bench = false
 
 [dependencies]
 hv3-common = { path = "../common" }
+kinboot-core = { path = "../../kinboot-core" }
 sx1262 = { path = "../sx1262" }
 esp-hal = { version = "1.2.3", features = ["esp32s3", "unstable"] }
 esp-bootloader-esp-idf = { version = "0.6", features = ["esp32s3"] }

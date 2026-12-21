@@ -388,7 +388,7 @@ async fn main(spawner: Spawner) {
     critical_section::with(|cs| UART.borrow_ref_mut(cs).replace(uart));
 
     let mut flash: Flash = FlashStorage::new(p.FLASH);
-    let mut st = BootState::read(&mut flash);
+    let mut st = boot::read(&mut flash);
     let seed = {
         let _source = TrngSource::new(p.RNG, p.ADC1.reborrow());
         let trng = Trng::try_new().unwrap();

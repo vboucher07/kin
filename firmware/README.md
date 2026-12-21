@@ -11,6 +11,9 @@ needs a different target and HAL, so `cargo` commands run from the board's folde
 | `heltec-v3/` | Heltec WiFi LoRa 32 V3 (ESP32-S3 + SX1262) | `xtensa-esp32s3-none-elf` (`esp` toolchain) | USB serial, LoRa, Wi-Fi, Bluetooth LE |
 | `esp32c6/` | Seeed XIAO ESP32-C6 | `riscv32imac-unknown-none-elf` | USB-Serial-JTAG, Wi-Fi; relays between them |
 
+`kinboot-core/` is the portable `no_std` boot-state engine used by board bootloaders. A board supplies its flash
+adapter, layout and architecture-specific jump; the Heltec V3 uses it for its A/B slots, trial boots and rollback.
+
 Each board hosts two destinations: `kin.node` (ping and messages) and `kin.fw` (status, screen, configuration,
 updates; see `kin fw`). A board creates its identity on first boot and keeps it across reflashes.
 
