@@ -298,8 +298,9 @@ jobs:
           run: |
             set -eu
             . "$HOME/.cargo/env"
-            cargo test --workspace --exclude kintv --release --locked
-            cargo clippy --workspace --exclude kintv --all-targets --locked -- -D warnings
+            # kin-ros2: RustDDS doesn't build on FreeBSD (Linux's IP_PKTINFO).
+            cargo test --workspace --exclude kintv --exclude kin-ros2 --release --locked
+            cargo clippy --workspace --exclude kintv --exclude kin-ros2 --all-targets --locked -- -D warnings
 
   windows:
     name: Windows (x86_64)
