@@ -97,6 +97,9 @@ The server commands below accept only peers listed in their allow file, unless g
 
 ### Port forwarding
 
+For time-limited access to a named service, use [offline grants](../reference/cli.md#offline-grants).
+The following example uses the older allow-file mode.
+
 On the machine with the service, list allowed client keys in `~/.config/kin/forward_allow`, then run:
 
 ```sh

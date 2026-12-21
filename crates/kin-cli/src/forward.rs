@@ -4,7 +4,7 @@
 //! # Server (`serve-forward`)
 //!
 //! Announces the destination `kin.forward`. Every stream a peer opens starts with a request
-//! (`kin_apps::forward::Request`); the server checks the initiator against the allow file,
+//! using either a v2 capability for a named target or a v1 allow-file request. The server
 //! answers one status byte and then:
 //!
 //! * TCP: connects to `host:port` and copies both ways on two threads, half-close preserved
@@ -15,7 +15,7 @@
 //!   traffic or when the stream closes.
 //!
 //! The allow file lists the initiators' Ed25519 public keys (`kin id show`); the handshake
-//! authenticates their X25519 form, which is what is compared. Without an allow file every
+//! authenticates their X25519 form, which is what is compared. Without either policy every
 //! request is denied.
 //!
 //! # Client (`forward`, `socks`)
@@ -204,6 +204,7 @@ type Flows = Arc<Mutex<HashMap<u64, FlowRx>>>;
 
 /// One reusable session to a remote node's `kin.forward`.
 pub struct Link {
+    token: Option<Arc<[u8]>>,
     ep: Endpoint,
     addr: Address,
     conn: Mutex<Option<Connection>>,
@@ -219,6 +220,7 @@ impl std::fmt::Debug for Link {
 impl Link {
     pub fn new(ep: Endpoint, addr: Address) -> Link {
         Link {
+            token: None,
             ep,
             addr,
             conn: Mutex::new(None),
@@ -304,6 +306,7 @@ impl Link {
 /// One [`Link`] per remote node.
 #[derive(Debug)]
 pub struct Links {
+    token: Option<Arc<[u8]>>,
     ep: Endpoint,
     map: Mutex<HashMap<Address, Arc<Link>>>,
 }
@@ -311,6 +314,7 @@ pub struct Links {
 impl Links {
     pub fn new(ep: Endpoint) -> Links {
         Links {
+            token: None,
             ep,
             map: Mutex::default(),
         }
@@ -319,7 +323,11 @@ impl Links {
     pub fn get(&self, addr: Address) -> Arc<Link> {
         lock(&self.map)
             .entry(addr)
-            .or_insert_with(|| Arc::new(Link::new(self.ep.clone(), addr)))
+            .or_insert_with(|| {
+                let mut link = Link::new(self.ep.clone(), addr);
+                link.token = self.token.clone();
+                Arc::new(link)
+            })
             .clone()
     }
 }
@@ -352,18 +360,31 @@ pub fn open_remote(
     host: &str,
     port: u16,
 ) -> std::result::Result<(Stream, Connection), OpenError> {
-    let req = Request {
-        kind,
-        host: host.to_string(),
-        port,
-    }
-    .encode()
-    .map_err(|e| {
-        OpenError::Io(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            format!("{e:?}"),
-        ))
-    })?;
+    let req = if let Some(token) = &link.token {
+        let mut buf = b"KINP\x02".to_vec();
+        buf.push(match kind {
+            Kind::Tcp => 0,
+            Kind::Udp => 1,
+        });
+        buf.push(host.len() as u8);
+        buf.extend_from_slice(host.as_bytes());
+        buf.extend_from_slice(&(token.len() as u16).to_le_bytes());
+        buf.extend_from_slice(token);
+        buf
+    } else {
+        Request {
+            kind,
+            host: host.to_string(),
+            port,
+        }
+        .encode()
+        .map_err(|e| {
+            OpenError::Io(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("{e:?}"),
+            ))
+        })?
+    };
     let (mut s, c) = link.open_stream().map_err(OpenError::Link)?;
     s.write_all(&req).map_err(OpenError::Io)?;
     let _ = s.set_read_timeout(Some(STATUS_WAIT));
@@ -571,31 +592,62 @@ pub fn udp_forward_loop(
 
 /// `kin forward [--aliases PATH] (-L spec | -U spec)...`
 pub fn forward(o: &Opts, args: &[&str]) -> Result<()> {
-    let pairs = flag_pairs(args, &["-L", "-U", "--aliases"])?;
+    let pairs = flag_pairs(args, &["-L", "-U", "--aliases", "--token"])?;
+    let token = last_flag(&pairs, "--token")
+        .map(crate::token::token)
+        .transpose()?;
     let aliases = load_aliases(last_flag(&pairs, "--aliases"))?;
+    let parse = |v: &str| -> Result<Spec> {
+        let Some(bytes) = &token else {
+            return Spec::parse(v, &aliases);
+        };
+        use kin_net::wire::capability::{Link, MAX_LINKS, decode};
+        let mut slots = [Link::EMPTY; MAX_LINKS];
+        let link = decode(bytes, &mut slots)
+            .map_err(|_| "invalid grant")?
+            .last()
+            .ok_or("empty grant")?;
+        let name = link
+            .resource
+            .strip_prefix(b"forward:")
+            .ok_or("expected a forward grant")?;
+        let (bind, local) = v.rsplit_once(':').unwrap_or(("127.0.0.1", v));
+        Ok(Spec {
+            bind: bind.to_string(),
+            lport: local.parse().map_err(|_| "expected [bind:]local_port")?,
+            node: Address(*link.audience),
+            host: String::from_utf8(name.to_vec()).map_err(|_| "invalid name")?,
+            port: 0,
+        })
+    };
     let mut tcp = Vec::new();
     let mut udp = Vec::new();
     for (f, v) in &pairs {
         match *f {
-            "-L" => tcp.push(Spec::parse(v, &aliases)?),
-            "-U" => udp.push(Spec::parse(v, &aliases)?),
+            "-L" => tcp.push(parse(v)?),
+            "-U" => udp.push(parse(v)?),
             _ => {}
         }
     }
     if tcp.is_empty() && udp.is_empty() {
         return Err("forward needs at least one -L or -U".into());
     }
-    let links = Links::new(crate::client(o)?);
+    let mut links = Links::new(crate::client(o)?);
+    links.token = token.map(Arc::from);
     let bind_err = |s: &Spec, e: io::Error| format!("bind {}:{}: {e}", s.bind, s.lport);
     for s in tcp {
         let l = TcpListener::bind((s.bind.as_str(), s.lport)).map_err(|e| bind_err(&s, e))?;
         println!(
-            "forwarding tcp {} -> {} {}:{}",
+            "forwarding tcp {} -> {} {}{}",
             l.local_addr()
                 .map_or_else(|_| "?".into(), |a| a.to_string()),
             s.node,
             s.host,
-            s.port
+            if s.port == 0 {
+                String::new()
+            } else {
+                format!(":{}", s.port)
+            }
         );
         let link = links.get(s.node);
         thread::spawn(move || tcp_accept_loop(l, link, s.host, s.port));
@@ -603,12 +655,16 @@ pub fn forward(o: &Opts, args: &[&str]) -> Result<()> {
     for s in udp {
         let sock = UdpSocket::bind((s.bind.as_str(), s.lport)).map_err(|e| bind_err(&s, e))?;
         println!(
-            "forwarding udp {} -> {} {}:{}",
+            "forwarding udp {} -> {} {}{}",
             sock.local_addr()
                 .map_or_else(|_| "?".into(), |a| a.to_string()),
             s.node,
             s.host,
-            s.port
+            if s.port == 0 {
+                String::new()
+            } else {
+                format!(":{}", s.port)
+            }
         );
         let link = links.get(s.node);
         thread::spawn(move || {
@@ -629,6 +685,7 @@ pub fn forward(o: &Opts, args: &[&str]) -> Result<()> {
 /// What the server enforces.
 #[derive(Debug)]
 pub struct ServeCfg {
+    protected: Option<Protected>,
     /// Keyed by the initiators' X25519 keys (see the module docs).
     pub allow: AllowList,
     /// Where the allow file is (or would be), for hints.
@@ -652,6 +709,7 @@ impl ServeCfg {
     /// `allow` is the parsed allow file (Ed25519 keys); `None` denies everything.
     pub fn new(allow: Option<&AllowList>, allow_path: String) -> ServeCfg {
         ServeCfg {
+            protected: None,
             allow: allow.map(x25519_allow).unwrap_or_default(),
             allow_path,
             udp_idle: UDP_IDLE,
@@ -742,6 +800,151 @@ fn connect_udp(host: &str, port: u16) -> io::Result<UdpSocket> {
     Ok(sock)
 }
 
+#[derive(Debug)]
+struct Protected {
+    issuer: [u8; 32],
+    rules: HashMap<String, (String, u16, u8)>,
+    store: Arc<crate::token::Store>,
+}
+
+impl Protected {
+    fn parse(pairs: &[(&str, &str)]) -> Result<Self> {
+        if last_flag(pairs, "--allow-file").is_some() {
+            return Err("cannot mix tokens and --allow-file".into());
+        }
+        let issuer = crate::token::key(last_flag(pairs, "--issuer").ok_or("missing --issuer")?)?;
+        let dir = last_flag(pairs, "--revocations").ok_or("missing --revocations")?;
+        let mut rules = HashMap::new();
+        for &(_, v) in pairs.iter().filter(|p| p.0 == "--grant") {
+            let (name, target) = v
+                .split_once('=')
+                .ok_or("expected --grant name=protocol@host:port")?;
+            let (proto, target) = target.split_once('@').ok_or("missing protocol")?;
+            let actions = match proto {
+                "tcp" => 16,
+                "udp" => 32,
+                "tcp,udp" => 48,
+                _ => return Err("expected tcp, udp or tcp,udp".into()),
+            };
+            let (host, p) = target.rsplit_once(':').ok_or("missing port")?;
+            let port = p
+                .parse::<u16>()
+                .ok()
+                .filter(|p| *p != 0)
+                .ok_or("invalid port")?;
+            if !kin_net::graph::catalog::valid_name(name)
+                || name.contains('/')
+                || host.is_empty()
+                || rules
+                    .insert(name.to_owned(), (host.to_owned(), port, actions))
+                    .is_some()
+            {
+                return Err("invalid or duplicate rule".into());
+            }
+        }
+        if rules.is_empty() {
+            return Err("missing --grant".into());
+        }
+        Ok(Self {
+            issuer,
+            rules,
+            store: Arc::new(crate::token::Store::new(Path::new(dir))),
+        })
+    }
+
+    fn request(
+        &self,
+        s: &mut impl Read,
+        audience: Address,
+        peer: &[u8; 32],
+    ) -> Option<(Request, Lease)> {
+        let mut header = [0; 7];
+        s.read_exact(&mut header).ok()?;
+        if &header[..5] != b"KINP\x02" {
+            return None;
+        }
+        let (kind, action) = match header[5] {
+            0 => (Kind::Tcp, 16),
+            1 => (Kind::Udp, 32),
+            _ => return None,
+        };
+        let mut name = vec![0; header[6] as usize];
+        s.read_exact(&mut name).ok()?;
+        let name = std::str::from_utf8(&name).ok()?;
+        let (host, port, actions) = self.rules.get(name)?;
+        let resource = format!("forward:{name}");
+        let policy = kin_net::capability::Policy {
+            issuer: &self.issuer,
+            audience: &audience.0,
+            resource: resource.as_bytes(),
+            actions: *actions,
+        };
+        let mut len = [0; 2];
+        s.read_exact(&mut len).ok()?;
+        let mut buf = [0; kin_net::wire::capability::MAX_LEN];
+        let token = buf.get_mut(..usize::from(u16::from_le_bytes(len)))?;
+        s.read_exact(token).ok()?;
+        let mut serials = Vec::new();
+        let expires = policy
+            .authorize(
+                token,
+                peer,
+                policy.resource,
+                action,
+                crate::token::now(),
+                |issuer, serial| {
+                    serials.push((*issuer, *serial));
+                    self.store.current(issuer, serial)
+                },
+            )
+            .ok()?;
+        Some((
+            Request {
+                kind,
+                host: host.clone(),
+                port: *port,
+            },
+            Lease {
+                expires,
+                serials,
+                store: self.store.clone(),
+            },
+        ))
+    }
+}
+
+struct Lease {
+    expires: u64,
+    serials: Vec<([u8; 32], [u8; 16])>,
+    store: Arc<crate::token::Store>,
+}
+
+impl Lease {
+    fn active(&self) -> bool {
+        (self.expires == 0 || crate::token::now().is_some_and(|t| t < self.expires))
+            && self.serials.iter().all(|(i, s)| self.store.current(i, s))
+    }
+
+    // Dropping the sender stops the monitor when the pump exits normally.
+    fn watch(self, tcp: &TcpStream, s: &Stream) -> io::Result<std::sync::mpsc::Sender<()>> {
+        let tcp = tcp.try_clone()?;
+        let stream = s.try_clone()?;
+        let (tx, rx) = std::sync::mpsc::channel();
+        thread::Builder::new().spawn(move || {
+            while let Err(std::sync::mpsc::RecvTimeoutError::Timeout) =
+                rx.recv_timeout(Duration::from_millis(250))
+            {
+                if !self.active() {
+                    let _ = tcp.shutdown(Shutdown::Both);
+                    let _ = stream.shutdown(Shutdown::Both);
+                    break;
+                }
+            }
+        })?;
+        Ok(tx)
+    }
+}
+
 fn handle_stream(
     mut s: Stream,
     c: Connection,
@@ -749,12 +952,26 @@ fn handle_stream(
     cfg: &ServeCfg,
     flows: ServerFlows,
 ) {
-    let Some((req, leftover)) = read_request(&mut s) else {
-        return;
+    let (req, leftover, lease) = if let Some(policy) = &cfg.protected {
+        let _ = s.set_read_timeout(Some(REQUEST_WAIT));
+        let Some((req, lease)) =
+            key.and_then(|(peer, _)| policy.request(&mut s, c.info()?.address, &peer))
+        else {
+            status_only(&s, Status::Denied);
+            return;
+        };
+        (req, Vec::new(), Some(lease))
+    } else {
+        let Some((req, leftover)) = read_request(&mut s) else {
+            return;
+        };
+        (req, leftover, None)
     };
     let _ = s.set_read_timeout(None);
     let what = format!("{}:{}", req.host, req.port);
-    if !key.is_some_and(|(k, q)| cfg.allow.allows(&k, q.as_ref(), &req.host, req.port)) {
+    if lease.is_none()
+        && !key.is_some_and(|(k, q)| cfg.allow.allows(&k, q.as_ref(), &req.host, req.port))
+    {
         let who = key.map_or_else(|| "?".into(), |(k, _)| kin_apps::to_hex(&k));
         if cfg.allow.is_empty() {
             log(format!(
@@ -780,6 +997,13 @@ fn handle_stream(
                     return;
                 }
             };
+            if lease.as_ref().is_some_and(|l| !l.active()) {
+                status_only(&s, Status::Denied);
+                return;
+            }
+            let Ok(_monitor) = lease.map(|l| l.watch(&tcp, &s)).transpose() else {
+                return;
+            };
             if (&s).write_all(&[Status::Ok as u8]).is_err() || (&tcp).write_all(&leftover).is_err()
             {
                 return;
@@ -795,6 +1019,10 @@ fn handle_stream(
                     return;
                 }
             };
+            if lease.as_ref().is_some_and(|l| !l.active()) {
+                status_only(&s, Status::Denied);
+                return;
+            }
             let id = s.id();
             let flow = Arc::new(UdpFlow {
                 sock,
@@ -806,7 +1034,7 @@ fn handle_stream(
                 lock(&flows).remove(&id);
                 return;
             }
-            serve_udp_flow(s, c, id, flow, flows, cfg.udp_idle);
+            serve_udp_flow(s, c, id, flow, flows, cfg.udp_idle, lease);
         }
     }
 }
@@ -819,6 +1047,7 @@ fn serve_udp_flow(
     flow: Arc<UdpFlow>,
     flows: ServerFlows,
     idle: Duration,
+    lease: Option<Lease>,
 ) {
     let f2 = flow.clone();
     let rx = thread::spawn(move || {
@@ -847,7 +1076,7 @@ fn serve_udp_flow(
     // The control stream: ends when the client closes it or the flow idles out.
     let _ = s.set_read_timeout(Some(Duration::from_millis(250)));
     let mut b = [0u8; 64];
-    while !flow.dead.load(Ordering::Relaxed) {
+    while !flow.dead.load(Ordering::Relaxed) && lease.as_ref().is_none_or(Lease::active) {
         match s.read(&mut b) {
             Ok(0) => break,
             Ok(_) => {}
@@ -876,15 +1105,36 @@ pub fn serve_loop(ep: &Endpoint, cfg: Arc<ServeCfg>) -> io::Result<()> {
 
 /// `kin serve-forward [--allow-file PATH]`
 pub fn serve(o: &Opts, args: &[&str]) -> Result<()> {
-    let pairs = flag_pairs(args, &["--allow-file"])?;
-    let path = match last_flag(&pairs, "--allow-file") {
-        Some(p) => PathBuf::from(p),
-        None => config_dir()
-            .ok_or("no config dir: set HOME or --allow-file")?
-            .join("forward_allow"),
+    let pairs = flag_pairs(
+        args,
+        &["--allow-file", "--issuer", "--grant", "--revocations"],
+    )?;
+    let cfg = if pairs.iter().any(|p| p.0 != "--allow-file") {
+        let mut cfg = ServeCfg::new(None, String::new());
+        cfg.protected = Some(Protected::parse(&pairs)?);
+        cfg
+    } else {
+        let path = match last_flag(&pairs, "--allow-file") {
+            Some(p) => PathBuf::from(p),
+            None => config_dir()
+                .ok_or("no config dir: set HOME or --allow-file")?
+                .join("forward_allow"),
+        };
+        let allow = load_allow(&path)?;
+        match &allow {
+            None => log(format!(
+                "no allow file at {}: every request will be denied. Add lines `<initiator public key (kin id show)> [host:port ...]` (default: localhost:*)",
+                path.display()
+            )),
+            Some(a) if a.is_empty() => log(format!(
+                "{} lists no keys: every request will be denied",
+                path.display()
+            )),
+            Some(a) => println!("{} initiator key(s) allowed ({})", a.len(), path.display()),
+        }
+        ServeCfg::new(allow.as_ref(), path.display().to_string())
     };
-    let allow = load_allow(&path)?;
-    let cfg = Arc::new(ServeCfg::new(allow.as_ref(), path.display().to_string()));
+    let cfg = Arc::new(cfg);
     let cores = thread::available_parallelism().map_or(1, |n| n.get());
     let ep = crate::endpoint(
         o,
@@ -900,17 +1150,6 @@ pub fn serve(o: &Opts, args: &[&str]) -> Result<()> {
     );
     crate::print_identity(o, &ep);
     crate::print_interfaces(ep.interfaces());
-    match &allow {
-        None => log(format!(
-            "no allow file at {}: every request will be denied. Add lines `<initiator public key (kin id show)> [host:port ...]` (default: localhost:*)",
-            path.display()
-        )),
-        Some(a) if a.is_empty() => log(format!(
-            "{} lists no keys: every request will be denied",
-            path.display()
-        )),
-        Some(a) => println!("{} initiator key(s) allowed ({})", a.len(), path.display()),
-    }
     serve_loop(&ep, cfg).map_err(crate::io_err)
 }
 
@@ -1016,7 +1255,7 @@ pub(crate) mod testutil {
         Endpoint::bind(cfg).unwrap()
     }
 
-    fn lo(ep: &Endpoint) -> SocketAddr {
+    pub(super) fn lo(ep: &Endpoint) -> SocketAddr {
         SocketAddr::from((Ipv4Addr::LOCALHOST, ep.local_addr().port()))
     }
 
@@ -1068,6 +1307,86 @@ pub(crate) mod testutil {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn protected_forward() {
+        use kin_net::{
+            capability::{Grant, issue, revocations},
+            identity::Identity,
+        };
+        let client = bind(1, Vec::new());
+        let server = bind(2, vec![lo(&client)]);
+        let dest = server.add_destination(SERVICE).unwrap();
+        let addr = dest.address;
+        let root = Identity::from_seed(&[7; 32]);
+        let dir = std::env::temp_dir().join(format!(
+            "kin-grants-{}-{}",
+            std::process::id(),
+            server.local_addr().port()
+        ));
+        let tcp = TcpListener::bind("127.0.0.1:0").unwrap();
+        let rule = format!("camera=tcp,udp@{}", tcp.local_addr().unwrap());
+        let mut cfg = ServeCfg::new(None, String::new());
+        cfg.protected = Some(
+            Protected::parse(&[
+                ("--issuer", &crate::hex(&root.public_key().0)),
+                ("--grant", &rule),
+                ("--revocations", dir.to_str().unwrap()),
+            ])
+            .unwrap(),
+        );
+        server
+            .announce_every(&dest, b"", Duration::from_millis(100))
+            .unwrap();
+        thread::spawn(move || {
+            let _ = serve_loop(&server, Arc::new(cfg));
+        });
+        let mut buf = [0; 1024];
+        let grant = Grant {
+            holder: &client.public_key().0,
+            resource: b"forward:camera",
+            actions: 48,
+            expires: 0,
+            depth: 0,
+            serial: &[1; 16],
+        };
+        let n = issue(&root, &addr.0, grant, None, &mut buf).unwrap();
+        let mut link = Link::new(client, addr);
+        let denied = |link: &Link, name: &str| {
+            assert!(matches!(
+                open_remote(link, Kind::Tcp, name, 80),
+                Err(OpenError::Status(Status::Denied))
+            ))
+        };
+        denied(&link, "localhost");
+        link.token = Some(Arc::from(&buf[..n]));
+        denied(&link, "camera");
+        let install = |generation, serials: &[[u8; 16]]| {
+            crate::token::install(
+                &dir,
+                revocations::sign(&root, generation, serials, &mut [0; 256]).unwrap(),
+            )
+        };
+        install(1, &[]).unwrap();
+        denied(&link, "other");
+        let (_udp, _) = open_remote(&link, Kind::Udp, "camera", 0).unwrap();
+        let (mut s, _) = open_remote(&link, Kind::Tcp, "camera", 0).unwrap();
+        let (mut target, _) = tcp.accept().unwrap();
+        target.set_read_timeout(Some(T)).unwrap();
+        s.set_read_timeout(Some(T)).unwrap();
+        s.write_all(b"ok").unwrap();
+        let mut data = [0; 2];
+        target.read_exact(&mut data).unwrap();
+        assert_eq!(&data, b"ok");
+        target.write_all(b"hi").unwrap();
+        s.read_exact(&mut data).unwrap();
+        assert_eq!(&data, b"hi");
+        install(2, &[[1; 16]]).unwrap();
+        assert!(install(1, &[]).is_err());
+        assert!(install(3, &[]).is_err());
+        assert_eq!(target.read(&mut data).unwrap(), 0);
+        denied(&link, "camera");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
     use super::testutil::*;
     use super::*;
 

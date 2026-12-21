@@ -13,8 +13,8 @@ version 0.1.0. Where the two differ, the code is right and this text has a bug.
 | [routing.md](routing.md) | Identities and addresses, announces, path requests, relays and labels, re-routes, areas |
 | [graph.md](graph.md) | The graph with typed topics, delivery settings, fan-out, services, actions, site time |
 | [graph-vectors.txt](graph-vectors.txt) | Test vectors of the graph's types: canonical forms, type hashes, value encodings |
-| [capabilities.md](capabilities.md) | Proposed offline permissions, delegation and revocation (#46) |
-| [capability-vectors.txt](capability-vectors.txt) | Signed examples for the capability proposal |
+| [capabilities.md](capabilities.md) | Offline permissions, delegation and revocation (#46) |
+| [capability-vectors.txt](capability-vectors.txt) | Signed examples for capability tokens |
 | [names.md](names.md) | Global names: labels, grants, zone logs, the root list, resolving, numbers, emergency, DNS on the TUN |
 | [vectors.txt](vectors.txt) | Test vectors made by the implementation, checked by a test |
 | [check.py](check.py) | A second, independent implementation of parts of the spec in plain Python, run against the vectors |

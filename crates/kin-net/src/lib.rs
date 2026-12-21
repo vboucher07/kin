@@ -57,6 +57,7 @@ pub mod wire;
 
 pub mod announce;
 pub mod area;
+pub mod capability;
 pub mod chain;
 #[cfg(feature = "dht")]
 pub mod dht;

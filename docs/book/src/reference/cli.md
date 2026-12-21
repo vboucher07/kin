@@ -91,3 +91,62 @@ kin [GLOBAL OPTIONS] <COMMAND> [ARGS...]
 | `kin bag record NODE/PATTERN... --out FILE [--duration SECS] [--limit N]` / `bag play FILE [--speed X] [--loop] [--restamp] [--delay SECS] [--node NODE]` / `bag info FILE` | Record topics' values with their stamps, play them back as a graph node, or summarize a recording. |
 | `kin dump <FILE.pcap> [--udp-port P] [--label-len N] [--hex] [--max N]` | Decode clear-text Kin headers, announces, handshakes, and labels from a pcap capture. |
 | `kin bench [--conns N] [--size MiB] [--threads N] [--client-threads N] [--relay]` | In-process loopback throughput benchmark. |
+
+## Offline grants
+
+A protected listener maps a name to a fixed destination. It accepts only signed
+grants for that name, transport, listener and authenticated client. Legacy
+requests (including SOCKS) are denied. Use a separate configuration for the
+allow-file mode. Token mode authenticates the holder via its session static
+key and does not enforce the optional PQ pins from an allow file.
+
+Use existing identity files or create each with `kin --identity FILE id new`.
+From `kin --identity FILE id show`, take the server's `kin.forward` address as
+`$AUDIENCE` and the issuer and client's public keys as `$ISSUER` and `$CLIENT`.
+The examples assume separate machines. Transfer only the resulting grant and
+list files to their respective recipients. Use a new output filename each time.
+
+On the issuer, give the client one hour of TCP access and no delegation rights.
+
+```sh
+until_time=$(($(date +%s) + 3600))
+kin --identity issuer token issue "$AUDIENCE" "$CLIENT" forward:camera tcp "$until_time" 0 --out camera.cap
+kin --identity issuer token revocations 1 --out initial.list
+```
+
+On the server, keep the list directory private to the administrator. Provision
+a signed list even when no serials have been revoked.
+
+```sh
+kin token install lists initial.list
+kin --no-daemon --identity server serve-forward --issuer "$ISSUER" --revocations lists --grant camera=tcp@127.0.0.1:8080
+```
+
+On the client, inspect the grant and listen on local TCP port 8096. The grant
+provides the destination address and rule name. For UDP use `-U` with a UDP
+grant. Repeat `--grant` for other names. Protocols are `tcp`, `udp` or `tcp,udp`.
+
+```sh
+kin token inspect camera.cap
+kin --no-daemon --identity client forward --token camera.cap -L 8096
+```
+
+To delegate, start with depth 1 or greater. The current holder runs
+`kin --identity client token narrow camera.cap "$NEXT" forward:camera tcp "$until_time" 0 --out child.cap`
+on a parent with remaining depth. Set `$NEXT` to the next holder's public key.
+Each link decreases the depth, keeps or reduces scope and cannot extend expiry.
+Expiry is exclusive Unix seconds. Zero means no expiry. Only chains with all
+expiries zero work without trusted time. Inspection checks signatures and
+delegation, leaving trust, time, holder and list checks to the listener.
+
+Install a list for every signer, including intermediate delegates. To revoke,
+use the serial printed by the issuer or shown by inspection. Sign the complete
+list with `kin --identity issuer token revocations 2 --out next.list "$SERIAL"`
+and transfer it to the server for `kin token install lists next.list`. Increase
+the generation and retain all revoked serials on subsequent updates. Missing
+lists deny access. The server checks active flows about every 250 ms. Offline
+servers learn of revocations only after installation, so prefer short expiries.
+
+For device provisioning, `kin --identity home token clock SEQUENCE --out time.bin`
+exports a signed time announce. Use increasing sequence numbers and account for
+delivery delay and clock error before relying on the sample.
