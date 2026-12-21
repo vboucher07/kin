@@ -120,6 +120,11 @@ to the wire format) is a new minor version; see [CONTRIBUTING.md](CONTRIBUTING.m
 - `TunDevice::open_offload`, `TunDevice::offload` and `run_tun_bridge`.
 
 ### Changed
+- **Breaking:** `kin tun` datagrams no longer carry the inner IPv6 header's addresses and payload
+  length: both ends know them, and the receiver rebuilds the header (`docs/spec/transport.md` §5.1).
+  That saves 34 bytes per packet, the largest tunnel MTU rises to 1377 (was 1343), and it is now
+  the default (was 1280). Peers running an older `kin tun` can't exchange packets with this one
+  (#175).
 - **Breaking:** `kin tun` datagrams start with a 4-byte sequence number (`docs/spec/transport.md` §5.1),
   and the receiving side delivers packets to the TUN device in order, holding early ones for at most
   1.25 × the reordering it has seen plus 1 ms (at most 50 ms). Peers running an older `kin tun` can't

@@ -96,7 +96,7 @@ because the wireguard-go binary reports an older upstream version.
 
 | Overlay | Package | Tunnel settings |
 |---|---|---|
-| Kin TUN | `cargo build --release -p kin-cli` | IPv6, MTU 1280, default offload settings, DNS disabled |
+| Kin TUN | `cargo build --release -p kin-cli` | IPv6, MTU 1377, default offload settings, DNS disabled |
 | Kernel WireGuard | `wireguard-tools=1.0.20210914-3` | IPv4, MTU 1420, ChaCha20-Poly1305 |
 | wireguard-go | `wireguard-go=0.0.20231211-1+b9` (reports `v0.0.20230223`) | IPv4, MTU 1420, ChaCha20-Poly1305, GSO and GRO enabled |
 | Nebula | `nebula=1.9.3+dfsg-6+b2` | IPv4, default MTU 1300, [`cipher: aes` (AES-256-GCM)](https://nebula.defined.net/docs/config/cipher/) |

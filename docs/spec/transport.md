@@ -100,11 +100,18 @@ either credit closes the session with FLOW_CONTROL_ERROR. Credit only grows; a s
 
 ### 5.1 Tunnel datagrams (`kin.ip`)
 
-`kin tun` carries one IPv6 packet per DATAGRAM on a session to the peer's `kin.ip` destination:
+`kin tun` carries one IPv6 packet per DATAGRAM on a session to the peer's `kin.ip` destination, without
+the parts of its header both ends know:
 
 ```
-[sequence u32 BE][IPv6 packet]
+[sequence u32 BE][IPv6 header bytes 0..4][next header][hop limit][IPv6 payload]
 ```
+
+Bytes 0..4 of the IPv6 header hold the version (6), the traffic class and the flow label. The receiver
+rebuilds the 40-byte header: the payload length is what follows the hop limit, the source is the peer's
+`kin.ip` address and the destination its own (`fd00::/8`, from the two destinations' addresses). A datagram
+shorter than 10 bytes, or whose version isn't 6, is dropped. A sender only sends packets from its own
+`kin.ip` address to the peer's, so a peer can't send packets claiming another's address.
 
 The sequence counts the datagrams the session has sent, from 0, wrapping at 2^32. The receiver uses it to
 deliver packets to its TUN device in order: TCP inside the tunnel reads reordering as loss. A packet that

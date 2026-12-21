@@ -1,7 +1,7 @@
 //! `kin tun`: IPv6 over Kin TUN interface on Linux.
 //!
 //! ```text
-//! rtr tun [--dev kin0] [--mtu 1280] [--idle 120] [--no-setup] [--no-dns] [--dns-port 53]
+//! rtr tun [--dev kin0] [--mtu 1377] [--idle 120] [--no-setup] [--no-dns] [--dns-port 53]
 //! rtr tun addr [ADDRESS]
 //! ```
 //!
@@ -13,8 +13,8 @@ use std::time::Duration;
 
 use kin_net::identity::{Address, NameHash};
 use kin_std::tun::{
-    DEFAULT_IDLE, DEFAULT_MTU, MAX_MTU, SERVICE_IP, TunConfig, TunDevice, ipv6_for_address,
-    run_tun_bridge,
+    DEFAULT_IDLE, DEFAULT_MTU, MAX_MTU, MIN_MTU, SERVICE_IP, TunConfig, TunDevice,
+    ipv6_for_address, run_tun_bridge,
 };
 
 use crate::{
@@ -67,11 +67,11 @@ pub(crate) fn run(o: &Opts, args: &[&str]) -> Result<()> {
                 i += 2;
             }
             "--mtu" if i + 1 < args.len() => {
-                mtu = args[i + 1].parse().map_err(|_| {
-                    format!("bad --mtu {:?} ({DEFAULT_MTU}..={MAX_MTU})", args[i + 1])
-                })?;
-                if !(DEFAULT_MTU..=MAX_MTU).contains(&mtu) {
-                    return Err(format!("--mtu must be between {DEFAULT_MTU} and {MAX_MTU}"));
+                mtu = args[i + 1]
+                    .parse()
+                    .map_err(|_| format!("bad --mtu {:?} ({MIN_MTU}..={MAX_MTU})", args[i + 1]))?;
+                if !(MIN_MTU..=MAX_MTU).contains(&mtu) {
+                    return Err(format!("--mtu must be between {MIN_MTU} and {MAX_MTU}"));
                 }
                 i += 2;
             }

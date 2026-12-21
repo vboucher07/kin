@@ -28,18 +28,27 @@ use crate::tun_offload;
 /// Kin destination name for IPv6-over-Kin peers.
 pub const SERVICE_IP: &str = "kin.ip";
 
-/// Minimum RFC 8200 IPv6 MTU (and default TUN MTU). Leaves 67 bytes of headroom in Kin's
-/// 1 350-byte default payload for piggybacked ACKs and control frames.
-pub const DEFAULT_MTU: u16 = 1280;
+/// Minimum RFC 8200 IPv6 MTU: the smallest TUN MTU.
+pub const MIN_MTU: u16 = 1280;
 
 /// Largest IPv6 packet that fits in one default Kin datagram (`1350 - 3` bytes for the
-/// `DATAGRAM_LEN` frame header, `- 4` for the sequence number).
-pub const MAX_MTU: u16 = 1343;
+/// `DATAGRAM_LEN` frame header, `- 10` for the tunnel header, `+ 40` for the IPv6 header it
+/// replaces), and the default TUN MTU.
+pub const MAX_MTU: u16 = 1377;
 
-/// Each tunnel datagram is `[sequence u32 BE][IPv6 packet]`. The sequence counts the
-/// datagrams a session has sent, from 0, so the receiver can put them back in order
-/// ([`Reorder`]).
+/// Default TUN MTU.
+pub const DEFAULT_MTU: u16 = MAX_MTU;
+
+/// Each tunnel datagram is `[sequence u32 BE][IPv6 header bytes 0..4][next header][hop
+/// limit][IPv6 payload]`. The sequence counts the datagrams a session has sent, from 0, so
+/// the receiver can put them back in order ([`Reorder`]). The rest of the IPv6 header isn't
+/// sent: the source and destination are the two ends' addresses, and the payload length is
+/// what's left of the datagram.
 const SEQ_LEN: usize = 4;
+/// [`SEQ_LEN`] and the 6 bytes kept of the IPv6 header.
+const TUN_HDR_LEN: usize = SEQ_LEN + 6;
+/// IPv6 header length.
+const IPV6_HDR_LEN: usize = 40;
 
 /// Shortest hold for a packet that arrived ahead of a missing one.
 const HOLD_MIN: Duration = Duration::from_millis(1);
@@ -435,24 +444,13 @@ impl Write for TunDevice {
 const OFFLOAD_FRAME: usize = 65_536 + tun_offload::VNET_HDR_LEN;
 
 /// IPv6 packets stored back to back in one reused buffer.
-/// With headroom, each packet has that many spare bytes in front of it, so a sequence number
-/// can be written there without copying the packet ([`Self::frame`]).
 #[derive(Debug, Default)]
 pub(crate) struct PacketBuf {
     data: Vec<u8>,
     spans: Vec<(usize, usize)>,
-    head: usize,
 }
 
 impl PacketBuf {
-    /// An empty buffer that leaves `head` bytes in front of each packet.
-    fn with_headroom(head: usize) -> Self {
-        PacketBuf {
-            head,
-            ..PacketBuf::default()
-        }
-    }
-
     pub(crate) fn clear(&mut self) {
         self.data.clear();
         self.spans.clear();
@@ -468,7 +466,6 @@ impl PacketBuf {
 
     /// Appends `parts` as one packet and returns it for editing.
     pub(crate) fn push_parts(&mut self, parts: &[&[u8]]) -> &mut [u8] {
-        self.data.resize(self.data.len() + self.head, 0);
         let start = self.data.len();
         for p in parts {
             self.data.extend_from_slice(p);
@@ -482,19 +479,25 @@ impl PacketBuf {
         &self.data[a..b]
     }
 
-    /// Writes sequence numbers `first..` in front of the packets `idx` (needs [`SEQ_LEN`] of
-    /// headroom) and returns them as tunnel datagrams.
+    /// Turns the IPv6 packets `idx` (each at least [`IPV6_HDR_LEN`] long) into tunnel
+    /// datagrams with sequence numbers `first..`, in place: the tunnel header goes over the end
+    /// of the IPv6 header it replaces.
     fn frame(&mut self, idx: &[usize], first: u32) -> Vec<&[u8]> {
-        assert_eq!(self.head, SEQ_LEN);
+        const AT: usize = IPV6_HDR_LEN - TUN_HDR_LEN;
         for (k, &i) in idx.iter().enumerate() {
             let a = self.spans[i].0;
             let seq = first.wrapping_add(k as u32);
-            self.data[a - SEQ_LEN..a].copy_from_slice(&seq.to_be_bytes());
+            let h: [u8; 8] = self.data[a..a + 8].try_into().unwrap();
+            let t = &mut self.data[a + AT..a + IPV6_HDR_LEN];
+            t[..SEQ_LEN].copy_from_slice(&seq.to_be_bytes());
+            t[SEQ_LEN..SEQ_LEN + 4].copy_from_slice(&h[..4]);
+            t[SEQ_LEN + 4] = h[6];
+            t[SEQ_LEN + 5] = h[7];
         }
         idx.iter()
             .map(|&i| {
                 let (a, b) = self.spans[i];
-                &self.data[a - SEQ_LEN..b]
+                &self.data[a + AT..b]
             })
             .collect()
     }
@@ -594,7 +597,7 @@ impl PacketWrite for TunDevice {
 #[derive(Debug, Clone, Copy)]
 pub struct TunConfig {
     /// Maximum IPv6 packet length forwarded in one datagram (clamped to
-    /// `DEFAULT_MTU..=MAX_MTU`).
+    /// `MIN_MTU..=MAX_MTU`).
     pub mtu: u16,
     /// Close peer sessions with no traffic for this long.
     pub idle: Duration,
@@ -709,7 +712,7 @@ fn bridge<R: PacketRead, W: PacketWrite>(
     cfg: TunConfig,
     stop: Arc<AtomicBool>,
 ) -> io::Result<()> {
-    let mtu = usize::from(cfg.mtu.clamp(DEFAULT_MTU, MAX_MTU));
+    let mtu = usize::from(cfg.mtu.clamp(MIN_MTU, MAX_MTU));
     let dest = ep.add_destination(SERVICE_IP)?;
     let self_ip = ipv6_for_address(&dest.address);
     let _announcer = ep.announce_every(&dest, b"", cfg.reannounce);
@@ -811,7 +814,7 @@ fn bridge<R: PacketRead, W: PacketWrite>(
 
     // Outbound TUN reader loop: each read gives one or more packets (a split 64 KB packet with
     // offload); consecutive packets to the same peer go to its session in one batch.
-    let mut pkts = PacketBuf::with_headroom(SEQ_LEN);
+    let mut pkts = PacketBuf::default();
     let read_res = loop {
         if stop.load(Ordering::Relaxed) {
             break Ok(());
@@ -1030,7 +1033,7 @@ fn install_active<W: PacketWrite>(
         queued
     };
 
-    let mut framed = PacketBuf::with_headroom(SEQ_LEN);
+    let mut framed = PacketBuf::default();
     for p in &queued {
         framed.push(p);
     }
@@ -1055,15 +1058,11 @@ fn install_active<W: PacketWrite>(
                     let now = Instant::now();
                     let mut any = false;
                     for d in batch.drain(..) {
-                        // Source spoofing check: each packet must claim the authenticated
-                        // peer's IPv6 address and target our own IPv6 address.
-                        let Some(seq) = d.first_chunk::<SEQ_LEN>().map(|s| u32::from_be_bytes(*s))
-                        else {
+                        // The source and destination aren't sent: they are the authenticated
+                        // peer's address and ours, so a peer can't claim another's.
+                        let Some((seq, d)) = expand(d, peer_ip, self_ip) else {
                             continue;
                         };
-                        if parse_ipv6_addrs(&d[SEQ_LEN..]) != Some((peer_ip, self_ip)) {
-                            continue;
-                        }
                         any = true;
                         reorder.push(now, seq, d, &mut ready);
                     }
@@ -1094,6 +1093,26 @@ fn install_active<W: PacketWrite>(
         }
         remove_if_same(&state, peer_ip, conn.id());
     });
+}
+
+/// A tunnel datagram ([`TUN_HDR_LEN`]) as `[sequence][IPv6 packet]` from `src` to `dst`,
+/// reusing its buffer; `None` if it's too short or not IPv6.
+fn expand(mut d: Vec<u8>, src: Ipv6Addr, dst: Ipv6Addr) -> Option<(u32, Vec<u8>)> {
+    let t: [u8; TUN_HDR_LEN] = *d.first_chunk()?;
+    if t[SEQ_LEN] >> 4 != 6 {
+        return None;
+    }
+    let payload = d.len() - TUN_HDR_LEN;
+    let mut h = [0u8; SEQ_LEN + IPV6_HDR_LEN];
+    h[..SEQ_LEN].copy_from_slice(&t[..SEQ_LEN]);
+    h[SEQ_LEN..SEQ_LEN + 4].copy_from_slice(&t[SEQ_LEN..SEQ_LEN + 4]);
+    h[SEQ_LEN + 4..SEQ_LEN + 6].copy_from_slice(&u16::try_from(payload).ok()?.to_be_bytes());
+    h[SEQ_LEN + 6] = t[SEQ_LEN + 4];
+    h[SEQ_LEN + 7] = t[SEQ_LEN + 5];
+    h[SEQ_LEN + 8..SEQ_LEN + 24].copy_from_slice(&src.octets());
+    h[SEQ_LEN + 24..].copy_from_slice(&dst.octets());
+    d.splice(..TUN_HDR_LEN, h);
+    Some((u32::from_be_bytes(t[..SEQ_LEN].try_into().unwrap()), d))
 }
 
 /// Puts one session's tunnel datagrams back in sequence order. Under per-packet jitter TCP
@@ -1316,17 +1335,37 @@ mod tests {
     }
 
     #[test]
-    fn packet_buf_frames_with_sequence_numbers() {
-        let mut b = PacketBuf::with_headroom(SEQ_LEN);
-        b.push(b"abc");
-        b.push_parts(&[b"de", b"f"]);
-        b.push(b"g");
-        assert_eq!(b.get(1), b"def");
-        let f = b.frame(&[0, 2], 7);
-        assert_eq!(
-            f,
-            [&[0, 0, 0, 7, b'a', b'b', b'c'][..], &[0, 0, 0, 8, b'g'][..]]
+    fn packet_buf_frames_and_expand_restores() {
+        let (a, z) = (
+            Ipv6Addr::new(0xfd00, 0, 0, 0, 0, 0, 0, 1),
+            Ipv6Addr::new(0xfd00, 0, 0, 0, 0, 0, 0, 2),
         );
+        let mut p0 = make_ipv6_pkt(a, z, b"abc");
+        p0[1] = 0x2a; // traffic class and flow label survive
+        p0[3] = 0x77;
+        let p2 = make_ipv6_pkt(a, z, b"");
+        let mut b = PacketBuf::default();
+        b.push(&p0);
+        b.push_parts(&[&p2[..20], &p2[20..]]);
+        b.push(&p2);
+        assert_eq!(b.get(1), &p2[..]);
+        let f: Vec<Vec<u8>> = b
+            .frame(&[0, 2], 7)
+            .into_iter()
+            .map(<[u8]>::to_vec)
+            .collect();
+        assert_eq!(f[0].len(), TUN_HDR_LEN + 3);
+        assert_eq!(f[0][..SEQ_LEN], [0, 0, 0, 7]);
+        assert_eq!(f[1][..SEQ_LEN], [0, 0, 0, 8]);
+        let (seq, d) = expand(f[0].clone(), a, z).unwrap();
+        assert_eq!((seq, &d[SEQ_LEN..]), (7, &p0[..]));
+        let (seq, d) = expand(f[1].clone(), a, z).unwrap();
+        assert_eq!((seq, &d[SEQ_LEN..]), (8, &p2[..]));
+        // Too short, or not IPv6.
+        assert!(expand(f[1][..TUN_HDR_LEN - 1].to_vec(), a, z).is_none());
+        let mut v4 = f[0].clone();
+        v4[SEQ_LEN] = 0x45;
+        assert!(expand(v4, a, z).is_none());
     }
     use crate::endpoint::EndpointConfig;
     use kin_net::identity::Identity;
