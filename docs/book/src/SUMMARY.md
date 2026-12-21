@@ -7,6 +7,7 @@
 - [Two PCs on a LAN](getting-started/two-pcs.md)
 - [A home network](getting-started/home-network.md)
 - [Microcontrollers and LoRa](getting-started/microcontrollers.md)
+- [Bootloader and updater ports](bootloader-porting.md)
 - [Through web proxies and firewalls](getting-started/websocket.md)
 - [The graph from the command line](getting-started/graph-cli.md)
 - [Connecting ROS 2 to Kin](getting-started/ros2.md)
