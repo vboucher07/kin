@@ -480,3 +480,42 @@ fn service_action_any() {
         assert!(f.len() + 8 == n);
     }
 }
+
+/// Any 0–17 bytes as a `kin.Time` reply (§11): no panic; accepted only at exactly 16 bytes.
+#[kani::proof]
+#[kani::unwind(19)]
+fn time_reply_any() {
+    let buf: [u8; 17] = kani::any();
+    let n: usize = kani::any();
+    kani::assume(n <= buf.len());
+    if crate::graph::time::parse_reply(&buf[..n]).is_some() {
+        assert!(n == 16);
+    }
+}
+
+/// The offset estimate from any two samples, and its error at any later time: no panic or
+/// overflow, whatever the clocks say; the kept sample is the one with the lower round trip.
+#[kani::proof]
+#[kani::unwind(4)]
+fn time_estimate_any() {
+    use crate::graph::time::{Sample, estimate};
+    let s: [Sample; 2] = [
+        Sample {
+            sent_ns: kani::any(),
+            source_ns: kani::any(),
+            source_error_ns: kani::any(),
+            received_ns: kani::any(),
+        },
+        Sample {
+            sent_ns: kani::any(),
+            source_ns: kani::any(),
+            source_error_ns: kani::any(),
+            received_ns: kani::any(),
+        },
+    ];
+    let e = estimate(&s).unwrap();
+    let best = s[0].rtt_ns().min(s[1].rtt_ns());
+    assert!(e.error_ns >= best / 2);
+    let _ = e.error_after(kani::any());
+    let _ = e.site_time(kani::any());
+}

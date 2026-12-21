@@ -90,3 +90,12 @@ fn generated_matches_schema_encoder() {
     assert!(arm::JointState::decode(&bytes[..n - 1]).is_err());
     assert_eq!(arm::JointState::default().flags, [false; 40]);
 }
+
+/// The site time types' hashes in `kin_net::graph::time` are those of its schema text.
+#[test]
+fn site_time_type_hashes() {
+    use kin_net::graph::time;
+    let s = Schema::parse(time::SCHEMA).unwrap();
+    assert_eq!(s.type_hash("kin.TimeRequest"), Some(time::REQUEST_TYPE));
+    assert_eq!(s.type_hash("kin.Time"), Some(time::REPLY_TYPE));
+}

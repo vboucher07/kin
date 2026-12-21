@@ -22,7 +22,7 @@
 //!
 //! ```text
 //! graph <ADDRESS> [role=arm]   a kin.graph destination of the site, and the part it plays
-//! time <ADDRESS>               the site's kin.time service
+//! time <ADDRESS>               the site's time source (a kin.graph address serving kin/time)
 //! types <HASH>                 the site's type bundle (kin types bundle)
 //! ```
 //! Node keys are the Ed25519 public keys of `kin id show` (64 hex digits) or 52 base32

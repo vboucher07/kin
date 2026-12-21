@@ -424,6 +424,11 @@ check("service.request", varint(300) + varint(2) + b"tk" + b"abc")
 check("service.reply_failed", bytes([4]) + b"stalled")
 check("service.goal_reply", bytes([0, 1]) + (0x0102030405060708).to_bytes(8, "little"))
 
+# Site time (graph.md §11): kin.Time, ns i64 LE then error_ns u64 LE, and the type hashes
+check("time.reply", (1766000000123456789).to_bytes(8, "little") + (2500).to_bytes(8, "little"))
+check("time.request_type", blake2s(b"kin/type/1", b"type kin.TimeRequest\n  sent_ns: i64\n")[:16])
+check("time.reply_type", blake2s(b"kin/type/1", b"type kin.Time\n  ns: i64\n  error_ns: u64\n")[:16])
+
 
 # ---- Sealed values (graph.md §8.2) --------------------------------------------------------------
 

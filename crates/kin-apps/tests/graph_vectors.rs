@@ -9,7 +9,7 @@ use kin_crypto::ed25519::SigningKey;
 use kin_net::graph::catalog::{
     self, Catalog, CatalogWriter, Delivery, Reliability, Service, Topic,
 };
-use kin_net::graph::{control, sealed, service};
+use kin_net::graph::{control, sealed, service, time};
 
 const FILE: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -138,6 +138,13 @@ fn generate() -> Vec<(String, String)> {
     let mut goal = vec![service::status::OK];
     goal.extend_from_slice(&service::goal_reply(true, 0x0102_0304_0506_0708));
     v.push(("service.goal_reply".into(), hex(&goal)));
+    // Site time (§11).
+    v.push((
+        "time.reply".into(),
+        hex(&time::reply(1_766_000_000_123_456_789, 2_500)),
+    ));
+    v.push(("time.request_type".into(), hex(&time::REQUEST_TYPE)));
+    v.push(("time.reply_type".into(), hex(&time::REPLY_TYPE)));
 
     // A sealed value (§8.2) of the joint topic, unsigned and signed, with fixed keys.
     let node = [0x11u8; 16];
