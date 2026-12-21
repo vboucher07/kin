@@ -22,6 +22,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::{Capabilities, MAX_BATCH, MAX_GSO_BYTES, MAX_GSO_SEGMENTS, RecvBuffers, Transmit};
 
+pub(crate) mod shm;
+
 // --- Kernel ABI (64-bit Linux and 32-bit little-endian musl 1.2+) ---------------------------
 
 #[repr(C)]

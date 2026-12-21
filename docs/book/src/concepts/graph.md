@@ -160,6 +160,42 @@ The repeater never has the topic's keys. Its subscribers subscribe at the repeat
 only keys. The repeater keeps the topic's history, still sealed, so a new subscriber can catch up while the
 board sleeps. Only sealed topics are repeated.
 
+## On one machine
+
+When a subscriber runs on the same machine as the graph node, its values skip the session. The node sends
+them over a Unix socket, and values over 16 KiB go in shared memory that the subscriber maps read-only and
+reads in place: a camera frame is never copied, whatever its size. Nothing changes in the API; `GraphClient`
+asks the node for the socket when it connects, and `is_local()` says whether it got one. Linux only for now;
+on other systems, and with `KIN_GRAPH_LOCAL=0`, every subscriber uses its session.
+
+To publish without a copy, borrow a buffer from the topic, fill it, and publish it:
+
+```rust
+let mut frame = camera.loan(1920 * 1080 * 3)?; // shared memory when local subscribers need it
+capture_into(&mut frame);
+camera.publish_loan(frame)?;
+```
+
+A received value's `data` is then a view of that memory, released when the value (and every clone of it) is
+dropped. The topic keeps at most 32 buffers: a subscriber holding all of them misses "latest only" values
+until it lets one go, and is dropped from an "every value" topic.
+
+A value in a session can be up to 4 MiB (the transport's default message window); values up to 32 MiB are
+allowed, and larger ones go only on the local path. A subscriber in a session is refused with reason 6
+("too large") rather than missing them silently.
+
+Measured with the `graph_frames` example (30 values a second for 10 s, two processes on one machine):
+
+| Value | Path | Received | Latency, median | CPU per value, both processes |
+|---|---|---|---|---|
+| 4 MB | session over loopback | 213 of 300 | 35.7 ms | 10.7 ms |
+| 4 MB | local | 300 of 300 | 63 µs | 0.15 ms |
+| 6.2 MB (1080p, RGB) | local | 300 of 300 | 60 µs | 0.15 ms |
+| 24.9 MB (4K, RGB) | local | 300 of 300 | 62 µs | 0.15 ms |
+
+In a session, "latest only" drops a value when the next one is ready before it has been delivered, which is
+why 87 of the 4 MB values never arrived.
+
 ## A robot as a site
 
 A robot is usually several graph nodes: a main computer, boards for the joints, a camera. A
@@ -188,6 +224,6 @@ boundary is the main computer. Announces from the joint boards then stay inside 
 
 ## Not implemented yet
 
-Capability tokens on subscriptions (#46), shared memory on one machine (#133), services and actions
+Capability tokens on subscriptions (#46), the local path on systems other than Linux, services and actions
 (#134), site time (#135; until then a value's time is the publisher's clock, in nanoseconds since 1970), and
 the `kin graph` and `kin topic` tools (#136).

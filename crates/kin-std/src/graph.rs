@@ -23,9 +23,12 @@ use kin_crypto::ed25519::SigningKey;
 use kin_net::graph::catalog::{self, Catalog, Delivery, Entry, Reliability};
 use kin_net::graph::codec::{self, Message as TypedMessage};
 use kin_net::graph::control::{self, Control, ValueHead, mode, reason};
+
+mod local;
 use kin_net::graph::sealed;
 use kin_net::identity::Address;
 use kin_net::rng::Rng;
+pub use local::{Data, INLINE as LOCAL_INLINE};
 
 use crate::endpoint::{
     Connection, Destination, Endpoint, GroupReceiver, Message, MessageOpts, Stream,
@@ -43,8 +46,15 @@ pub const MAX_SUBSCRIBERS: usize = 64;
 /// Values of an "every value" topic a subscriber may have queued and not yet taken by the
 /// transport; past it the subscriber is dropped with [`reason::BEHIND`] (§7.2).
 pub const MAX_BEHIND: usize = 1024;
-/// Largest value, in bytes (a value is one message).
-pub const MAX_VALUE: usize = 1 << 20;
+/// Largest value, in bytes.
+pub const MAX_VALUE: usize = 32 << 20;
+/// Largest value a session carries (a value is one message, which the transport limits to the
+/// peer's stream window: 4 MiB by default, less the value's head and seal). Larger values go
+/// only on the local path (§9); a subscriber in a session is refused with
+/// [`reason::TOO_LARGE`].
+pub const MAX_SESSION_VALUE: usize = MAX_SESSION_MESSAGE - 1024;
+/// The largest message (a value with its head and seal) the node sends in a session.
+const MAX_SESSION_MESSAGE: usize = 4 << 20;
 /// How often [`GraphClient::recv`] looks at the control stream while waiting for values.
 const CONTROL_CHECK: Duration = Duration::from_millis(20);
 
@@ -127,6 +137,8 @@ enum OwnedControl {
         id: u64,
         reason: u64,
     },
+    LocalGet,
+    Local(Option<(Vec<u8>, [u8; 32])>),
     Other,
 }
 
@@ -171,6 +183,10 @@ impl From<Control<'_>> for OwnedControl {
                 key: *key,
             },
             Control::Unsubscribe { topic_id } => OwnedControl::Unsubscribe(topic_id),
+            Control::LocalGet => OwnedControl::LocalGet,
+            Control::Local { path, ticket } => {
+                OwnedControl::Local(path.zip(ticket).map(|(p, t)| (p.to_vec(), *t)))
+            }
             Control::Refused { id, reason } => OwnedControl::Refused { id, reason },
             Control::Other { .. } => OwnedControl::Other,
         }
@@ -202,6 +218,120 @@ struct Shared {
     signer: SigningKey,
     /// For group values.
     ep: Endpoint,
+    /// The local path (§9), on systems that have it.
+    local: Option<LocalNode>,
+}
+
+/// A node's local path: its socket, the tickets it gave out and the sessions bound to it.
+#[derive(Debug)]
+struct LocalNode {
+    path: std::path::PathBuf,
+    listener: Arc<crate::sys::shm::Seq>,
+    tickets: Mutex<HashMap<[u8; 32], u64>>,
+    clients: Mutex<HashMap<u64, Arc<local::Client>>>,
+}
+
+impl Drop for Shared {
+    fn drop(&mut self) {
+        if let Some(l) = &self.local {
+            l.listener.shutdown();
+            for c in crate::endpoint::lock(&l.clients).values() {
+                c.sock.shutdown();
+            }
+            let _ = std::fs::remove_file(&l.path);
+        }
+    }
+}
+
+/// Accepts local clients until the node is dropped (which shuts the listener down).
+fn local_accept(listener: Arc<crate::sys::shm::Seq>, weak: std::sync::Weak<Shared>) {
+    while let Ok(sock) = listener.accept() {
+        let weak = weak.clone();
+        std::thread::spawn(move || local_client(sock, &weak));
+    }
+}
+
+/// One local client: checks it, binds it to its session, then takes its releases.
+fn local_client(sock: crate::sys::shm::Seq, weak: &std::sync::Weak<Shared>) {
+    if sock.peer_uid().ok() != Some(crate::sys::shm::uid()) {
+        return;
+    }
+    let mut m = [0u8; local::MAX_MSG];
+    let Ok((n, _)) = sock.recv(&mut m, true) else {
+        return;
+    };
+    let session = {
+        let Some(shared) = weak.upgrade() else {
+            return;
+        };
+        let Some(l) = &shared.local else {
+            return;
+        };
+        let ticket: Option<[u8; 32]> = (n == 33 && m[0] == local::F_TICKET)
+            .then(|| m[1..33].try_into().ok())
+            .flatten();
+        let Some(session) = ticket.and_then(|t| crate::endpoint::lock(&l.tickets).remove(&t))
+        else {
+            return;
+        };
+        // Bound before the client hears OK, so its next SUBSCRIBE finds it.
+        let c = Arc::new(local::Client {
+            sock,
+            has: Mutex::default(),
+            held: Mutex::default(),
+        });
+        crate::endpoint::lock(&l.clients).insert(session, c.clone());
+        if c.sock.send(&[local::F_OK], None, true).is_err() {
+            crate::endpoint::lock(&l.clients).remove(&session);
+            return;
+        }
+        (session, c)
+    };
+    let (session, c) = session;
+    loop {
+        let n = match c.sock.recv(&mut m, true) {
+            Ok((n, _)) if n > 0 => n,
+            _ => break,
+        };
+        let Some(shared) = weak.upgrade() else {
+            return;
+        };
+        if m[0] == local::F_RELEASE {
+            let mut r = codec::Reader::new(&m[1..n]);
+            if let (Ok(topic), Ok(id)) = (r.varint(), r.take(4)) {
+                let id = u32::from_le_bytes(id.try_into().unwrap_or_default());
+                // Only what it holds: a client can't free a buffer others still read.
+                let mut topics = crate::endpoint::lock(&shared.topics);
+                let mut held = crate::endpoint::lock(&c.held);
+                if let Some(h) = held.get_mut(&(topic, id))
+                    && *h > 0
+                {
+                    *h -= 1;
+                    if let Some(st) = topics.get_mut(&topic) {
+                        st.pool.release(id);
+                    }
+                }
+            }
+        }
+    }
+    let Some(shared) = weak.upgrade() else {
+        return;
+    };
+    if let Some(l) = &shared.local {
+        let mut clients = crate::endpoint::lock(&l.clients);
+        if clients.get(&session).is_some_and(|x| Arc::ptr_eq(x, &c)) {
+            clients.remove(&session);
+        }
+    }
+    // Gone: what it still held is free.
+    let mut topics = crate::endpoint::lock(&shared.topics);
+    for ((topic, id), n) in crate::endpoint::lock(&c.held).drain() {
+        if let Some(st) = topics.get_mut(&topic) {
+            for _ in 0..n {
+                st.pool.release(id);
+            }
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -221,6 +351,8 @@ struct TopicState {
     subs: Vec<Sub>,
     /// A topic this node repeats (§8.4): the publisher's values pass through unchanged.
     origin: Option<Origin>,
+    /// Shared memory buffers for local subscribers (§9).
+    pool: local::Pool,
 }
 
 /// The graph node a repeated topic comes from.
@@ -243,6 +375,7 @@ impl TopicState {
             history: VecDeque::new(),
             subs: Vec::new(),
             origin: None,
+            pool: local::Pool::default(),
         }
     }
 
@@ -319,6 +452,8 @@ struct Sub {
     notices: Notices,
     /// Offered the topic's values by broadcast (§8.3).
     bcast: Option<Bcast>,
+    /// Gets the values on the local path (§9).
+    local: Option<Arc<local::Client>>,
 }
 
 /// A subscriber offered a topic's group values.
@@ -396,6 +531,111 @@ impl Sub {
             Err(_) => false, // the session is gone
         }
     }
+
+    /// Sends one value on the local path (§9); `false` if the subscription has to end. With
+    /// no `v` (the pool was full) the value is missed, as when the socket is full: skipped
+    /// for "latest only", fell behind for "every value".
+    fn send_local(
+        &self,
+        topic_id: u64,
+        v: Option<&LocalValue<'_>>,
+        pool: &mut local::Pool,
+        notice: &mut Option<u64>,
+    ) -> bool {
+        let Some(c) = &self.local else {
+            return true;
+        };
+        let latest = self.granted.reliability == Some(Reliability::Latest);
+        let r = match v {
+            None => Err(io::ErrorKind::WouldBlock.into()),
+            Some(v) => {
+                let mut m = Vec::new();
+                match v.payload {
+                    LocalPayload::Inline(b) => {
+                        local::head(&mut m, local::F_INLINE, topic_id, v.seq, v.stamp);
+                        m.extend_from_slice(b);
+                        c.sock.send(&m, None, false)
+                    }
+                    LocalPayload::Buf { id, len } => {
+                        local::head(&mut m, local::F_BUF, topic_id, v.seq, v.stamp);
+                        m.extend_from_slice(&id.to_le_bytes());
+                        m.extend_from_slice(&(len as u32).to_le_bytes());
+                        let mut has = crate::endpoint::lock(&c.has);
+                        let first = !has.contains(&(topic_id, id));
+                        let r = c
+                            .sock
+                            .send(&m, if first { pool.get(id) } else { None }, false);
+                        if r.is_ok() {
+                            has.insert((topic_id, id));
+                            *crate::endpoint::lock(&c.held)
+                                .entry((topic_id, id))
+                                .or_default() += 1;
+                            if let Some(b) = pool.bufs.get_mut(id as usize) {
+                                b.refs += 1;
+                            }
+                        }
+                        r
+                    }
+                }
+            }
+        };
+        match r {
+            Ok(()) => true,
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                if latest {
+                    true
+                } else {
+                    *notice = Some(reason::BEHIND);
+                    false
+                }
+            }
+            Err(_) => false, // the client is gone
+        }
+    }
+}
+
+/// Pool buffer `id` of `topic_id` is a new one: no client has its descriptor yet.
+fn replaced_buf(shared: &Shared, topic_id: u64, id: u32) {
+    if let Some(l) = &shared.local {
+        for c in crate::endpoint::lock(&l.clients).values() {
+            crate::endpoint::lock(&c.has).remove(&(topic_id, id));
+        }
+    }
+}
+
+/// A value for local subscribers (§9).
+struct LocalValue<'a> {
+    seq: u64,
+    stamp: i64,
+    payload: LocalPayload<'a>,
+}
+
+#[derive(Clone, Copy)]
+enum LocalPayload<'a> {
+    /// Up to [`local::INLINE`] bytes, in the socket's message.
+    Inline(&'a [u8]),
+    /// In the topic's pool buffer `id`.
+    Buf { id: u32, len: usize },
+}
+
+/// `value` for local subscribers: inline if small, else copied into a pool buffer (`None` if
+/// the pool is full of held buffers).
+fn local_payload<'a>(
+    shared: &Shared,
+    topic_id: u64,
+    pool: &mut local::Pool,
+    value: &'a [u8],
+) -> Option<LocalPayload<'a>> {
+    if value.len() <= local::INLINE {
+        return Some(LocalPayload::Inline(value));
+    }
+    let (id, mut buf) = pool.take(value.len(), |id| replaced_buf(shared, topic_id, id))?;
+    buf.as_mut_slice()[..value.len()].copy_from_slice(value);
+    pool.put(id, buf);
+    Some(LocalPayload::Buf {
+        id,
+        len: value.len(),
+    })
 }
 
 /// What a node grants a subscriber asking for `request` of a topic offering `offer` (§7.1), or
@@ -493,18 +733,38 @@ impl GraphNode {
         update_topics(&mut topics, &Catalog::parse(&catalog).map_err(bad)?);
         let dest = ep.add_destination(catalog::SERVICE_NAME)?;
         ep.announce_every(&dest, &catalog::app_data(&hash), ANNOUNCE_EVERY)?;
+        // The local path, if this system has it (else every session uses the network).
+        let local = local::enabled()
+            .then(|| {
+                let path = local::socket_path(&dest.address.0).ok()?;
+                let _ = std::fs::remove_file(&path); // left by an earlier run
+                let listener = crate::sys::shm::Seq::listen(&path).ok()?;
+                Some(LocalNode {
+                    path,
+                    listener: Arc::new(listener),
+                    tickets: Mutex::default(),
+                    clients: Mutex::default(),
+                })
+            })
+            .flatten();
+        let shared = Arc::new(Shared {
+            catalog: Mutex::new(catalog),
+            generation: AtomicU64::new(0),
+            topics: Mutex::new(topics),
+            sessions: AtomicU64::new(0),
+            node: dest.address.0,
+            signer: SigningKey::from_seed(&random_key()),
+            ep: ep.clone(),
+            local,
+        });
+        if let Some(l) = &shared.local {
+            let (listener, weak) = (l.listener.clone(), Arc::downgrade(&shared));
+            std::thread::spawn(move || local_accept(listener, weak));
+        }
         Ok(GraphNode {
             ep: ep.clone(),
             dest,
-            shared: Arc::new(Shared {
-                catalog: Mutex::new(catalog),
-                generation: AtomicU64::new(0),
-                topics: Mutex::new(topics),
-                sessions: AtomicU64::new(0),
-                node: dest.address.0,
-                signer: SigningKey::from_seed(&random_key()),
-                ep: ep.clone(),
-            }),
+            shared,
         })
     }
 
@@ -615,7 +875,7 @@ impl GraphNode {
                     return; // the node is gone
                 };
                 match c.as_mut().map(|c| c.recv(POLL)) {
-                    Some(Ok(Some(v))) => forward(&shared, topic_id, v.seq, v.data),
+                    Some(Ok(Some(v))) => forward(&shared, topic_id, v.seq, v.data.into_vec()),
                     Some(Ok(None)) => {}
                     Some(Err(_)) | None => {
                         drop(shared);
@@ -647,9 +907,15 @@ fn serve_control(conn: &Connection, shared: &Shared) -> io::Result<()> {
     let session = shared.sessions.fetch_add(1, Ordering::Relaxed);
     let notices: Notices = Arc::default();
     let r = serve_session(conn, shared, session, &notices);
-    // However it ended, the session's subscriptions end with it.
+    // However it ended, the session's subscriptions end with it, and its local path.
     for st in crate::endpoint::lock(&shared.topics).values_mut() {
         st.subs.retain(|s| s.session != session);
+    }
+    if let Some(l) = &shared.local {
+        crate::endpoint::lock(&l.tickets).retain(|_, s| *s != session);
+        if let Some(c) = crate::endpoint::lock(&l.clients).remove(&session) {
+            c.sock.shutdown();
+        }
     }
     r
 }
@@ -736,6 +1002,18 @@ fn serve_session(
                         b.gave_up = Some(Instant::now());
                     }
                 }
+            }
+            Some(OwnedControl::LocalGet) => {
+                let at = shared.local.as_ref().map(|l| {
+                    let ticket = random_key();
+                    crate::endpoint::lock(&l.tickets).insert(ticket, session);
+                    (l.path.as_os_str().as_encoded_bytes().to_vec(), ticket)
+                });
+                send(
+                    &mut s,
+                    |b| control::local(b, at.as_ref().map(|(p, t)| (p.as_slice(), t))),
+                    at.as_ref().map_or(0, |(p, _)| p.len()) + 64,
+                )?;
             }
             Some(OwnedControl::Unsubscribe(topic_id)) => {
                 if let Some(st) = crate::endpoint::lock(&shared.topics).get_mut(&topic_id) {
@@ -829,6 +1107,7 @@ fn subscribe(
         gap,
         last_sent: None,
         notices: notices.clone(),
+        local: None,
         bcast: bcast_iface
             .filter(|_| st.seal > 0 && latest && mode == mode::VALUES)
             .map(|(iface, max)| Bcast {
@@ -839,6 +1118,17 @@ fn subscribe(
                 gave_up: None,
             }),
     };
+    let mut sub = sub;
+    // The local path for a session bound to one (§9), for topics this node publishes.
+    if mode == mode::VALUES
+        && st.origin.is_none()
+        && let Some(l) = &shared.local
+    {
+        sub.local = crate::endpoint::lock(&l.clients).get(&session).cloned();
+        if sub.local.is_some() {
+            sub.bcast = None;
+        }
+    }
     // History first, oldest first, skipping stale values (lifespan) and those before
     // `from_seq`.
     let want = if mode == mode::KEYS {
@@ -855,6 +1145,18 @@ fn subscribe(
         if from_seq.is_some_and(|f| *seq < f) || stale_before.is_some_and(|t| *stamp < t) {
             continue;
         }
+        if sub.local.is_some() {
+            let v =
+                local_payload(shared, topic_id, &mut st.pool, value).map(|payload| LocalValue {
+                    seq: *seq,
+                    stamp: *stamp,
+                    payload,
+                });
+            if !sub.send_local(topic_id, v.as_ref(), &mut st.pool, &mut notice) {
+                return Err(notice.unwrap_or(reason::BEHIND));
+            }
+            continue;
+        }
         // Sealed history goes out under the current key, so a new subscriber can read it; a
         // repeater passes on what it holds.
         let stream = if st.origin.is_some() {
@@ -865,6 +1167,10 @@ fn subscribe(
             };
             stream
         };
+        if stream.len() > MAX_SESSION_MESSAGE {
+            conn.discard_queued_messages(topic_id);
+            return Err(reason::TOO_LARGE);
+        }
         if !sub.send(topic_id, &stream, &mut notice) {
             conn.discard_queued_messages(topic_id);
             return Err(notice.unwrap_or(reason::BEHIND));
@@ -892,11 +1198,19 @@ fn subscribe(
 
 /// Sends one value's stream (plain or sealed) to the topic's subscribers, by broadcast where
 /// it can (§8.3), dropping those that fell behind.
-fn fan_out(shared: &Shared, st: &mut TopicState, topic_id: u64, stream: &[u8]) {
+fn fan_out(
+    shared: &Shared,
+    st: &mut TopicState,
+    topic_id: u64,
+    stream: Option<&[u8]>,
+    local: Option<LocalValue<'_>>,
+) {
     // Once per interface with a subscriber that hears group values, or may yet (§8.3).
     let mut sent_on: Vec<IfaceId> = Vec::new();
     let now = Instant::now();
-    if st.seal > 0 {
+    if st.seal > 0
+        && let Some(stream) = stream
+    {
         for b in st.subs.iter_mut().filter_map(|s| s.bcast.as_mut()) {
             if b.gave_up
                 .is_some_and(|t| now.duration_since(t) >= BROADCAST_RETRY)
@@ -916,9 +1230,28 @@ fn fan_out(shared: &Shared, st: &mut TopicState, topic_id: u64, stream: &[u8]) {
             }
         }
     }
-    st.subs.retain_mut(|sub| {
+    let TopicState { subs, pool, .. } = st;
+    subs.retain_mut(|sub| {
         if sub.mode == mode::KEYS {
             return true; // keys only
+        }
+        if sub.local.is_some() {
+            if !sub.due(now) {
+                return true;
+            }
+            let mut notice = None;
+            let keep = sub.send_local(topic_id, local.as_ref(), pool, &mut notice);
+            if let Some(why) = notice {
+                crate::endpoint::lock(&sub.notices).push(Notice::Refused(topic_id, why));
+            }
+            return keep;
+        }
+        let Some(stream) = stream else {
+            return true; // (no network subscriber: not built)
+        };
+        if stream.len() > MAX_SESSION_MESSAGE {
+            crate::endpoint::lock(&sub.notices).push(Notice::Refused(topic_id, reason::TOO_LARGE));
+            return false;
         }
         if let Some(b) = sub.bcast.as_mut()
             && sent_on.contains(&b.iface)
@@ -983,13 +1316,86 @@ fn forward(shared: &Shared, topic_id: u64, seq: u64, stream: Vec<u8>) {
         return;
     };
     st.next_seq = seq.saturating_add(1);
-    fan_out(shared, st, topic_id, &stream);
+    fan_out(shared, st, topic_id, Some(&stream), None);
     let keep = usize::try_from(st.offer.history.unwrap_or(0)).unwrap_or(usize::MAX);
     if keep > 0 {
         if st.history.len() == keep {
             st.history.pop_front();
         }
         st.history.push_back((seq, now_stamp(), stream));
+    }
+}
+
+/// What [`Publisher::publish_src`] publishes.
+enum Src<'a> {
+    Bytes(&'a [u8]),
+    /// A loaned pool buffer, given back.
+    Loaned {
+        id: u32,
+        buf: crate::sys::shm::Buf,
+        len: usize,
+    },
+}
+
+#[derive(Clone, Copy)]
+enum LoanedOr<'a> {
+    Bytes(&'a [u8]),
+    Loaned { id: u32, len: usize },
+}
+
+/// A buffer to fill with one value ([`Publisher::loan`]), as bytes. Dropped unpublished, it
+/// goes back to the topic.
+#[derive(Debug)]
+pub struct Loan {
+    publisher: Publisher,
+    len: usize,
+    /// A pool buffer, or (none) `vec`.
+    shm: Option<(u32, crate::sys::shm::Buf)>,
+    vec: Vec<u8>,
+}
+
+impl Loan {
+    fn filled(mut self) -> Loan {
+        if self.shm.is_none() {
+            self.vec = vec![0; self.len];
+        }
+        self
+    }
+
+    /// Whether the buffer is shared memory (local subscribers read it in place).
+    pub fn is_shared(&self) -> bool {
+        self.shm.is_some()
+    }
+}
+
+impl std::ops::Deref for Loan {
+    type Target = [u8];
+    fn deref(&self) -> &[u8] {
+        match &self.shm {
+            Some((_, b)) => &b.as_slice()[..self.len],
+            None => &self.vec,
+        }
+    }
+}
+
+impl std::ops::DerefMut for Loan {
+    fn deref_mut(&mut self) -> &mut [u8] {
+        let len = self.len;
+        match &mut self.shm {
+            Some((_, b)) => &mut b.as_mut_slice()[..len],
+            None => &mut self.vec,
+        }
+    }
+}
+
+impl Drop for Loan {
+    fn drop(&mut self) {
+        if let Some((id, buf)) = self.shm.take()
+            && let Some(st) = crate::endpoint::lock(&self.publisher.shared.topics)
+                .get_mut(&self.publisher.topic_id)
+        {
+            st.pool.put(id, buf);
+        }
     }
 }
 
@@ -1044,10 +1450,77 @@ impl Publisher {
                 "value too large",
             ));
         }
+        self.publish_src(Src::Bytes(value), stamp)
+    }
+
+    /// A buffer of `len` bytes to fill with a value and publish with [`Self::publish_loan`].
+    /// When the topic has subscribers on the local path (§9) and the value is larger than
+    /// [`LOCAL_INLINE`], it is shared memory they read in place: the value is never copied.
+    pub fn loan(&self, len: usize) -> io::Result<Loan> {
+        if len > MAX_VALUE {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "value too large",
+            ));
+        }
         let mut topics = crate::endpoint::lock(&self.shared.topics);
         let st = topics
             .get_mut(&self.topic_id)
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "topic left the catalog"))?;
+        let shm = (len > local::INLINE && st.subs.iter().any(|s| s.local.is_some()))
+            .then(|| {
+                st.pool
+                    .take(len, |id| replaced_buf(&self.shared, self.topic_id, id))
+            })
+            .flatten();
+        Ok(Loan {
+            publisher: self.clone(),
+            len,
+            shm,
+            vec: Vec::new(),
+        }
+        .filled())
+    }
+
+    /// Publishes a loaned buffer, stamped now; returns its sequence number.
+    pub fn publish_loan(&self, loan: Loan) -> io::Result<u64> {
+        self.publish_loan_at(loan, now_stamp())
+    }
+
+    /// Publishes a loaned buffer taken at `stamp` ([`Self::publish_at`]).
+    pub fn publish_loan_at(&self, mut loan: Loan, stamp: i64) -> io::Result<u64> {
+        if loan.publisher.topic_id != self.topic_id {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "a loan of another topic",
+            ));
+        }
+        match loan.shm.take() {
+            Some((id, buf)) => self.publish_src(
+                Src::Loaned {
+                    id,
+                    buf,
+                    len: loan.len,
+                },
+                stamp,
+            ),
+            None => self.publish_src(Src::Bytes(&loan.vec), stamp),
+        }
+    }
+
+    fn publish_src(&self, src: Src<'_>, stamp: i64) -> io::Result<u64> {
+        let mut topics = crate::endpoint::lock(&self.shared.topics);
+        let st = topics
+            .get_mut(&self.topic_id)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "topic left the catalog"))?;
+        // A loaned buffer goes back to the pool first (whatever happens next).
+        let src = match src {
+            Src::Loaned { id, buf, len } => {
+                st.pool.put(id, buf);
+                LoanedOr::Loaned { id, len }
+            }
+            Src::Bytes(b) => LoanedOr::Bytes(b),
+        };
         if st.origin.is_some() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -1063,14 +1536,52 @@ impl Publisher {
             }
             st.epoch_values += 1;
         }
-        let stream = st.stream(topic_id, seq, stamp, value, &self.shared)?;
-        fan_out(&self.shared, st, topic_id, &stream);
+        let any_local = st
+            .subs
+            .iter()
+            .any(|s| s.local.is_some() && s.mode != mode::KEYS);
+        let any_net = st
+            .subs
+            .iter()
+            .any(|s| s.local.is_none() && s.mode != mode::KEYS);
         let keep = usize::try_from(st.offer.history.unwrap_or(0)).unwrap_or(usize::MAX);
-        if keep > 0 {
+        // The value's bytes, where the network path or the history needs them (a loaned
+        // buffer is read only then).
+        let copied;
+        let bytes: Option<&[u8]> = match src {
+            LoanedOr::Bytes(b) => Some(b),
+            LoanedOr::Loaned { id, len } if any_net || keep > 0 => {
+                copied = st
+                    .pool
+                    .get(id)
+                    .map(|b| b.as_slice()[..len].to_vec())
+                    .unwrap_or_default();
+                Some(&copied)
+            }
+            LoanedOr::Loaned { .. } => None,
+        };
+        let stream = match bytes.filter(|_| any_net) {
+            Some(b) => Some(st.stream(topic_id, seq, stamp, b, &self.shared)?),
+            None => None,
+        };
+        let payload = match src {
+            _ if !any_local => None,
+            LoanedOr::Loaned { id, len } => Some(LocalPayload::Buf { id, len }),
+            LoanedOr::Bytes(b) => local_payload(&self.shared, topic_id, &mut st.pool, b),
+        };
+        let lv = payload.map(|payload| LocalValue {
+            seq,
+            stamp,
+            payload,
+        });
+        fan_out(&self.shared, st, topic_id, stream.as_deref(), lv);
+        if keep > 0
+            && let Some(b) = bytes
+        {
             if st.history.len() == keep {
                 st.history.pop_front();
             }
-            st.history.push_back((seq, stamp, value.to_vec()));
+            st.history.push_back((seq, stamp, b.to_vec()));
         }
         Ok(seq)
     }
@@ -1127,8 +1638,9 @@ pub struct Value {
     pub seq: u64,
     /// When the value was taken (nanoseconds of site time, §11).
     pub stamp: i64,
-    /// The encoded value.
-    pub data: Vec<u8>,
+    /// The encoded value: owned, or on the local path (§9) a view of the publisher's shared
+    /// memory.
+    pub data: Data,
 }
 
 impl Value {
@@ -1256,7 +1768,7 @@ impl Inbox {
                     topic_id,
                     seq: s.head.seq,
                     stamp: now_stamp(),
-                    data: data.to_vec(),
+                    data: data.to_vec().into(),
                 }),
                 Err(_) => Opened::Drop,
             };
@@ -1267,7 +1779,7 @@ impl Inbox {
                     topic_id,
                     seq: head.seq,
                     stamp: head.stamp,
-                    data: value.to_vec(),
+                    data: value.to_vec().into(),
                 }),
                 Err(_) => Opened::Drop,
             };
@@ -1298,7 +1810,7 @@ impl Inbox {
                     topic_id,
                     seq: s.head.seq,
                     stamp,
-                    data: out,
+                    data: out.into(),
                 })
             }
             Err(_) => {
@@ -1432,11 +1944,24 @@ pub struct GraphClient {
     ep: Endpoint,
     /// Sessions to the publishers of repeated topics, for their keys (§8.4).
     key_sources: HashMap<[u8; 16], GraphClient>,
+    /// The local path (§9), when the node is on this machine.
+    local: Option<local::Local>,
+    /// `LOCAL_GET` sent, no answer yet.
+    local_asked: bool,
 }
 
 impl GraphClient {
     /// Opens a session to the graph node at `addr` and its control stream.
     pub fn connect(ep: &Endpoint, addr: &Address, timeout: Duration) -> io::Result<GraphClient> {
+        Ok(Self::connect_network(ep, addr, timeout)?.ask_local())
+    }
+
+    /// [`Self::connect`], but values always come in the session, never on the local path.
+    pub fn connect_network(
+        ep: &Endpoint,
+        addr: &Address,
+        timeout: Duration,
+    ) -> io::Result<GraphClient> {
         let conn = ep.connect(addr, timeout)?;
         let control = conn.open_stream_timeout(timeout)?;
         Ok(GraphClient {
@@ -1450,7 +1975,34 @@ impl GraphClient {
             },
             ep: ep.clone(),
             key_sources: HashMap::new(),
+            local: None,
+            local_asked: false,
         })
+    }
+
+    /// Asks the node for its local path (§9), unless this system has none.
+    fn ask_local(mut self) -> GraphClient {
+        if local::enabled() {
+            self.local_asked = send(&mut self.control, control::local_get, 16).is_ok();
+        }
+        self
+    }
+
+    /// Waits (until `deadline`) for the answer to `LOCAL_GET`, so subscriptions made next use
+    /// the local path if there is one.
+    fn settle_local(&mut self, deadline: Instant) -> io::Result<()> {
+        while self.local_asked {
+            match self.next(deadline)? {
+                Some(m) => self.note(m),
+                None => self.local_asked = false, // no answer: the network path
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether values come on the local path (§9).
+    pub fn is_local(&self) -> bool {
+        self.local.is_some()
     }
 
     /// The session.
@@ -1481,6 +2033,11 @@ impl GraphClient {
     /// Keeps what a control message says that isn't the answer being waited for.
     fn note(&mut self, m: OwnedControl) {
         match m {
+            OwnedControl::Local(at) => {
+                self.local_asked = false;
+                self.local =
+                    at.and_then(|(path, ticket)| local::Local::connect(&path, &ticket).ok());
+            }
             OwnedControl::CatalogChanged(h) => self.changes.push(h),
             OwnedControl::Refused { id, reason } if self.inbox.subs.remove(&id).is_some() => {
                 self.inbox.ended.push((id, reason));
@@ -1540,12 +2097,13 @@ impl GraphClient {
         mode: u64,
         timeout: Duration,
     ) -> io::Result<Delivery> {
+        let deadline = Instant::now() + timeout;
+        self.settle_local(deadline)?;
         send(
             &mut self.control,
             |b| control::subscribe(b, topic_id, request, None, from_seq, mode),
             256,
         )?;
-        let deadline = Instant::now() + timeout;
         loop {
             match self.next(deadline)? {
                 Some(OwnedControl::Subscribed {
@@ -1733,6 +2291,10 @@ impl GraphClient {
             }
             self.poll_control()?;
             self.pump_keys();
+            self.drain_local();
+            if let Some(v) = self.inbox.ready.pop_front() {
+                return Ok(Some(v));
+            }
             if !self.inbox.pending.is_empty() {
                 self.inbox.retry(true);
                 if let Some(v) = self.inbox.ready.pop_front() {
@@ -1751,18 +2313,23 @@ impl GraphClient {
             if left.is_zero() {
                 return Ok(None);
             }
-            if self.inbox.has_groups() {
-                // Wait for a message in the session or a group value, whichever comes first.
+            if self.inbox.has_groups() || self.local.is_some() {
+                // Wait for a message in the session, a group value or a local value, whichever
+                // comes first.
                 self.conn.clear_ready();
                 self.ep.clear_ready();
                 while let Ok(m) = self.conn.try_recv_message() {
                     self.inbox.on_message(m);
                 }
+                self.drain_local();
                 if self.inbox.ready.is_empty() {
-                    let mut fds = [
+                    let mut fds = vec![
                         crate::sys::PollFd::new(self.conn.ready_handle()?, true, false),
                         crate::sys::PollFd::new(self.ep.ready_handle()?, true, false),
                     ];
+                    if let Some(l) = &self.local {
+                        fds.push(crate::sys::PollFd::new(l.sock.raw(), true, false));
+                    }
                     crate::sys::poll(&mut fds, left.min(CONTROL_CHECK))?;
                 }
                 continue;
@@ -1777,6 +2344,33 @@ impl GraphClient {
                 }
                 Err(e) if e.kind() == io::ErrorKind::TimedOut => {}
                 Err(e) => return Err(e),
+            }
+        }
+    }
+
+    /// Takes the values that have arrived on the local path.
+    fn drain_local(&mut self) {
+        let Some(l) = &mut self.local else {
+            return;
+        };
+        loop {
+            match l.recv() {
+                Ok(g) => {
+                    if self.inbox.subs.contains_key(&g.topic_id) {
+                        self.inbox.hand_on(Value {
+                            topic_id: g.topic_id,
+                            seq: g.seq,
+                            stamp: g.stamp,
+                            data: g.data,
+                        });
+                    }
+                }
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => return,
+                Err(_) => {
+                    // The node closed it (or broke the protocol): the session goes on alone.
+                    self.local = None;
+                    return;
+                }
             }
         }
     }

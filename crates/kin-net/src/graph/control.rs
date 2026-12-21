@@ -20,6 +20,8 @@ pub const REFUSED: u8 = 6;
 pub const TOPIC_KEY: u8 = 7;
 pub const CATALOG_CHANGED: u8 = 8;
 pub const BROADCAST: u8 = 9;
+pub const LOCAL_GET: u8 = 10;
+pub const LOCAL: u8 = 11;
 
 /// `REFUSED` reasons (§6).
 pub mod reason {
@@ -33,6 +35,8 @@ pub mod reason {
     pub const TOO_MANY: u64 = 4;
     /// The subscriber fell too far behind ("every value" topics) and was unsubscribed.
     pub const BEHIND: u64 = 5;
+    /// A value too large for the session; it goes only on the local path (§9).
+    pub const TOO_LARGE: u64 = 6;
 }
 
 /// What a subscription carries (`SUBSCRIBE` field 5, §8.4).
@@ -96,6 +100,14 @@ pub enum Control<'a> {
     Unsubscribe { topic_id: u64 },
     /// The node refused (or ended) a subscription or request: [`reason`].
     Refused { id: u64, reason: u64 },
+    /// The peer asks for the node's local path (§9).
+    LocalGet,
+    /// The node's local path: its socket and a ticket for this session (both absent if it has
+    /// none).
+    Local {
+        path: Option<&'a [u8]>,
+        ticket: Option<&'a [u8; 32]>,
+    },
     /// A message of another type, not checked here.
     Other { kind: u8, body: &'a [u8] },
 }
@@ -123,6 +135,22 @@ pub fn parse(buf: &[u8]) -> Result<Option<(Control<'_>, usize)>, Error> {
 pub(crate) fn body_of(kind: u8, body: &[u8]) -> Result<Control<'_>, Error> {
     let msg = match kind {
         CATALOG_GET => Control::CatalogGet,
+        LOCAL_GET => Control::LocalGet,
+        LOCAL => {
+            let (mut path, mut ticket) = (None, None);
+            for f in Fields::new(body) {
+                let (k, v) = f?;
+                match k {
+                    1 => path = Some(v),
+                    2 => ticket = Some(key32(v)?),
+                    _ => {}
+                }
+            }
+            if path.is_some() != ticket.is_some() {
+                return Err(Error::Invalid);
+            }
+            Control::Local { path, ticket }
+        }
         CATALOG => Control::Catalog(Catalog::parse(body)?),
         CATALOG_CHANGED => {
             let mut hash = None;
@@ -263,6 +291,22 @@ pub fn write(
 /// `CATALOG_GET`.
 pub fn catalog_get(buf: &mut [u8]) -> Result<usize, Error> {
     write(buf, CATALOG_GET, |_| Ok(()))
+}
+
+/// `LOCAL_GET`.
+pub fn local_get(buf: &mut [u8]) -> Result<usize, Error> {
+    write(buf, LOCAL_GET, |_| Ok(()))
+}
+
+/// `LOCAL`: the node's socket `path` and the session's `ticket`, or neither.
+pub fn local(buf: &mut [u8], at: Option<(&[u8], &[u8; 32])>) -> Result<usize, Error> {
+    write(buf, LOCAL, |w| {
+        if let Some((path, ticket)) = at {
+            put_bytes(w, 1, path)?;
+            put_bytes(w, 2, ticket)?;
+        }
+        Ok(())
+    })
 }
 
 /// `CATALOG` with `catalog`'s bytes.
@@ -508,6 +552,21 @@ mod tests {
         for m in [plain, all] {
             let n = subscribed(&mut buf, &m).unwrap();
             assert_eq!(parse(&buf[..n]), Ok(Some((Control::Subscribed(m), n))));
+        }
+        let n = local_get(&mut buf).unwrap();
+        assert_eq!(parse(&buf[..n]), Ok(Some((Control::LocalGet, n))));
+        for at in [None, Some((&b"/run/kin/x.sock"[..], &[4; 32]))] {
+            let n = local(&mut buf, at).unwrap();
+            assert_eq!(
+                parse(&buf[..n]),
+                Ok(Some((
+                    Control::Local {
+                        path: at.map(|a| a.0),
+                        ticket: at.map(|a| a.1)
+                    },
+                    n
+                )))
+            );
         }
         for hearing in [true, false] {
             let n = broadcast(&mut buf, 3, hearing).unwrap();

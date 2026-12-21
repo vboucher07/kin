@@ -8,6 +8,14 @@ to the wire format) is a new minor version; see [CONTRIBUTING.md](CONTRIBUTING.m
 ## [Unreleased]
 
 ### Added
+- The graph's local path (`docs/spec/graph.md` §9): a subscriber on the same machine as
+  the graph node gets its values over a Unix socket instead of its session, and values over
+  16 KiB in shared memory (sealed `memfd` buffers) that it reads in place. Linux only;
+  `KIN_GRAPH_LOCAL=0` turns it off. `Publisher::loan` and `publish_loan` publish without a
+  copy; `GraphClient::is_local` and `connect_network`. Control messages `LOCAL_GET` (10) and
+  `LOCAL` (11). Values can be up to 32 MiB; one larger than a session carries
+  (`MAX_SESSION_VALUE`, under 4 MiB) goes only on the local path, and a subscriber in a
+  session is refused with the new reason 6 (`TOO_LARGE`). Example `graph_frames`.
 - Graph topics by broadcast (`docs/spec/graph.md` §8.3): on links where every node hears
   every frame (LAN UDP, CAN, raw Ethernet, KISS, RS-485 multidrop), a sealed "latest only"
   topic is sent once per value to the topic's group address, and subscribers that hear it
@@ -87,6 +95,9 @@ to the wire format) is a new minor version; see [CONTRIBUTING.md](CONTRIBUTING.m
 - `TunDevice::open_offload`, `TunDevice::offload` and `run_tun_bridge`.
 
 ### Changed
+- `graph::Value::data` is a `graph::Data` instead of a `Vec<u8>`: owned bytes, or a view
+  of shared memory on the local path. It dereferences to `[u8]` and compares with byte
+  slices, arrays and vectors; `into_vec` gives a `Vec<u8>`.
 - `kin_std::endpoint::Announce` has the announce's app data (`app_data`), and the daemon
   protocol is version 4 to carry it. Clients of version 3 or older still work, without it.
 - The outgoing datagram queue finds the next datagram to send in constant time when none has

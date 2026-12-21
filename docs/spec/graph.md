@@ -256,18 +256,21 @@ fields, except for `CATALOG`, whose body is the catalog itself. A message of an 
 | 3 `SUBSCRIBE` | peer → node | `topic_id` (1), `request` (2, §7), `token` (3, §12), `from_seq` (4, optional), `mode` (5, varint, §8.4: 0 values, the default; 1 repeat; 2 keys only) |
 | 4 `SUBSCRIBED` | node → peer | `topic_id` (1), `granted` (2, §7), `topic_key` (3) and `epoch` (4) if sealed, `signer` (5) if `seal` 2, `type_hash` (6) (§8.2), `group` (7, 8 bytes) if offered by broadcast (§8.3), `origin` (8, 16 bytes) for a repeated topic (§8.4) |
 | 5 `UNSUBSCRIBE` | peer → node | `topic_id` (1) |
-| 6 `REFUSED` | node → peer | `topic_id` or `service_id` (1), `reason` (2, varint: 1 unknown, 2 not allowed, 3 delivery settings not met, 4 too many subscribers, 5 fell behind) |
+| 6 `REFUSED` | node → peer | `topic_id` or `service_id` (1), `reason` (2, varint: 1 unknown, 2 not allowed, 3 delivery settings not met, 4 too many subscribers, 5 fell behind, 6 a value too large for the session, §9.3) |
 | 7 `TOPIC_KEY` | node → peer | `topic_id` (1), `epoch` (2), `key` (3): a new topic key (§8) |
 | 8 `CATALOG_CHANGED` | node → peer | `hash` (1): the new catalog hash; the peer fetches it if it cares |
 | 9 `BROADCAST` | peer → node | `topic_id` (1), `hearing` (2, varint: 1 the peer hears the topic's group, 0 it stopped) (§8.3) |
+| 10 `LOCAL_GET` | peer → node | empty (§9.1) |
+| 11 `LOCAL` | node → peer | `path` (1, bytes) and `ticket` (2, 32 bytes), both or neither (§9.1) |
 
 **Answers.**
-- A node answers every `CATALOG_GET` with `CATALOG`.
+- A node answers every `CATALOG_GET` with `CATALOG`, and every `LOCAL_GET` with `LOCAL`.
 - It sends `CATALOG_CHANGED` on each open control stream when its catalog changes.
 - It answers every `SUBSCRIBE` with `SUBSCRIBED` or `REFUSED`. A second `SUBSCRIBE` to the same topic on the
   same session replaces the first.
 - It sends `REFUSED` unprompted when it ends a subscription: reason 1 when the topic leaves the catalog
-  (or changes type), reason 5 when the subscriber fell behind (§7.2).
+  (or changes type), reason 5 when the subscriber fell behind (§7.2), reason 6 when a value is too large
+  for its session (§9.3).
 
 **Values** travel on unidirectional streams the node opens, one per value. A value stream starts with
 `topic_id:varint ‖ seq:varint ‖ stamp:i64 LE`, followed by the encoded value (§3.3). For values sealed under a
@@ -449,22 +452,61 @@ repeater until the recipient asks for it.
 
 ## 9. The local path
 
-When a publisher and a subscriber are on the same machine, the node offers the session a **local path**,
-which it prefers over any network path. On Linux:
+When a subscriber is on the same machine as the node, its values can skip the session: the node sends them
+over a Unix socket, and large ones in shared memory the subscriber reads in place. This is the **local path**.
+The node prefers it over any network path, including broadcast (§8.3). Linux only for now; elsewhere every
+subscriber uses its session.
 
-- The publisher's node writes the encoded value into a shared memory buffer (`memfd_create`, sealed with
-  `F_SEAL_WRITE` once written) and passes the file descriptor to the subscriber's process over the daemon's
-  Unix socket (`SCM_RIGHTS`).
-- Only the value stream's header and the buffer's handle cross the session. The subscriber maps the buffer
-  read-only and reads the value in place.
-- Buffers return to the publisher's pool when every subscriber has released them.
-- There is no encryption on the local path, as for loopback. The daemon passes buffers only to subscribers
-  whose permissions (§12) allow the topic.
+### 9.1 Finding it
 
-**The API is the same either way.** A publisher borrows a buffer of the type's maximum size, fills it and
-publishes it. A subscriber gets a read-only view. On the local path that is zero-copy. On a network path the
-same buffer is encrypted and sent. An application doesn't choose the path; the node does, as it chooses
-between Ethernet and Wi-Fi.
+- Each node listens on a `SOCK_SEQPACKET` Unix socket at `<dir>/<address>.sock`: `<address>` is the node's
+  `kin.graph` address in hex, `<dir>` is `$XDG_RUNTIME_DIR/kin-graph`, or `<temp>/kin-graph-<uid>` without
+  one. The directory has mode 0700; a node or client refuses one that another user owns or others can enter.
+- A peer asks with `LOCAL_GET` on its control stream (§5). The node answers `LOCAL` with the socket's `path`
+  and a random 32-byte `ticket` for this session, or with an empty body if it has no local path.
+- The peer connects, checks that the socket's owner (`SO_PEERCRED`) is its own user, and sends `TICKET`. The
+  node checks the same of the peer, takes the ticket (it works once), binds the socket to the session and
+  answers `OK`. A ticket is good while its session lasts.
+- From then on the session's subscriptions with `mode` 0 to topics the node publishes itself (not ones it
+  repeats, §8.4) get their values, history included, on the socket, in order. Everything else stays in the
+  session: control messages, keys, `REFUSED`.
+- There is no encryption on the local path, as for loopback: only the node's user can reach the socket.
+  Capability tokens (§12) are checked on `SUBSCRIBE` as for any session.
+
+### 9.2 Messages
+
+Each socket message is one of these:
+
+| Type | Direction | Body |
+|---|---|---|
+| 1 `INLINE` | node → peer | `topic_id` varint, `seq` varint, `stamp` i64 LE, the value (the rest) |
+| 2 `BUF` | node → peer | `topic_id` varint, `seq` varint, `stamp` i64 LE, `buf` u32 LE, `len` u32 LE |
+| 3 `TICKET` | peer → node | `ticket` (32 bytes) |
+| 4 `RELEASE` | peer → node | `topic_id` varint, `buf` u32 LE |
+| 5 `OK` | node → peer | empty |
+
+- **Values up to 16 KiB** go `INLINE`.
+- **Larger values** go in buffer `buf` of the topic's pool: a `memfd` sealed against resizing and against
+  later writable mappings (`F_SEAL_SHRINK`, `F_SEAL_GROW`, `F_SEAL_FUTURE_WRITE`), of which the value is the
+  first `len` bytes. The first time the node sends a peer a buffer, the message carries its descriptor
+  (`SCM_RIGHTS`); the peer maps it read-only and keeps the mapping for that `(topic_id, buf)`. When the node
+  puts a new buffer in a slot, it sends the descriptor again.
+- **Releasing:** a `BUF` value holds its buffer until the peer sends `RELEASE`. The node writes a buffer
+  again only once every peer it was sent to has released it. A topic has at most 32 buffers; while all are
+  held, a new value can't go on the local path: it is skipped for "latest only" subscribers, and an "every
+  value" subscriber is refused with reason 5, as when the socket is full.
+- A node sends without blocking. A full socket is handled the same way: skipped, or reason 5.
+
+### 9.3 Size
+
+A value in a session is one message, and the transport limits a message to the peer's stream window
+(4 MiB by default). Values up to 32 MiB are allowed. One too large for a subscriber's session goes only on
+the local path, and that subscriber is refused with reason 6.
+
+**The API is the same either way.** A publisher borrows a buffer, fills it and publishes it. A subscriber gets
+a read-only view. On the local path a large value is never copied; in a session the same bytes are
+encrypted and sent. An application doesn't choose the path; the node does, as it chooses between Ethernet
+and Wi-Fi.
 
 ## 10. Services and actions
 

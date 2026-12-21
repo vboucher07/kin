@@ -140,7 +140,7 @@ fn sealed_latest_values_go_by_broadcast() {
     }
     let mut subs = Vec::new();
     for e in [&b, &c] {
-        let mut s = GraphClient::connect(e, &node.address(), T).unwrap();
+        let mut s = GraphClient::connect_network(e, &node.address(), T).unwrap();
         s.subscribe(0, &Delivery::default(), T).unwrap();
         s.subscribe(1, &Delivery::default(), T).unwrap();
         subs.push(s);
@@ -200,7 +200,7 @@ fn back_to_the_session_when_broadcasts_stop() {
         thread::spawn(move || serving.run());
     }
     let x = node.publisher(0).unwrap();
-    let mut c = GraphClient::connect(&b, &node.address(), T).unwrap();
+    let mut c = GraphClient::connect_network(&b, &node.address(), T).unwrap();
     c.subscribe(0, &Delivery::default(), T).unwrap();
     // Publish and receive until `x` has `want` subscribers by broadcast and the subscriber has
     // the newest value.
@@ -253,7 +253,7 @@ fn through_a_daemon() {
     app.wait_announce(&node.address(), T).unwrap();
     let mut subs = Vec::new();
     for e in [&app, &c] {
-        let mut s = GraphClient::connect(e, &node.address(), T).unwrap();
+        let mut s = GraphClient::connect_network(e, &node.address(), T).unwrap();
         s.subscribe(0, &Delivery::default(), T).unwrap();
         subs.push(s);
     }

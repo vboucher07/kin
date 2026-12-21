@@ -398,7 +398,7 @@ check(
 )
 
 
-# ---- Catalogs and control messages (graph.md §4, §6, §7.1) --------------------------------------
+# ---- Catalogs and control messages (graph.md §4, §6, §7.1, §9.1) ---------------------------------
 
 
 def field(fid, value):  # §4: id:varint len:varint value
@@ -416,6 +416,8 @@ check("catalog.example.hash", cat_hash)
 check("catalog.example.app_data", b"\x01" + cat_hash)
 body = field(1, cat_hash)
 check("control.catalog_changed", bytes([8]) + varint(len(body)) + body)
+body = field(1, b"/run/kin-graph/a1.sock") + field(2, b"\x5a" * 32)  # §9.1
+check("control.local", bytes([11]) + varint(len(body)) + body)
 
 
 # ---- Sealed values (graph.md §8.2) --------------------------------------------------------------
