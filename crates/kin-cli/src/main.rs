@@ -117,6 +117,7 @@ mod files;
 mod forward;
 mod fw;
 mod fw_lms;
+mod graph;
 mod http;
 mod pairing;
 mod pipe;
@@ -167,6 +168,11 @@ commands:
   link <SOCKET>   (join stdin/stdout to a stream interface's listen= socket: the far end of `iface NAME stream -- ssh HOST kin link SOCKET`)
   dump <FILE.pcap> [--udp-port P] [--label-len N] [--hex] [--max N]   (decode the Kin packets in a capture)
   types check|canonical|bundle|gen|decode <SCHEMA>... | types ros <PATH>...   (graph message types)
+  graph [NODE] [--site FILE|SITE-ID] [--duration SECS]   (graph nodes, topics, services, actions)
+  topic echo|hz|bw NODE/TOPIC [--limit N] [--latest] [--history N] [--hex] | topic pub TOPIC TYPE VALUE [--rate HZ] [--limit N]
+  call NODE/SERVICE REQUEST | action send NODE/ACTION GOAL [--cancel-after SECS]
+  bag record NODE/PATTERN... --out FILE [--duration SECS] [--limit N] | bag play FILE [--speed X] [--loop] [--restamp] | bag info FILE
+    (graph commands take --types SCHEMA, repeatable; values are text like {x: 1.5, name: \"a\"})
   tun [--dev kin0] [--mtu 1280] [--idle 120] [--no-setup] [--no-dns] [--dns-port N] [--no-offload] | tun addr [ADDRESS]   (IPv6 over Kin TUN on Linux)
   serve-web --dir DIR [--allow-file PATH] [--open] [--site RECORD] [--zone ZONEDIR]   (pages built by `web build`, at kin://<node>/)
   fetch <kin://node/path> [--out FILE] [--aliases PATH] [--watch] [--event NAME[=VALUE]]...
@@ -343,14 +349,24 @@ fn parse_args() -> Result<Opts> {
             | "--every"
             | "--max-string"
             | "--max-sequence"
+            | "--rate"
+            | "--history"
+            | "--types"
+            | "--duration"
+            | "--speed"
+            | "--delay"
+            | "--node"
+            | "--cancel-after"
+            | "--limit"
             | "--code" => {
                 let v = val(&a)?;
                 o.args.push(a);
                 o.args.push(v);
             }
-            // A flag without a value, for `pipe`, `tun`, `dump` and `dial`.
+            // A flag without a value, for `pipe`, `tun`, `dump`, `dial` and the graph commands.
             "--reconnect" | "--open" | "--watch" | "--no-setup" | "--hex" | "--no-dns"
-            | "--no-offload" | "--names-only" | "--dns" | "--number" => o.args.push(a),
+            | "--no-offload" | "--names-only" | "--dns" | "--number" | "--latest" | "--loop"
+            | "--restamp" => o.args.push(a),
             "-h" | "--help" => return Err(USAGE.into()),
             "-V" | "--version" => {
                 println!("kin {}", env!("CARGO_PKG_VERSION"));
@@ -513,6 +529,11 @@ fn main() -> ExitCode {
             ["tun", rest @ ..] => tun::run(&o, rest),
             ["dump", rest @ ..] => dump::run(rest),
             ["types", rest @ ..] => types::run(rest),
+            ["graph", rest @ ..] => graph::graph(&o, rest),
+            ["topic", rest @ ..] => graph::topic(&o, rest),
+            ["call", rest @ ..] => graph::call(&o, rest),
+            ["action", rest @ ..] => graph::action(&o, rest),
+            ["bag", rest @ ..] => graph::bag(&o, rest),
             ["link", path] => link(path),
             ["bench", "listen"] => bench::listen(&o),
             ["bench", "send", addr, bytes] => {

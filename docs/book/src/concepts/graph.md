@@ -293,6 +293,6 @@ boundary is the main computer. Announces from the joint boards then stay inside 
 
 ## Not implemented yet
 
-Capability tokens on subscriptions and calls (#46), the local path on systems other than Linux, coarse
-site time for microcontrollers without a clock (from the home node's signed announces, #46), and the
-`kin graph` and `kin topic` tools (#136).
+Capability tokens on subscriptions and calls (#46), the local path on systems other than Linux, and coarse
+site time for microcontrollers without a clock (from the home node's signed announces, #46). The command-line
+tools are in [the graph from the command line](../getting-started/graph-cli.md).
