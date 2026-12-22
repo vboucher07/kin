@@ -374,6 +374,7 @@ fn transport_params_round_trip_ints() {
         hop_recovery: kani::any(),
         early: None,
         early_accepted: false,
+        extensions: &[],
     };
     match which {
         0 => p.max_packet_size = v,
@@ -402,5 +403,63 @@ fn transport_params_round_trip_link_early() {
         hop_recovery: kani::any(),
         early: early.map(|t| (t, &data[..])),
         early_accepted: kani::any(),
+        extensions: &[],
     });
+}
+
+/// A 1-byte link ID and an extension list of one number, any value: it round-trips. (Reading
+/// the list back, `supports`, is in the unit tests: with it, or with two symbolic numbers, this
+/// runs out of memory.)
+#[kani::proof]
+#[kani::unwind(12)]
+fn transport_params_round_trip_extensions() {
+    let link: [u8; 1] = kani::any();
+    let a: u64 = kani::any();
+    kani::assume(a <= crate::wire::varint::MAX);
+    let mut list = [0u8; 8];
+    let n = crate::wire::varint::encode(a, &mut list).unwrap();
+    let p = TransportParams {
+        link_id: &link,
+        max_packet_size: None,
+        initial_max_data: None,
+        initial_max_stream_data: None,
+        max_streams: None,
+        max_streams_uni: None,
+        hop_recovery: false,
+        early: None,
+        early_accepted: false,
+        extensions: &list[..n],
+    };
+    params_round_trip(p);
+}
+
+/// An unknown parameter (any 1-byte-varint ID above the known ones, any value of up to 2
+/// bytes) before or after a link ID is skipped: the parameters decode as without it. This is
+/// what lets a later version add parameters (transport.md §7). Longer IDs take the same path
+/// once the varint is read (`varint::decode_any`).
+#[kani::proof]
+#[kani::unwind(10)]
+fn transport_params_skip_unknown() {
+    let id: u8 = kani::any();
+    kani::assume(u64::from(id) > packet::param::EXTENSIONS && id < 64);
+    let (value, len) = input::<2>();
+    let known = [0x00, 0x01, 0x11]; // link ID 0x11
+    let mut unknown = [0u8; 4];
+    unknown[0] = id;
+    unknown[1] = len as u8;
+    unknown[2..2 + len].copy_from_slice(&value[..len]);
+    let k = 2 + len;
+    let mut buf = [0u8; 7];
+    let first: bool = kani::any();
+    let (a, b): (&[u8], &[u8]) = if first {
+        (&unknown[..k], &known)
+    } else {
+        (&known, &unknown[..k])
+    };
+    buf[..a.len()].copy_from_slice(a);
+    buf[a.len()..a.len() + b.len()].copy_from_slice(b);
+    assert_eq!(
+        TransportParams::decode(&buf[..a.len() + b.len()]),
+        TransportParams::decode(&known)
+    );
 }

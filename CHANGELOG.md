@@ -9,6 +9,11 @@ to the wire format) is a new minor version; see [CONTRIBUTING.md](CONTRIBUTING.m
 
 ### Added
 
+- Transport parameter 9, `extensions` (`docs/spec/transport.md` §7): the list of extensions a node
+  supports. A new frame type, or key update, is sent only to a peer that lists it, so later versions can
+  add them without breaking 1.0 nodes. 1.0.0 defines none and sends an empty list (not written at
+  all). `TransportParams::extensions` and `supports` (#202).
+
 - Store encrypted messages for sleeping devices with the optional daemon mailbox,
   deposit grants, per-sender quotas and acknowledged pickup via `kin mail`.
 

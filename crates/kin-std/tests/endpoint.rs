@@ -769,6 +769,7 @@ fn bench_pq_handshake() {
         hop_recovery: false,
         early: None,
         early_accepted: false,
+        extensions: &[],
     }
     .encode(&mut pbuf)
     .unwrap();

@@ -96,7 +96,8 @@ either credit closes the session with FLOW_CONTROL_ERROR. Credit only grows; a s
   4 stream-limit error, 5 stream-state error, 6 final-size error, 10 protocol violation. The reason is
   informative. A session that hears nothing for the idle timeout (60 s by default) is dropped without CLOSE.
   A side that wants to keep a quiet session alive sends PING.
-- **Key update** isn't defined in version 0: key phase is always 0.
+- **Key update** isn't defined in version 0: key phase is always 0. A later version may define it as an
+  extension (§7).
 
 ### 5.1 Tunnel datagrams (`kin.ip`)
 
@@ -128,3 +129,21 @@ Congestion control (Kin uses BBR-style pacing on PCs), pacing, how frames are pa
 timing and the packet-number length beyond the rule in §1 are each sender's choice, and a receiver must not
 depend on them. A receiver can rely only on: packet numbers grow, a packet's frames are complete, and
 everything else on this page.
+
+## 7. Extensions
+
+A receiver drops a packet that contains a frame type it doesn't know (wire.md §10), and a packet with a key
+phase other than 0. So after 1.0.0, new frame types and key update are added as **extensions**, each with a
+number, and used only with a peer that asked for them:
+
+- A node lists the extensions it supports in transport parameter 9 (`extensions`, handshake.md §5), in its
+  initiation or response. 1.0.0 defines none, so a 1.0.0 node sends none, or only reserved values.
+- A sender uses a frame type or a key phase defined by extension `n` only in a session whose peer listed
+  `n`. A frame type that is not part of 1.0.0 is never sent to a peer that didn't list its extension.
+- A receiver ignores extension numbers it doesn't know.
+- The definition of an extension says what it adds and which frame types or key phases it uses. Each frame
+  type belongs to 1.0.0 or to exactly one extension.
+
+Everything else is extended by the rules in README §1: unknown packet versions, packet types, hop sub-kinds
+and transport parameters are dropped or skipped, and those changes need no extension number.
+

@@ -139,6 +139,7 @@ fn handshake_payload_fits_the_119_byte_example() {
         hop_recovery: false,
         early: None,
         early_accepted: false,
+        extensions: &[],
     };
     assert_eq!(tp.encoded_len(), 7);
 }
@@ -604,6 +605,7 @@ fn transport_params_round_trip() {
             hop_recovery: false,
             early: None,
             early_accepted: false,
+            extensions: &[],
         },
         TransportParams {
             link_id: &[1, 2, 3, 4, 5, 6, 7, 8],
@@ -615,6 +617,7 @@ fn transport_params_round_trip() {
             hop_recovery: true,
             early: None,
             early_accepted: false,
+            extensions: &[],
         },
     ];
     for tp in cases {
@@ -629,6 +632,49 @@ fn transport_params_round_trip() {
             );
         }
     }
+}
+
+#[test]
+fn transport_params_extensions() {
+    // Extensions 1, 300 and 2^62 - 1 (1-, 2- and 8-byte varints), after an unknown parameter.
+    let list = [
+        0x01, 0x41, 0x2c, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    ];
+    let tp = TransportParams {
+        link_id: &[7],
+        max_packet_size: None,
+        initial_max_data: None,
+        initial_max_stream_data: None,
+        max_streams: None,
+        max_streams_uni: None,
+        hop_recovery: false,
+        early: None,
+        early_accepted: false,
+        extensions: &list,
+    };
+    let mut buf = [0u8; 64];
+    buf[..3].copy_from_slice(&[0x3f, 1, 0]);
+    let n = 3 + tp.encode(&mut buf[3..]).unwrap();
+    let got = TransportParams::decode(&buf[..n]).unwrap();
+    assert_eq!(got, tp);
+    assert_eq!(got.extensions().collect::<Vec<_>>(), [1, 300, varint::MAX]);
+    assert!(got.supports(300) && !got.supports(2));
+    // Absent: none supported.
+    let none = TransportParams::decode(&[0x00, 1, 7]).unwrap();
+    assert_eq!(none.extensions().count(), 0);
+    // A list that ends inside a varint: the numbers before it count, the last is ignored.
+    let cut = TransportParams::decode(&[0x00, 1, 7, 0x09, 2, 0x01, 0x41]).unwrap();
+    assert_eq!(cut.extensions().collect::<Vec<_>>(), [1]);
+    // A second list is malformed; so is encoding a list cut short.
+    assert_eq!(
+        TransportParams::decode(&[0x00, 1, 7, 0x09, 1, 1, 0x09, 1, 2]),
+        Err(Error::Malformed)
+    );
+    let bad = TransportParams {
+        extensions: &[0x41],
+        ..tp
+    };
+    assert_eq!(bad.encode(&mut buf), Err(Error::Malformed));
 }
 
 #[test]
@@ -704,6 +750,7 @@ fn transport_params_rules() {
         hop_recovery: false,
         early: None,
         early_accepted: false,
+        extensions: &[],
     };
     assert_eq!(tp.encode(&mut [0u8; 64]), Err(Error::ValueTooLarge));
 }

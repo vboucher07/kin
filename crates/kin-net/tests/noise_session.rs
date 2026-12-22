@@ -28,6 +28,7 @@ fn params(link_id: &[u8], buf: &mut [u8]) -> usize {
         hop_recovery: false,
         early: None,
         early_accepted: false,
+        extensions: &[],
     }
     .encode(buf)
     .unwrap()

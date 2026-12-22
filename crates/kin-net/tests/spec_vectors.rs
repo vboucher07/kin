@@ -31,6 +31,7 @@ fn params(link_id: &[u8]) -> TransportParams<'_> {
         hop_recovery: false,
         early: None,
         early_accepted: false,
+        extensions: &[],
     }
 }
 
