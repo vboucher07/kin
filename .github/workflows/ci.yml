@@ -64,6 +64,21 @@ jobs:
           cargo fmt --all --check
           for d in fuzz tools/xcheck tools/netcmp tools/footprint; do (cd "$d" && cargo fmt --check); done
 
+  debug-net:
+    name: Core tests with std and debug assertions
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      # Keep assertions enabled while accelerating the mesh simulations.
+      - run: cargo test -p kin-net --features std
+        env:
+          CARGO_PROFILE_TEST_OPT_LEVEL: '2'
+          CARGO_PROFILE_TEST_DEBUG_ASSERTIONS: 'true'
+
   rust:
     name: Test, clippy & no_std builds
     needs: changes
@@ -324,7 +339,7 @@ jobs:
   ci-ok:
     name: CI passed
     if: always()
-    needs: [changes, fmt, rust, msrv, docs, firmware, cross, macos, freebsd, windows]
+    needs: [changes, fmt, rust, debug-net, msrv, docs, firmware, cross, macos, freebsd, windows]
     runs-on: ubuntu-latest
     steps:
       # Every job passed or was skipped as not affected; none failed or was cancelled.
