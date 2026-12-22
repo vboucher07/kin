@@ -11,6 +11,9 @@ use kin_std::driver::DriverOptions;
 use kin_std::endpoint::{Endpoint, EndpointConfig};
 use kin_std::graph::{ActionOutcome, CallError, Failure, GraphClient, GraphNode, action_feedback};
 
+#[path = "common/grant.rs"]
+mod grant;
+
 const T: Duration = Duration::from_secs(10);
 const ECHO: u64 = 1;
 const FAIL: u64 = 2;
@@ -215,4 +218,13 @@ fn actions_run_report_and_finish() {
         Err(CallError::BadRequest)
     ));
     assert_eq!(started.load(Ordering::SeqCst), 3);
+}
+
+#[test]
+fn a_grant_is_ignored_until_nodes_check_them() {
+    let (node, _c, cl, _se) = serve(68);
+    node.serve_service(ECHO, |r| Ok(r.iter().rev().copied().collect()))
+        .unwrap();
+    let reply = grant::subscribe_and_call(&cl, &node.address(), FEEDBACK, ECHO, b"abc");
+    assert_eq!(reply, b"cba");
 }

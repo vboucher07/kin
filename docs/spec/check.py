@@ -418,6 +418,11 @@ body = field(1, cat_hash)
 check("control.catalog_changed", bytes([8]) + varint(len(body)) + body)
 body = field(1, b"/run/kin-graph/a1.sock") + field(2, b"\x5a" * 32)  # §9.1
 check("control.local", bytes([11]) + varint(len(body)) + body)
+# A SUBSCRIBE with a grant and default delivery settings, and its refusal (§6, §12)
+body = field(1, varint(300)) + field(2, b"") + field(3, b"tk")
+check("control.subscribe_grant", bytes([3]) + varint(len(body)) + body)
+body = field(1, varint(300)) + field(2, varint(2))  # reason 2: not allowed
+check("control.refused_not_allowed", bytes([6]) + varint(len(body)) + body)
 
 # Service calls and actions (graph.md §10)
 check("service.request", varint(300) + varint(2) + b"tk" + b"abc")

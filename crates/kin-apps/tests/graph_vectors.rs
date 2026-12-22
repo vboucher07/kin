@@ -127,6 +127,12 @@ fn generate() -> Vec<(String, String)> {
     let mut ctl = [0u8; 96];
     let n = control::local(&mut ctl, Some((b"/run/kin-graph/a1.sock", &[0x5a; 32]))).unwrap();
     v.push(("control.local".into(), hex(&ctl[..n])));
+    // A subscription that presents a grant (§12), and the refusal of one the grant doesn't cover.
+    let mut ctl = [0u8; 64];
+    let n = control::subscribe(&mut ctl, 300, &Delivery::default(), Some(b"tk"), None, 0).unwrap();
+    v.push(("control.subscribe_grant".into(), hex(&ctl[..n])));
+    let n = control::refused(&mut ctl, 300, control::reason::NOT_ALLOWED).unwrap();
+    v.push(("control.refused_not_allowed".into(), hex(&ctl[..n])));
 
     // A service call and an action goal (§10).
     let mut req = [0u8; 64];
