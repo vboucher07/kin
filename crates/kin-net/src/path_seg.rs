@@ -222,7 +222,7 @@ impl PathHop {
     }
 
     /// Encodes the hop into [`PATH_HOP_LEN`] bytes.
-    pub fn to_bytes(&self) -> [u8; PATH_HOP_LEN] {
+    pub fn to_bytes(self) -> [u8; PATH_HOP_LEN] {
         let mut b = [0u8; PATH_HOP_LEN];
         let mut o = 0;
         b[o..o + KEY_LEN].copy_from_slice(&self.area_key.0);

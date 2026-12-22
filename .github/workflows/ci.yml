@@ -101,6 +101,13 @@ jobs:
         run: cargo test -p kin-net
       - name: Endpoint-only core clippy
         run: cargo clippy -p kin-net --all-targets -- -D warnings
+      # The libraries as users get them, with the internal modules private (no `unstable`). One
+      # package at a time, so that another package's dependencies don't turn the feature on.
+      - name: Libraries without the unstable feature
+        run: |
+          cargo clippy -p kin-crypto --lib -- -D warnings
+          cargo clippy -p kin-net --lib --features std,dht -- -D warnings
+          cargo clippy -p kin-std --lib -- -D warnings
 
       - name: Embedded no_std builds (Cortex-M0+ & Cortex-M4F)
         run: |
@@ -335,11 +342,34 @@ jobs:
       - name: Workspace clippy
         run: cargo clippy --workspace --exclude kintv --all-targets --locked -- -D warnings
 
+  # Public API: a pull request must not break the Rust API of kin-crypto, kin-net or kin-std unless it
+  # is labelled `breaking` or `experimental` (a change to a part documented as experimental). The
+  # `unstable` feature is left off (cargo-semver-checks skips features with that name), so internal
+  # modules aren't checked. kin-apps and kin-web are internal crates. Adding a label needs a re-run.
+  semver:
+    name: Public API (cargo-semver-checks)
+    needs: changes
+    if: >-
+      github.event_name == 'pull_request' && needs.changes.outputs.code == 'true'
+      && !contains(github.event.pull_request.labels.*.name, 'breaking')
+      && !contains(github.event.pull_request.labels.*.name, 'experimental')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install cargo-semver-checks
+        run: cargo install cargo-semver-checks --locked
+      - name: Compare with the base branch
+        run: cargo semver-checks -p kin-crypto -p kin-net -p kin-std --baseline-rev "origin/${{ github.base_ref }}"
+
   # The single required status check for branch protection: passes only when every job above passed.
   ci-ok:
     name: CI passed
     if: always()
-    needs: [changes, fmt, rust, debug-net, msrv, docs, firmware, cross, macos, freebsd, windows]
+    needs: [changes, fmt, rust, debug-net, msrv, docs, firmware, cross, macos, freebsd, windows, semver]
     runs-on: ubuntu-latest
     steps:
       # Every job passed or was skipped as not affected; none failed or was cancelled.

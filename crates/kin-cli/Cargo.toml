@@ -15,9 +15,9 @@ name = "kin"
 path = "src/main.rs"
 
 [dependencies]
-kin-net = { workspace = true, features = ["std"] }
+kin-net = { workspace = true, features = ["std", "unstable"] }
 kin-crypto = { workspace = true }
-kin-std = { workspace = true }
+kin-std = { workspace = true, features = ["unstable"] }
 kin-apps = { workspace = true }
 kin-web = { workspace = true }
 

@@ -11,11 +11,11 @@
 //! - **Self-certifying addresses ([`identity`]):** Destination addresses are 16-byte hashes of
 //!   the node's public keys and service name (version-2 addresses also commit to the node's
 //!   ML-KEM-768 and ML-DSA keys). Peers connect to *who* a service is, not *where* it sits.
-//! - **Discovery & routing ([`announce`], [`relay`], [`area`], [`dht`], [`path_seg`]):**
+//! - **Discovery & routing ([`node`], [`area`]):**
 //!   Signed announces propagate routes across arbitrary links, relays switch packets by short
 //!   per-hop labels without holding session keys, and boundaries connect areas over a backbone
 //!   DHT.
-//! - **Post-quantum handshake & encryption ([`noise`], [`session`]):** 1-RTT Noise IK with
+//! - **Post-quantum handshake & encryption (inside [`node`]):** 1-RTT Noise IK with
 //!   hybrid X25519 + ML-KEM-768 key exchange and initiator authentication, AES-256-GCM or
 //!   ChaCha20-Poly1305 AEAD, and opt-in 0-RTT early data.
 //! - **Transport ([`stream`]):** Multiplexed reliable streams, deadline-bounded messages,
@@ -30,6 +30,9 @@
 //! - `pq`: enables hybrid X25519 + ML-KEM-768 handshakes and version-2 post-quantum addresses.
 //! - `dht`: enables the Kademlia boundary DHT (requires `alloc`).
 //! - `std`: enables `alloc`, `relay`, and `pq` for host builds.
+//! - `unstable`: makes internal modules public (`announce`, `chain`, `dht`, `noise`, `path_seg`,
+//!   `pqrec`, `relay`, `session`) for Kin's own crates, firmware and tests. They are not covered by
+//!   semver and can change in any release.
 //!
 //! For OS sockets, interfaces, daemon, and high-level `Endpoint` API, see `kin-std`.
 //!
@@ -45,33 +48,53 @@
 #![no_std]
 #![warn(missing_docs)]
 #![forbid(unsafe_code)]
+// Docs of public items may link into the internal modules, which are public with `unstable`.
+#![cfg_attr(not(feature = "unstable"), allow(rustdoc::private_intra_doc_links))]
 
 #[cfg(feature = "alloc")]
 extern crate alloc;
 #[cfg(any(feature = "std", test))]
 extern crate std;
 
+/// Declares a module that is public only with the `unstable` feature. Without it the module is
+/// private to the crate, and its items are outside the semver promise either way.
+macro_rules! unstable_mod {
+    ($(#[$meta:meta])* $name:ident) => {
+        $(#[$meta])*
+        #[cfg(feature = "unstable")]
+        pub mod $name;
+        $(#[$meta])*
+        #[cfg(not(feature = "unstable"))]
+        #[allow(dead_code, unused_imports)]
+        pub(crate) mod $name;
+    };
+}
+
 pub mod rng;
 pub mod time;
 pub mod wire;
 
-pub mod announce;
+unstable_mod!(announce);
 pub mod area;
 pub mod capability;
-pub mod chain;
-#[cfg(feature = "dht")]
-pub mod dht;
+unstable_mod!(chain);
+unstable_mod!(
+    #[cfg(feature = "dht")]
+    dht
+);
 pub mod fw;
 pub mod graph;
 pub mod identity;
 pub mod mailbox;
 pub mod node;
-pub mod noise;
-pub mod path_seg;
-#[cfg(feature = "alloc")]
-pub mod pqrec;
-pub mod relay;
-pub mod session;
+unstable_mod!(noise);
+unstable_mod!(path_seg);
+unstable_mod!(
+    #[cfg(feature = "alloc")]
+    pqrec
+);
+unstable_mod!(relay);
+unstable_mod!(session);
 pub mod stream;
 mod zero_opt;
 

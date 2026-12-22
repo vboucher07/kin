@@ -12,9 +12,14 @@ categories = ["network-programming"]
 
 [dependencies]
 # `std` turns on runtime AVX2 detection for ChaCha20 (feature unification applies it crate-graph-wide).
-kin-crypto = { workspace = true, features = ["std"] }
+kin-crypto = { workspace = true, features = ["std", "unstable"] }
 # `dht`: boundaries run a DHT node.
-kin-net = { workspace = true, features = ["std", "dht"] }
+kin-net = { workspace = true, features = ["std", "dht", "unstable"] }
+
+[features]
+# Makes internal modules public for Kin's own crates, firmware, tests and tools. They are not
+# covered by semver: anything behind this feature can change in any release.
+unstable = []
 
 [lints]
 workspace = true

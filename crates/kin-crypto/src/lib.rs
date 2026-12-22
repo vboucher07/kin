@@ -37,12 +37,28 @@
 //! ```
 #![no_std]
 #![warn(missing_docs)]
+// Docs of public items may link into `util`, which is public with `unstable`.
+#![cfg_attr(not(feature = "unstable"), allow(rustdoc::private_intra_doc_links))]
 
 // The optional `std` feature only enables runtime CPU feature detection (x86_64/aarch64 SIMD/AES).
 #[cfg(any(test, feature = "std"))]
 extern crate std;
 
-pub mod util;
+/// Declares a module that is public only with the `unstable` feature. Without it the module is
+/// private to the crate, and its items are outside the semver promise either way.
+macro_rules! unstable_mod {
+    ($(#[$meta:meta])* $name:ident) => {
+        $(#[$meta])*
+        #[cfg(feature = "unstable")]
+        pub mod $name;
+        $(#[$meta])*
+        #[cfg(not(feature = "unstable"))]
+        #[allow(dead_code, unused_imports)]
+        pub(crate) mod $name;
+    };
+}
+
+unstable_mod!(util);
 
 pub mod blake2s;
 pub mod cpace;
@@ -57,7 +73,7 @@ pub mod chacha20;
 pub mod poly1305;
 
 pub mod ed25519;
-pub mod field25519;
+mod field25519;
 pub mod hash_chain;
 pub mod lms;
 pub mod ml_dsa;

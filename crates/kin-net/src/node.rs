@@ -1796,6 +1796,8 @@ struct Bucket {
     last: Instant,
 }
 
+// Not boxed: the node lives in a zeroed static on boards without an allocator.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug)]
 enum Phase<const W: usize> {
     /// Initiator waiting for the peer's signed ML-KEM-768 key record (cache miss). Encoded

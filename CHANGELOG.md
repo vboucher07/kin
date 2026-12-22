@@ -127,6 +127,10 @@ to the wire format) is a new minor version; see [CONTRIBUTING.md](CONTRIBUTING.m
 - `TunDevice::open_offload`, `TunDevice::offload` and `run_tun_bridge`.
 
 ### Changed
+- **Breaking:** the internal modules `kin_net::{announce, chain, dht, noise, path_seg, pqrec, relay,
+  session}`, `kin_crypto::util` and `kin_std::sys` are public only with the new `unstable` feature, which
+  is not covered by semver. `kin_crypto::field25519` is private. `kin-apps` and `kin-web` are documented
+  as internal crates of `kin-cli`. CI checks the public API with `cargo-semver-checks` (#41, #64).
 - **Breaking:** `kin tun` datagrams no longer carry the inner IPv6 header's addresses and payload
   length: both ends know them, and the receiver rebuilds the header (`docs/spec/transport.md` §5.1).
   That saves 34 bytes per packet, the largest tunnel MTU rises to 1377 (was 1343), and it is now

@@ -12,7 +12,7 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
-kin-net = { path = "../crates/kin-net", features = ["std", "dht"] }
+kin-net = { path = "../crates/kin-net", features = ["std", "dht", "unstable"] }
 kin-std = { path = "../crates/kin-std" }
 kin-apps = { path = "../crates/kin-apps" }
 

@@ -1,5 +1,9 @@
 //! Sans-I/O application protocols for Kin (`kin-apps`).
 //!
+//! **Internal crate.** It is published because `kin-cli` depends on it, and its API changes whenever
+//! the `kin` command needs it to: it is not covered by Kin's versioning rules. To build on Kin, use
+//! [`kin-std`](https://docs.rs/kin-std) and [`kin-net`](https://docs.rs/kin-net).
+//!
 //! Pure protocol codecs and state machines over bytes — no sockets, threads, or clocks
 //! (timestamps are passed in by callers). Built on [`kin_crypto`] (plus the Unicode crates
 //! needed for IDNA/confusable checks in global names).
