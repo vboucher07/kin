@@ -9,6 +9,9 @@ to the wire format) is a new minor version; see [CONTRIBUTING.md](CONTRIBUTING.m
 
 ### Added
 
+- Store encrypted messages for sleeping devices with the optional daemon mailbox,
+  deposit grants, per-sender quotas and acknowledged pickup via `kin mail`.
+
 - Issue, narrow and inspect signed offline grants with `kin token`. Protect named
   TCP and UDP forwards with a trusted issuer and signed revocation snapshots.
   Existing allow-file listeners keep their original protocol.

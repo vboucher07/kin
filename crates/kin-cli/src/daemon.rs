@@ -31,7 +31,12 @@ use kin_std::endpoint::{Endpoint, NodeStatus};
 use crate::{Opts, Result, SERVICES, bind_endpoint, hex, human_rate};
 
 /// `kin daemon`: serves until killed.
-pub(crate) fn run(o: &Opts) -> Result<()> {
+pub(crate) fn run(o: &Opts, args: &[&str]) -> Result<()> {
+    let mailbox = if args.is_empty() {
+        None
+    } else {
+        Some(crate::mailbox::Service::new(args)?)
+    };
     if o.pairable {
         crate::pairing::before_daemon(o)?;
     }
@@ -58,6 +63,9 @@ pub(crate) fn run(o: &Opts) -> Result<()> {
     let relay = ifaces.iter().any(|i| i.relay);
     let own = ep.clone();
     let d = Daemon::start(ep, cfg).map_err(|e| format!("{}: {e}", path.display()))?;
+    if let Some(mailbox) = mailbox {
+        mailbox.start(Endpoint::connect_daemon(&path).map_err(crate::io_err)?)?;
+    }
     println!(
         "{}daemon on {} ({on}, public key {}, relay {})",
         if o.system { "system " } else { "" },

@@ -8,6 +8,7 @@ mod dht;
 mod frame;
 mod fw;
 mod graph;
+mod mailbox;
 mod packet;
 #[cfg(feature = "alloc")]
 mod pqrec;

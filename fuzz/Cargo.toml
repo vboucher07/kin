@@ -98,3 +98,10 @@ path = "fuzz_targets/capability.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "mailbox"
+path = "fuzz_targets/mailbox.rs"
+test = false
+doc = false
+bench = false
