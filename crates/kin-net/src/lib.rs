@@ -78,7 +78,10 @@ unstable_mod!(announce);
 pub mod area;
 pub mod capability;
 unstable_mod!(chain);
-unstable_mod!(#[cfg(feature = "dht")] dht);
+unstable_mod!(
+    #[cfg(feature = "dht")]
+    dht
+);
 pub mod fw;
 pub mod graph;
 pub mod identity;
@@ -86,7 +89,10 @@ pub mod mailbox;
 pub mod node;
 unstable_mod!(noise);
 unstable_mod!(path_seg);
-unstable_mod!(#[cfg(feature = "alloc")] pqrec);
+unstable_mod!(
+    #[cfg(feature = "alloc")]
+    pqrec
+);
 unstable_mod!(relay);
 unstable_mod!(session);
 pub mod stream;
