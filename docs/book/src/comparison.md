@@ -122,9 +122,9 @@ What the tunnel tables show:
 - On the rate-limited LAN profile, Kin TUN reaches 114.6 MB/s against wireguard-go's 114.4. Kin's
   compressed tunnel header raises its default MTU to 1377 (from 1280); WireGuard uses 1420. On the
   longer 40 ms WAN profile, Kin reaches 10.8 MB/s against 11.2 for wireguard-go.
-- With jitter, packets arrive out of order and the TCP inside the tunnel slows down. wireguard-go does best
-  there (29.7 MB/s), then Kin TUN (23.0), which puts packets back in order before the TUN device. Kin's
-  own loss detection still counts some late packets as lost there, which holds it back.
+- With jitter, packets arrive out of order and the TCP inside the tunnel slows down. Kin TUN does best
+  there (34.1 MB/s), then wireguard-go (20.4): Kin puts packets back in order before the TUN device, so
+  the TCP inside sees few of them out of order. The others pass them on as they arrive.
 - On lossy links, throughput is set by the TCP inside the tunnel and is low for all of them. Yggdrasil
   does best because it carries the tunnel over TCP, which recovers losses on the link before the inner TCP
   sees them.
