@@ -129,18 +129,8 @@ fn one_byte_datagram_costs_21_bytes_overhead() {
 #[test]
 fn handshake_payload_fits_the_119_byte_example() {
     // A minimal payload: 1-byte link ID plus max_packet_size. 7 bytes, close to the doc's 6.
-    let tp = TransportParams {
-        link_id: &[7],
-        max_packet_size: Some(1400),
-        initial_max_data: None,
-        initial_max_stream_data: None,
-        max_streams: None,
-        max_streams_uni: None,
-        hop_recovery: false,
-        early: None,
-        early_accepted: false,
-        extensions: &[],
-    };
+    let mut tp = TransportParams::new(&[7]);
+    tp.max_packet_size = Some(1400);
     assert_eq!(tp.encoded_len(), 7);
 }
 
@@ -594,32 +584,16 @@ fn announce_round_trip_and_truncation() {
 #[test]
 fn transport_params_round_trip() {
     let max = varint::MAX;
-    let cases = [
-        TransportParams {
-            link_id: &[1],
-            max_packet_size: None,
-            initial_max_data: None,
-            initial_max_stream_data: None,
-            max_streams: None,
-            max_streams_uni: None,
-            hop_recovery: false,
-            early: None,
-            early_accepted: false,
-            extensions: &[],
-        },
-        TransportParams {
-            link_id: &[1, 2, 3, 4, 5, 6, 7, 8],
-            max_packet_size: Some(1400),
-            initial_max_data: Some(max),
-            initial_max_stream_data: Some(0),
-            max_streams: Some(64),
-            max_streams_uni: Some(1 << 20),
-            hop_recovery: true,
-            early: None,
-            early_accepted: false,
-            extensions: &[],
-        },
-    ];
+    let cases = [TransportParams::new(&[1]), {
+        let mut p = TransportParams::new(&[1, 2, 3, 4, 5, 6, 7, 8]);
+        p.max_packet_size = Some(1400);
+        p.initial_max_data = Some(max);
+        p.initial_max_stream_data = Some(0);
+        p.max_streams = Some(64);
+        p.max_streams_uni = Some(1 << 20);
+        p.hop_recovery = true;
+        p
+    }];
     for tp in cases {
         let mut buf = [0u8; 128];
         let n = tp.encode(&mut buf).unwrap();
@@ -640,18 +614,8 @@ fn transport_params_extensions() {
     let list = [
         0x01, 0x41, 0x2c, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
     ];
-    let tp = TransportParams {
-        link_id: &[7],
-        max_packet_size: None,
-        initial_max_data: None,
-        initial_max_stream_data: None,
-        max_streams: None,
-        max_streams_uni: None,
-        hop_recovery: false,
-        early: None,
-        early_accepted: false,
-        extensions: &list,
-    };
+    let mut tp = TransportParams::new(&[7]);
+    tp.extensions = &list;
     let mut buf = [0u8; 64];
     buf[..3].copy_from_slice(&[0x3f, 1, 0]);
     let n = 3 + tp.encode(&mut buf[3..]).unwrap();
@@ -670,10 +634,8 @@ fn transport_params_extensions() {
         TransportParams::decode(&[0x00, 1, 7, 0x09, 1, 1, 0x09, 1, 2]),
         Err(Error::Malformed)
     );
-    let bad = TransportParams {
-        extensions: &[0x41],
-        ..tp
-    };
+    let mut bad = tp;
+    bad.extensions = &[0x41];
     assert_eq!(bad.encode(&mut buf), Err(Error::Malformed));
 }
 
@@ -740,18 +702,8 @@ fn transport_params_rules() {
         Err(Error::UnexpectedEnd)
     );
     // Encoding a value above the varint range.
-    let tp = TransportParams {
-        link_id: &[1],
-        max_packet_size: Some(varint::MAX + 1),
-        initial_max_data: None,
-        initial_max_stream_data: None,
-        max_streams: None,
-        max_streams_uni: None,
-        hop_recovery: false,
-        early: None,
-        early_accepted: false,
-        extensions: &[],
-    };
+    let mut tp = TransportParams::new(&[1]);
+    tp.max_packet_size = Some(varint::MAX + 1);
     assert_eq!(tp.encode(&mut [0u8; 64]), Err(Error::ValueTooLarge));
 }
 

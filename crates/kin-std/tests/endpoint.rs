@@ -759,17 +759,14 @@ fn bench_pq_handshake() {
     let dest = [0xd5; 16];
     let link = [1, 2, 3, 4];
     let mut pbuf = [0u8; 64];
-    let plen = TransportParams {
-        link_id: &link,
-        max_packet_size: Some(1350),
-        initial_max_data: Some(16 << 20),
-        initial_max_stream_data: Some(4 << 20),
-        max_streams: Some(128),
-        max_streams_uni: Some(128),
-        hop_recovery: false,
-        early: None,
-        early_accepted: false,
-        extensions: &[],
+    let plen = {
+        let mut p = TransportParams::new(&link);
+        p.max_packet_size = Some(1350);
+        p.initial_max_data = Some(16 << 20);
+        p.initial_max_stream_data = Some(4 << 20);
+        p.max_streams = Some(128);
+        p.max_streams_uni = Some(128);
+        p
     }
     .encode(&mut pbuf)
     .unwrap();

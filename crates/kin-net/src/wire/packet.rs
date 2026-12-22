@@ -1495,7 +1495,11 @@ pub mod param {
 /// The doc says "the payload carries each side's chosen link ID and transport parameters"
 /// without a layout; carrying the link ID as parameter 0 is the simplest reading (one
 /// format, no separate fixed field).
+///
+/// The struct is `#[non_exhaustive]` so later parameters can be added without breaking the API:
+/// outside this crate, start from [`TransportParams::new`] and set the fields you need.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct TransportParams<'a> {
     /// The sender's link ID: the peer puts it on every data packet it sends to the sender.
     pub link_id: &'a [u8],
@@ -1523,6 +1527,22 @@ pub struct TransportParams<'a> {
 }
 
 impl<'a> TransportParams<'a> {
+    /// Parameters with this link ID and every other parameter absent (`None`, `false`, empty).
+    pub const fn new(link_id: &'a [u8]) -> Self {
+        Self {
+            link_id,
+            max_packet_size: None,
+            initial_max_data: None,
+            initial_max_stream_data: None,
+            max_streams: None,
+            max_streams_uni: None,
+            hop_recovery: false,
+            early: None,
+            early_accepted: false,
+            extensions: &[],
+        }
+    }
+
     /// Decodes a handshake payload plaintext.
     pub fn decode(plaintext: &'a [u8]) -> Result<Self, Error> {
         let mut r = Reader::new(plaintext);
