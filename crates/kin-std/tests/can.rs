@@ -15,26 +15,14 @@ const T: Duration = Duration::from_secs(20);
 
 fn bind(seed: u8, node: u8, fd: bool, dev: &str) -> Endpoint {
     let mut cfg = EndpointConfig::new([seed; 32]);
-    cfg.interfaces = vec![IfaceConfig {
-        name: "bus".into(),
-        kind: IfaceKind::Can(CanConfig {
-            dev: dev.into(),
-            node,
-            fd,
-            frame_len: if fd { 64 } else { 8 },
-            // Each test on its own prefix, so they can share the device.
-            prefix: if fd { 0x0B2 } else { 0x0B3 },
-        }),
-        rate: Some(if fd { 20_000_000 } else { 4_000_000 }),
-        cost: None,
-        relay: true,
-        relay_share: None,
-        relay_policy: kin_net::node::RelayPolicy::Cap,
-        mtu: None,
-        key_file: None,
-        area: None,
-        arq: false,
-    }];
+    let mut can = CanConfig::new(dev, node);
+    can.fd = fd;
+    can.frame_len = if fd { 64 } else { 8 };
+    // Each test on its own prefix, so they can share the device.
+    can.prefix = if fd { 0x0B2 } else { 0x0B3 };
+    let mut iface = IfaceConfig::new("bus", IfaceKind::Can(can));
+    iface.rate = Some(if fd { 20_000_000 } else { 4_000_000 });
+    cfg.interfaces = vec![iface];
     Endpoint::bind(cfg).unwrap()
 }
 

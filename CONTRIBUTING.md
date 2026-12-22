@@ -83,6 +83,25 @@ against the branch it targets. A pull request that breaks the API on purpose get
 re-run the job, which the label skips) and a line in `CHANGELOG.md`. A pull request that changes only a part
 documented as experimental gets the `experimental` label instead.
 
+### Types that may grow
+
+Adding a variant to an enum, or a public field to a struct, breaks code that matches every variant or
+builds the struct with a literal. So public types that may grow are `#[non_exhaustive]`, and new ones follow
+the same rule:
+
+- **Enums** for errors, events, reasons, states, frame and packet types and parameter sets.
+- **Config and options structs** (`NodeConfig`, `IfaceConfig`, `stream::Config`, `MessageOpts`, …). Each has a
+  constructor or `Default`; code outside the crate starts from it and sets the fields it needs.
+- **Stats, info and status structs** (`NodeStats`, `SessionInfo`, `endpoint::RouteInfo`, …).
+
+These stay exhaustive, so that changing them is a breaking change:
+
+- **What a driver must handle completely**: `node::Transmit`, `node::Dest`, `node::Relayed` and the `Event`
+  of the serial, KISS and CAN decoders. A driver that ignored a new variant would lose packets.
+- **Views of a frozen wire layout** (`wire::packet::*` headers, `TraceHop`) and newtypes such as `Address`.
+
+Experimental modules follow their own rule (they may change in a minor version anyway).
+
 ## Constraints
 
 - **Rust version.** The published crates build with Rust 1.89 (`rust-version` in `Cargo.toml`; CI checks

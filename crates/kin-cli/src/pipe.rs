@@ -737,6 +737,7 @@ fn recv(o: &Opts, reconnect: bool) -> Result<()> {
                 d.on_message(data, last_msg);
             }
             Ok(Message::Dropped { error_code, .. }) => d.on_dropped(error_code),
+            Ok(_) => {}
             Err(e) if e.kind() == io::ErrorKind::TimedOut => {}
             Err(e) if reconnect && c.close_reason().is_some_and(CloseReason::may_reconnect) => {
                 eprintln!("pipe: session ended: {e}; waiting for the sender to reconnect");

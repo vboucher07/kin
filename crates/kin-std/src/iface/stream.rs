@@ -44,6 +44,7 @@ const MAX_CONNS: usize = 256;
 
 /// What a stream interface connects to (see the module docs).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum StreamTarget {
     /// A command and its arguments.
     Exec(Vec<String>),

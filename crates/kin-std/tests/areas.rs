@@ -38,9 +38,10 @@ fn bind(seed: u8, ifaces: Vec<IfaceConfig>, area: AreaSetup) -> Endpoint {
     let mut cfg = EndpointConfig::new([seed; 32]);
     cfg.interfaces = ifaces;
     cfg.area = area;
-    cfg.driver = DriverOptions {
-        threads: 1,
-        ..DriverOptions::default()
+    cfg.driver = {
+        let mut c = DriverOptions::default();
+        c.threads = 1;
+        c
     };
     Endpoint::bind(cfg).unwrap()
 }
@@ -75,10 +76,8 @@ fn world(base: u8) -> World {
     let (sa, sb, s1, s2) = (base, base + 1, base + 2, base + 3);
     // Bind the boundaries with no peers on their area side first, to learn the ports.
     let n1 = bind(s1, vec![udp("lan", vec![], None)], AreaSetup::default());
-    let n2_setup = AreaSetup {
-        global: vec![APP.into()],
-        ..AreaSetup::default()
-    };
+    let mut n2_setup = AreaSetup::default();
+    n2_setup.global = vec![APP.into()];
     let n2 = bind(s2, vec![udp("lan", vec![], None)], n2_setup);
     let bb_bb = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
     let bb_port = bb_bb.local_addr().unwrap();
@@ -89,9 +88,10 @@ fn world(base: u8) -> World {
             udp("home", vec![local(&n1, 0)], named("home")),
             udp("bb", vec![bb_port], Some(IfaceArea::Backbone)),
         ],
-        AreaSetup {
-            cert: Some(cert(0xa1, sa)),
-            ..AreaSetup::default()
+        {
+            let mut c = AreaSetup::default();
+            c.cert = Some(cert(0xa1, sa));
+            c
         },
     );
     let mut bbc = udp("bb", vec![local(&ba, 1)], Some(IfaceArea::Backbone));
@@ -101,9 +101,10 @@ fn world(base: u8) -> World {
     let bb = bind(
         sb,
         vec![udp("friend", vec![local(&n2, 0)], named("friend")), bbc],
-        AreaSetup {
-            cert: Some(cert(0xb1, sb)),
-            ..AreaSetup::default()
+        {
+            let mut c = AreaSetup::default();
+            c.cert = Some(cert(0xb1, sb));
+            c
         },
     );
     n1.add_peer(local(&ba, 0)).unwrap();

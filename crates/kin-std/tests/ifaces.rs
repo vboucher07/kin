@@ -15,44 +15,34 @@ const APP: &str = "test.ifaces";
 const T: Duration = Duration::from_secs(10);
 
 fn udp(name: &str, ip: [u8; 4], peers: Vec<SocketAddr>) -> IfaceConfig {
-    IfaceConfig {
-        name: name.into(),
-        kind: IfaceKind::Udp {
-            bind: SocketAddr::from((ip, 0)),
-            broadcast: Broadcast::Off,
-            peers,
-            peer_names: Vec::new(),
-            keepalive: None,
-            discover: None,
-        },
-        rate: None,
-        cost: None,
-        relay: true,
-        relay_share: None,
-        relay_policy: kin_net::node::RelayPolicy::Cap,
-        mtu: None,
-        key_file: None,
-        area: None,
-        arq: false,
+    {
+        let mut c = IfaceConfig::new(
+            name,
+            IfaceKind::Udp {
+                bind: SocketAddr::from((ip, 0)),
+                broadcast: Broadcast::Off,
+                peers,
+                peer_names: Vec::new(),
+                keepalive: None,
+                discover: None,
+            },
+        );
+        c.rate = None;
+        c
     }
 }
 
 fn tcp(name: &str, listen: Option<SocketAddr>, connect: &[String]) -> IfaceConfig {
-    IfaceConfig {
-        name: name.into(),
-        kind: IfaceKind::Tcp {
-            listen,
-            connect: connect.to_vec(),
-        },
-        rate: None,
-        cost: None,
-        relay: true,
-        relay_share: None,
-        relay_policy: kin_net::node::RelayPolicy::Cap,
-        mtu: None,
-        key_file: None,
-        area: None,
-        arq: false,
+    {
+        let mut c = IfaceConfig::new(
+            name,
+            IfaceKind::Tcp {
+                listen,
+                connect: connect.to_vec(),
+            },
+        );
+        c.rate = None;
+        c
     }
 }
 
@@ -69,9 +59,10 @@ fn bind_with(
     let mut cfg = EndpointConfig::new([seed; 32]);
     cfg.configure_node = configure_node;
     cfg.interfaces = ifaces;
-    cfg.driver = DriverOptions {
-        threads,
-        ..DriverOptions::default()
+    cfg.driver = {
+        let mut c = DriverOptions::default();
+        c.threads = threads;
+        c
     };
     Endpoint::bind(cfg).unwrap()
 }

@@ -184,6 +184,7 @@ impl Decoder {
             PacketType::Path => self.path(p, ty.flags),
             PacketType::Routed => envelope(p),
             PacketType::Control => self.control(p, ty.flags),
+            t => Ok(format!("{t:?}")),
         };
         r.unwrap_or_else(|e| format!("{:?} malformed ({e})", ty.packet_type))
     }

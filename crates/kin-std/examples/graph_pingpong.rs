@@ -114,9 +114,10 @@ fn main() -> io::Result<()> {
     let mut cfg = EndpointConfig::new([seed; 32]);
     cfg.port = a.port;
     cfg.peers = a.peer.into_iter().collect();
-    cfg.driver = DriverOptions {
-        threads: 1,
-        ..DriverOptions::default()
+    cfg.driver = {
+        let mut c = DriverOptions::default();
+        c.threads = 1;
+        c
     };
     let ep = Endpoint::bind(cfg)?;
     let name = if a.side == "a" {

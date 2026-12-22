@@ -142,6 +142,7 @@ pub const DEFAULT_KEEPALIVE: Duration = Duration::from_secs(25);
 
 /// How a UDP interface broadcasts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Broadcast {
     /// No broadcasts (static peers still get them).
     Off,
@@ -153,6 +154,7 @@ pub enum Broadcast {
 
 /// What kind of interface, and its kind-specific settings.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum IfaceKind {
     /// A UDP socket.
     Udp {
@@ -221,6 +223,7 @@ pub const DEFAULT_BAUD: u32 = 115_200;
 
 /// One interface as configured.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct IfaceConfig {
     /// Name, for logs and `kin status`.
     pub name: String,
@@ -250,6 +253,7 @@ pub struct IfaceConfig {
 
 /// Which area an interface is in (`area=`).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum IfaceArea {
     /// A named area (a local label).
     Named(String),
@@ -279,21 +283,13 @@ pub fn area_numbers(ifaces: &[IfaceConfig]) -> Vec<u8> {
 }
 
 impl IfaceConfig {
-    /// A UDP interface on `0.0.0.0:port` with limited broadcast: what a node had before
-    /// interfaces could be configured.
-    pub fn udp_any(port: u16) -> Self {
+    /// An interface named `name` of kind `kind`, with the settings a config file gets when it
+    /// leaves them out: rate and cost from the kind, relaying on with the default share, the
+    /// kind's MTU, no hop key, no area, no hop recovery.
+    pub fn new(name: impl Into<String>, kind: IfaceKind) -> Self {
         IfaceConfig {
-            name: "udp".into(),
-            kind: IfaceKind::Udp {
-                bind: SocketAddr::from((Ipv4Addr::UNSPECIFIED, port)),
-                broadcast: Broadcast::Limited,
-                peers: Vec::new(),
-                peer_names: Vec::new(),
-                keepalive: Some(DEFAULT_KEEPALIVE),
-                // Off for interfaces made in code (tests, endpoints without a config):
-                // config files turn it on.
-                discover: None,
-            },
+            name: name.into(),
+            kind,
             rate: None,
             cost: None,
             relay: true,
@@ -305,10 +301,29 @@ impl IfaceConfig {
             arq: false,
         }
     }
+
+    /// A UDP interface on `0.0.0.0:port` with limited broadcast: what a node had before
+    /// interfaces could be configured.
+    pub fn udp_any(port: u16) -> Self {
+        IfaceConfig::new(
+            "udp",
+            IfaceKind::Udp {
+                bind: SocketAddr::from((Ipv4Addr::UNSPECIFIED, port)),
+                broadcast: Broadcast::Limited,
+                peers: Vec::new(),
+                peer_names: Vec::new(),
+                keepalive: Some(DEFAULT_KEEPALIVE),
+                // Off for interfaces made in code (tests, endpoints without a config):
+                // config files turn it on.
+                discover: None,
+            },
+        )
+    }
 }
 
 /// An interface as running: what [`crate::driver::Runner::interfaces`] reports.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct IfaceInfo {
     /// Name from the config.
     pub name: String,
@@ -338,6 +353,7 @@ pub struct IfaceInfo {
 
 /// A node's network configuration: the config file's contents.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct NetConfig {
     /// Identity seed file.
     pub identity: Option<PathBuf>,
@@ -380,6 +396,7 @@ pub struct NetConfig {
 
 /// A config file error on one line.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ConfigError {
     /// 1-based line number.
     pub line: usize,

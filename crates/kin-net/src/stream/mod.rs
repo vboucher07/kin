@@ -235,6 +235,7 @@ pub mod error_code {
 
 /// Local configuration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Config {
     /// We initiated the handshake (decides the stream-ID initiator bit).
     pub initiator: bool,
@@ -311,6 +312,7 @@ impl Config {
 /// Transport parameters exchanged in the handshake: ours from [`Transport::local_params`], the
 /// peer's passed to [`Transport::new`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Params {
     /// Connection-level credit (MAX_DATA's initial value).
     pub initial_max_data: u64,
@@ -322,9 +324,27 @@ pub struct Params {
     pub max_streams_uni: u64,
 }
 
+impl Params {
+    /// Parameters with these credits.
+    pub const fn new(
+        initial_max_data: u64,
+        initial_max_stream_data: u64,
+        max_streams: u64,
+        max_streams_uni: u64,
+    ) -> Self {
+        Params {
+            initial_max_data,
+            initial_max_stream_data,
+            max_streams,
+            max_streams_uni,
+        }
+    }
+}
+
 /// How to send a message ([`Transport::send_message`]) or a datagram
 /// ([`Transport::send_datagram_with`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct MessageOpts {
     /// 0 (most urgent) to 7; larger values are treated as 7.
     pub urgency: u8,
@@ -347,6 +367,7 @@ impl Default for MessageOpts {
 /// Something that happened to a stream, from [`Transport::poll_stream_event`]. Each is
 /// returned once.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum StreamEvent {
     /// A message (unidirectional stream from the peer) started arriving and isn't complete
     /// yet: the receiver may [`Transport::refuse_message`] it now. Not reported for a message
@@ -394,6 +415,7 @@ pub struct StreamBuffers<B> {
 
 /// Connection state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum State {
     /// Running.
     Open,
@@ -422,6 +444,7 @@ pub struct Payload {
 
 /// Result of [`Transport::stream_read`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct StreamRead {
     /// Bytes copied.
     pub len: usize,
@@ -431,6 +454,7 @@ pub struct StreamRead {
 
 /// Stream API errors.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum StreamError {
     /// No free stream slot (or the peer has none for us).
     NoSlot,
@@ -457,6 +481,7 @@ pub enum StreamError {
 
 /// Datagram API errors. Datagrams are unreliable, so callers may simply drop on error.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum DatagramError {
     /// Larger than one packet (or the queue) can ever carry.
     TooLarge,
@@ -468,6 +493,7 @@ pub enum DatagramError {
 
 /// Why [`Transport::handle_frames`] did not fully accept a packet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum RecvError {
     /// The payload doesn't parse; nothing was applied.
     Malformed(wire::Error),
@@ -487,6 +513,7 @@ pub const PTO_BACKOFF_MAX: u32 = 3;
 
 /// Counters, for tests and diagnostics.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Stats {
     /// Packets returned by `poll_payload`.
     pub packets_sent: u64,

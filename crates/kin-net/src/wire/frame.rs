@@ -92,6 +92,7 @@ pub const MAX_STREAM_COUNT: u64 = 1 << 60;
 
 /// One decoded frame, borrowing its data from the payload.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Frame<'a> {
     /// `len` consecutive padding bytes (at least 1).
     Padding {

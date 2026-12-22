@@ -245,6 +245,7 @@ impl SeqWindow {
 
 /// Counters, for stats.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ArqStats {
     /// Frames wrapped and sent.
     pub frames: u64,

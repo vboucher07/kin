@@ -150,6 +150,7 @@ impl<'a> Segmenter<'a> {
 
 /// Why a frame sequence was dropped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Dropped {
     /// A frame came out of order or from a different transfer.
     Gap,

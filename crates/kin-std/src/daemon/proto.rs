@@ -344,6 +344,8 @@ impl Enc {
             CloseReason::Error => self.u8(4).u64(0),
             CloseReason::PathRefused(why) => self.u8(5).u64(why as u64),
             CloseReason::PathLost => self.u8(6).u64(0),
+            // A reason added after this protocol version: sent as a plain error.
+            _ => self.u8(4).u64(0),
         }
     }
     pub(crate) fn conn_stats(&mut self, s: &ConnectionStats) -> &mut Self {
@@ -652,27 +654,28 @@ impl<'a> Dec<'a> {
     }
     pub(crate) fn conn_stats(&mut self) -> R<ConnectionStats> {
         let v: [u64; 21] = self.counters()?;
-        let transport = Stats {
-            packets_sent: v[0],
-            packets_lost: v[1],
-            packets_dropped: v[2],
-            bytes_retransmitted: v[3],
-            ptos: v[4],
-            datagrams_dropped: v[5],
-            cwnd: v[6],
-            bytes_in_flight: v[7],
-            srtt_us: v[8],
-            min_rtt_us: v[9],
-            pacing_rate: v[10],
-            spurious_losses: v[11],
-            streams_reset: v[12],
-            messages_expired: v[13],
-            messages_superseded: v[19],
-            datagrams_expired: v[14],
-            buffer_bytes: v[16],
-            bbr_state: bbr_from_u8(self.u8()?),
-            // Not carried by the daemon protocol.
-            paths_suspected: 0,
+        let transport = {
+            let mut st = Stats::default();
+            st.packets_sent = v[0];
+            st.packets_lost = v[1];
+            st.packets_dropped = v[2];
+            st.bytes_retransmitted = v[3];
+            st.ptos = v[4];
+            st.datagrams_dropped = v[5];
+            st.cwnd = v[6];
+            st.bytes_in_flight = v[7];
+            st.srtt_us = v[8];
+            st.min_rtt_us = v[9];
+            st.pacing_rate = v[10];
+            st.spurious_losses = v[11];
+            st.streams_reset = v[12];
+            st.messages_expired = v[13];
+            st.messages_superseded = v[19];
+            st.datagrams_expired = v[14];
+            st.buffer_bytes = v[16];
+            st.bbr_state = bbr_from_u8(self.u8()?);
+            st.paths_suspected = 0;
+            st
         };
         Ok(ConnectionStats {
             transport,
@@ -841,25 +844,25 @@ impl<'a> Dec<'a> {
                 send_calls: v[3],
                 packets_received: v[4],
             },
-            node: NodeStats {
-                packets_dropped: v[5],
-                handshakes_rate_limited: v[6],
-                events_dropped: v[7],
-                announces_relayed: v[9],
-                requests_relayed: v[10],
-                requests_answered: v[11],
-                relay_queue_full: v[12],
-                packets_relayed: v[13],
-                relay_refused: v[14],
-                relay_dropped: v[15],
-                reroutes_sent: v[16],
-                reroutes_accepted: v[17],
-                reroutes_done: v[18],
-                path_candidates: v[19],
-                paths_validated: v[20],
-                punches_received: v[21],
-                // Area counters go over the API with `kin status`.
-                ..NodeStats::default()
+            node: {
+                let mut st = NodeStats::default();
+                st.packets_dropped = v[5];
+                st.handshakes_rate_limited = v[6];
+                st.events_dropped = v[7];
+                st.announces_relayed = v[9];
+                st.requests_relayed = v[10];
+                st.requests_answered = v[11];
+                st.relay_queue_full = v[12];
+                st.packets_relayed = v[13];
+                st.relay_refused = v[14];
+                st.relay_dropped = v[15];
+                st.reroutes_sent = v[16];
+                st.reroutes_accepted = v[17];
+                st.reroutes_done = v[18];
+                st.path_candidates = v[19];
+                st.paths_validated = v[20];
+                st.punches_received = v[21];
+                st
             },
             sessions: v[8] as usize,
         })

@@ -18,18 +18,10 @@ const T: Duration = Duration::from_secs(10);
 const HELPER_ENV: &str = "KIN_TEST_LINK_SOCKET";
 
 fn stream(name: &str, target: StreamTarget) -> IfaceConfig {
-    IfaceConfig {
-        name: name.into(),
-        kind: IfaceKind::Stream { target, node: None },
-        rate: None,
-        cost: None,
-        relay: true,
-        relay_share: None,
-        relay_policy: kin_net::node::RelayPolicy::Cap,
-        mtu: None,
-        key_file: None,
-        area: None,
-        arq: false,
+    {
+        let mut c = IfaceConfig::new(name, IfaceKind::Stream { target, node: None });
+        c.rate = None;
+        c
     }
 }
 

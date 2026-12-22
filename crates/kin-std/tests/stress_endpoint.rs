@@ -28,10 +28,11 @@ fn bind(seed: u8, threads: usize, peers: Vec<SocketAddr>) -> Endpoint {
     let mut cfg = EndpointConfig::new([seed; 32]);
     cfg.port = 0;
     cfg.peers = peers;
-    cfg.driver = DriverOptions {
-        threads,
-        broadcast: false,
-        ..DriverOptions::default()
+    cfg.driver = {
+        let mut c = DriverOptions::default();
+        c.threads = threads;
+        c.broadcast = false;
+        c
     };
     Endpoint::bind(cfg).unwrap()
 }
@@ -438,21 +439,16 @@ fn e5_slow_reader_many_streams() {
 }
 
 fn tcp_iface(listen: Option<SocketAddr>, connect: &[String]) -> kin_std::iface::IfaceConfig {
-    kin_std::iface::IfaceConfig {
-        name: "t".into(),
-        kind: kin_std::iface::IfaceKind::Tcp {
-            listen,
-            connect: connect.to_vec(),
-        },
-        rate: None,
-        cost: None,
-        relay: true,
-        relay_share: None,
-        relay_policy: kin_net::node::RelayPolicy::Cap,
-        mtu: None,
-        key_file: None,
-        area: None,
-        arq: false,
+    {
+        let mut c = kin_std::iface::IfaceConfig::new(
+            "t",
+            kin_std::iface::IfaceKind::Tcp {
+                listen,
+                connect: connect.to_vec(),
+            },
+        );
+        c.rate = None;
+        c
     }
 }
 

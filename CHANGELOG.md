@@ -132,6 +132,12 @@ to the wire format) is a new minor version; see [CONTRIBUTING.md](CONTRIBUTING.m
 - `TunDevice::open_offload`, `TunDevice::offload` and `run_tun_bridge`.
 
 ### Changed
+- **Breaking:** public enums and the config, options and stats structs of `kin-crypto`, `kin-net` and
+  `kin-std` are `#[non_exhaustive]`, so later versions can add variants and fields in minor releases: a
+  `match` on them needs a `_` arm, and a struct is built from its constructor or `Default` and then changed
+  field by field. New constructors: `IfaceConfig::new`, `KissConfig::new`, `CanConfig::new`,
+  `EthernetConfig::new`, `stream::Params::new`. CONTRIBUTING.md ("Types that may grow") lists which types
+  stay exhaustive (#213).
 - **Breaking:** `TransportParams` is `#[non_exhaustive]`, so later transport parameters can be added
   in minor versions. Build one with `TransportParams::new(link_id)` and set the fields you need (#202).
 - **Breaking:** announce cap bit 7 now means "another capability byte follows" (up to 3 more, 7 cap bits

@@ -177,6 +177,7 @@ const PUNCH_INTERVAL: Duration = Duration::from_millis(200);
 
 /// How a [`Runner`] sets up its socket and threads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct DriverOptions {
     /// 1: everything on the calling thread. `n ≥ 2`: a receive thread plus `n − 1` node
     /// shards (see the module docs). Clamped to `1..=129`.
@@ -208,6 +209,7 @@ impl Default for DriverOptions {
 
 /// Counters of local send failures (the network drops packets anyway, so these are not fatal).
 #[derive(Debug, Clone, Copy, Default)]
+#[non_exhaustive]
 pub struct DriverStats {
     /// A transmit failed locally (e.g. `ENOBUFS`, unreachable).
     pub send_errors: u64,
@@ -1655,21 +1657,19 @@ impl<'a> Driver<'a> {
         for (k, (f, info)) in r.ifaces.iter().zip(&r.infos).enumerate() {
             let shared =
                 matches!(f, Iface::Udp { broadcast: Some(_), peers, .. } if peers.is_empty());
-            let _ = node.set_interface(
-                k as IfaceId,
-                IfaceParams {
-                    cost: u64::from(info.cost),
-                    rate: kin_net::wire::rate::encode_floor(info.rate),
-                    relay: info.relay,
-                    shared,
-                    relay_share: info.relay_share,
-                    relay_policy: info.relay_policy,
-                    mtu: info.mtu,
-                    area: info.area,
-                    arq: info.arq,
-                    prefix_depth: 0,
-                },
-            );
+            let _ = node.set_interface(k as IfaceId, {
+                let mut v = IfaceParams::DEFAULT;
+                v.cost = u64::from(info.cost);
+                v.rate = kin_net::wire::rate::encode_floor(info.rate);
+                v.relay = info.relay;
+                v.shared = shared;
+                v.relay_share = info.relay_share;
+                v.relay_policy = info.relay_policy;
+                v.mtu = info.mtu;
+                v.area = info.area;
+                v.arq = info.arq;
+                v
+            });
             // Media where every neighbour hears one frame, with or without hidden nodes.
             let bus = match f {
                 Iface::Can(_) | Iface::Ethernet(_) | Iface::Kiss(_) => true,

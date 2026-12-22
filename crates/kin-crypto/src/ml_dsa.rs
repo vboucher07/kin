@@ -47,6 +47,7 @@ pub const MAX_CTX_LEN: usize = 255;
 
 /// Errors returned by ML-DSA operations.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum MlDsaError {
     /// Context string exceeds 255 bytes (FIPS 204 §5.2–5.3).
     ContextTooLong,

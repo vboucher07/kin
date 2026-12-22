@@ -130,17 +130,13 @@ struct Mesh {
 }
 
 fn link(cost: u64, bps: u64) -> IfaceParams {
-    IfaceParams {
-        cost,
-        rate: rate::encode_floor(bps),
-        relay: true,
-        shared: true,
-        relay_share: IfaceParams::default_share(bps),
-        mtu: u16::MAX,
-        relay_policy: RelayPolicy::Cap,
-        area: 0,
-        arq: false,
-        prefix_depth: 0,
+    {
+        let mut c = IfaceParams::DEFAULT;
+        c.cost = cost;
+        c.rate = rate::encode_floor(bps);
+        c.relay_share = IfaceParams::default_share(bps);
+        c.mtu = u16::MAX;
+        c
     }
 }
 

@@ -48,14 +48,9 @@ impl World {
         let b = N::new_std(Identity::from_seed(&[2; 32]), XorShift(2), cfg);
         // A is also a boundary (M5): interface 3 is a backbone one, so raw packets there take
         // the area paths (scope checks, kin.area certificates).
-        a.set_interface(
-            3,
-            IfaceParams {
-                area: AREA_BACKBONE,
-                ..IfaceParams::DEFAULT
-            },
-        )
-        .unwrap();
+        let mut backbone = IfaceParams::DEFAULT;
+        backbone.area = AREA_BACKBONE;
+        a.set_interface(3, backbone).unwrap();
         let area_key = Identity::from_seed(&[3; 32]);
         let cert = AreaCert::issue(&area_key, &a.identity().public_key(), u32::MAX);
         let _ = a.set_area_cert(Instant(0), &cert, 0, &[]);

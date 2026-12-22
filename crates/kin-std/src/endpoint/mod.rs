@@ -144,6 +144,7 @@ pub const MAX_DATAGRAM: usize = 1400 - 13 - 16 - 3;
 
 /// How to bind an [`Endpoint`].
 #[derive(Clone)]
+#[non_exhaustive]
 pub struct EndpointConfig {
     /// The identity seed (see [`crate::identity_file`]).
     pub seed: [u8; 32],
@@ -200,6 +201,7 @@ fn site_err(e: kin_net::node::Error) -> io::Error {
 /// [`crate::iface`]). A node with a certificate or `dht` runs one node shard: its DHT node and
 /// the remote destinations it resolves live in one `Node`.
 #[derive(Clone, Default)]
+#[non_exhaustive]
 pub struct AreaSetup {
     /// Boundary certificate (`area-cert`).
     pub cert: Option<kin_net::area::AreaCert>,
@@ -293,6 +295,7 @@ pub struct Destination {
 
 /// A destination heard in an announce.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Announce {
     /// The announced address.
     pub address: Address,
@@ -355,6 +358,7 @@ impl fmt::Debug for AppData {
 
 /// The state of a [`Connection`]'s path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub struct PathStatus {
     /// The path was lost and the session is looking for another (it closes with
     /// [`CloseReason::PathLost`] if none turns up within `NodeConfig::repair_ms`).
@@ -451,6 +455,7 @@ impl Drop for GroupReceiver {
 
 /// Who a [`Connection`] is with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ConnectionInfo {
     /// We connected (rather than accepted).
     pub initiator: bool,
@@ -507,6 +512,7 @@ impl MessageOpts {
 
 /// What [`Connection::recv_message`] returns.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Message {
     /// A complete message.
     Data {
@@ -537,6 +543,7 @@ pub(crate) struct OutMsg {
 
 /// Transport counters of a connection plus the endpoint's own.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ConnectionStats {
     /// The session's transport counters.
     pub transport: Stats,
@@ -554,6 +561,7 @@ pub struct ConnectionStats {
 
 /// Endpoint-wide counters, summed over the shards.
 #[derive(Debug, Clone, Copy, Default)]
+#[non_exhaustive]
 pub struct EndpointStats {
     /// Socket counters.
     pub driver: DriverStats,
@@ -565,6 +573,7 @@ pub struct EndpointStats {
 
 /// A snapshot of the node for `kin status` ([`Endpoint::status`]).
 #[derive(Debug, Clone, Default)]
+#[non_exhaustive]
 pub struct NodeStatus {
     /// Forwards for others (some interface has relaying on).
     pub relay: bool,
@@ -582,6 +591,7 @@ pub struct NodeStatus {
 
 /// The area part of [`NodeStatus`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct AreaStatus {
     /// The area this node is in: its own (a boundary) or the one its boundary announces.
     pub area: Option<kin_net::area::AreaId>,
@@ -597,6 +607,7 @@ pub struct AreaStatus {
 
 /// A backbone route to one area's boundary ([`AreaStatus::routes`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct AreaRouteInfo {
     /// The area.
     pub area: kin_net::area::AreaId,
@@ -618,6 +629,7 @@ pub struct AreaRouteInfo {
 
 /// A DHT node's state ([`AreaStatus::dht`]).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct DhtStatus {
     /// Our DHT node ID.
     pub id: [u8; 16],
@@ -633,6 +645,7 @@ pub struct DhtStatus {
 
 /// One path-table entry ([`NodeStatus::routes`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct RouteInfo {
     /// The destination.
     pub address: Address,
@@ -654,6 +667,7 @@ pub struct RouteInfo {
 
 /// One direction of a relayed session ([`NodeStatus::relayed`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct RelayedInfo {
     /// Our label for this direction (packets carrying it arrive here).
     pub label: [u8; 4],
@@ -1237,6 +1251,7 @@ fn closed_err(r: CloseReason) -> io::Error {
             io::ErrorKind::ConnectionRefused,
             format!("a relay refused the path ({})", refuse_text(why)),
         ),
+        r => io::Error::other(format!("connection closed: {r:?}")),
     }
 }
 
@@ -1249,7 +1264,7 @@ fn refuse_text(why: kin_net::wire::packet::RefuseReason) -> &'static str {
         R::HopLimit => "hop limit reached",
         R::TooBig => "a link on the path has an MTU too small for a handshake",
         R::AreaRoute => "no route to the destination's area",
-        R::Other => "no reason given",
+        _ => "no reason given",
     }
 }
 
@@ -1273,6 +1288,7 @@ fn stream_err(e: StreamError) -> io::Error {
         StreamError::Reset => io::ErrorKind::ConnectionReset,
         StreamError::WrongDirection | StreamError::TooLarge => io::ErrorKind::InvalidInput,
         StreamError::Incomplete => io::ErrorKind::WouldBlock,
+        _ => io::ErrorKind::Other,
     };
     io::Error::new(kind, format!("stream: {e:?}"))
 }

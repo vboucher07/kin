@@ -157,10 +157,11 @@ fn node(peers: Vec<SocketAddr>) -> (Endpoint, GraphNode, Arc<AtomicBool>) {
     let mut cfg = EndpointConfig::new([0x51; 32]);
     cfg.port = 0;
     cfg.peers = peers;
-    cfg.driver = DriverOptions {
-        threads: 1,
-        broadcast: false,
-        ..DriverOptions::default()
+    cfg.driver = {
+        let mut c = DriverOptions::default();
+        c.threads = 1;
+        c.broadcast = false;
+        c
     };
     let ep = Endpoint::bind(cfg).unwrap();
     let node = GraphNode::new(&ep, catalog()).unwrap();

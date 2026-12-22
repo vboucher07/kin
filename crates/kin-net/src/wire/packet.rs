@@ -78,6 +78,7 @@ pub const TYPE_ROUTED_ENVELOPE: u8 = 5;
 /// The packet types this implementation understands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
+#[non_exhaustive]
 pub enum PacketType {
     /// Data on an established session.
     Data = 0,
@@ -961,6 +962,7 @@ impl<'a> PathRequest<'a> {
 /// Why a relay refused an initiation. Unknown values read as [`RefuseReason::Other`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
+#[non_exhaustive]
 pub enum RefuseReason {
     /// Unspecified or a reason this implementation doesn't know.
     Other = 0,

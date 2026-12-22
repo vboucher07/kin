@@ -49,9 +49,10 @@ fn bind_v(seed: u8, ifaces: Vec<IfaceConfig>, area: AreaSetup, address_v2: bool)
     cfg.address_v2 = address_v2;
     cfg.interfaces = ifaces;
     cfg.area = area;
-    cfg.driver = DriverOptions {
-        threads: 1,
-        ..DriverOptions::default()
+    cfg.driver = {
+        let mut c = DriverOptions::default();
+        c.threads = 1;
+        c
     };
     Endpoint::bind(cfg).unwrap()
 }
@@ -62,14 +63,15 @@ fn local(ep: &Endpoint, iface: usize) -> SocketAddr {
 
 fn boundary(seed: u8, area_seed: u8) -> AreaSetup {
     let area = Identity::from_seed(&[area_seed; 32]);
-    AreaSetup {
-        cert: Some(AreaCert::issue(
+    {
+        let mut c = AreaSetup::default();
+        c.cert = Some(AreaCert::issue(
             &area,
             &Identity::from_seed(&[seed; 32]).public_key(),
             u32::MAX,
-        )),
-        site_check: Some(sitedht::check),
-        ..AreaSetup::default()
+        ));
+        c.site_check = Some(sitedht::check);
+        c
     }
 }
 

@@ -13,6 +13,7 @@ use core::fmt;
 /// can tell "a newer peer speaking something we don't know" (expected, ignore) from
 /// "garbage" (maybe worth counting).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Error {
     /// The input ended in the middle of a field (or a mandatory trailing field such as the
     /// AEAD tag or the announce signature is missing).

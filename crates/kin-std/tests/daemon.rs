@@ -25,10 +25,11 @@ fn bind(seed: u8, peers: Vec<SocketAddr>) -> Endpoint {
     let mut cfg = EndpointConfig::new([seed; 32]);
     cfg.port = 0;
     cfg.peers = peers;
-    cfg.driver = DriverOptions {
-        threads: 1,
-        broadcast: false,
-        ..DriverOptions::default()
+    cfg.driver = {
+        let mut c = DriverOptions::default();
+        c.threads = 1;
+        c.broadcast = false;
+        c
     };
     Endpoint::bind(cfg).unwrap()
 }
@@ -513,6 +514,7 @@ fn latest_messages_through_daemons() {
                     assert_eq!(error_code, kin_net::stream::reset_code::SUPERSEDED);
                     dropped += 1;
                 }
+                m => panic!("unexpected {m:?}"),
             }
         }
         conn.send_message(b"ok", MessageOpts::default()).unwrap();
@@ -569,6 +571,7 @@ fn message_deadlines() {
                     assert_eq!(error_code, kin_net::stream::reset_code::EXPIRED);
                     dropped += 1;
                 }
+                m => panic!("unexpected {m:?}"),
             }
         }
         conn.send_message(b"ok", MessageOpts::default()).unwrap();
@@ -728,6 +731,7 @@ fn startup_burst_meets_deadlines() {
                     got.push(u32::from_le_bytes(data[..4].try_into().unwrap()));
                 }
                 Message::Dropped { .. } => dropped += 1,
+                m => panic!("unexpected {m:?}"),
             }
         }
         conn.send_message(b"done", MessageOpts::default()).unwrap();
@@ -1099,10 +1103,11 @@ fn pq_ids_through_the_daemon() {
         let mut cfg = EndpointConfig::new([seed; 32]);
         cfg.port = 0;
         cfg.peers = peers;
-        cfg.driver = DriverOptions {
-            threads: 1,
-            broadcast: false,
-            ..DriverOptions::default()
+        cfg.driver = {
+            let mut c = DriverOptions::default();
+            c.threads = 1;
+            c.broadcast = false;
+            c
         };
         cfg.address_v2 = v2;
         cfg.pq_auth = true;

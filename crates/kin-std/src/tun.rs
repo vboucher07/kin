@@ -595,6 +595,7 @@ impl PacketWrite for TunDevice {
 
 /// Configuration for [`run_bridge`].
 #[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
 pub struct TunConfig {
     /// Maximum IPv6 packet length forwarded in one datagram (clamped to
     /// `MIN_MTU..=MAX_MTU`).
