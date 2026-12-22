@@ -144,6 +144,25 @@ fn stats(m: &Mesh, i: usize) -> kin_net::node::BoundaryStats {
     m.nodes[i].boundary_stats().unwrap()
 }
 
+/// A boundary that receives an initiation's fragments out of order doesn't take the first
+/// fragment for a retransmission (which would look the destination up again).
+#[test]
+fn reordered_fragments_are_not_a_retry() {
+    for seed in 1..=8 {
+        let mut w = world(seed, None);
+        let m = &mut w.m;
+        let a_side =
+            |s: &Seg| s.members.iter().any(|x| x.0 == A1) && s.members.iter().any(|x| x.0 == BA);
+        for s in m.segs.iter_mut().filter(|s| a_side(s)) {
+            s.reorder_us = 3_000;
+        }
+        resolve(m, A0, B0, 5_000).expect("A0 resolves B0");
+        let (sa, sb) = m.connect(A0, B0, 0);
+        m.transfer(A0, sa, B0, sb, 10_000);
+        assert_eq!(stats(m, BA).rechecks, 0, "seed {seed}");
+    }
+}
+
 /// An endpoint in A reaches an endpoint in B with no configuration: its path request makes
 /// A's boundary look B0 up in the DHT, the answer comes back with the backbone route's metric,
 /// the session crosses two backbone relays. Nobody outside B heard B0's announce.
