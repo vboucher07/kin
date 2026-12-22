@@ -47,9 +47,38 @@ version 0.1.0. Where the two differ, the code is right and this text has a bug.
 | ML-KEM-768 | FIPS 203 |
 | ML-DSA-65 | FIPS 204, pure (not pre-hashed), with a context string |
 
-## 3. What this version does not cover
+## 3. Stability
 
-These exist in the code but are not specified here yet; their layouts are in the module named, and
+From 1.0.0, a change that stops old and new nodes from interoperating on a frozen part is a new major
+version. Experimental parts can change in a minor version (1.1, 1.2, …), with an entry in `CHANGELOG.md`.
+
+### Frozen in 1.0.0
+
+- Identities, addresses (versions 1 and 2), announces and hash-chain tokens, path requests (routing.md §1–§4).
+- Re-routes and hole punching (routing.md §5).
+- The handshake, its suites, transport parameters and early data (handshake.md).
+- Data packets, ACKs, streams, flow control, datagrams, paths and closing (transport.md §1–§5).
+- Packet layouts, frames and link framing: serial (COBS + CRC-16), multi-drop, CAN, Ethernet and KISS (wire.md).
+
+### Experimental
+
+- Areas and everything boundaries do: the DHT, area certificates, hierarchical location numbers and signed
+  path segments (routing.md §6).
+- Hidden destinations (the first-hop envelope) and pairing.
+- Firmware manifests and over-the-air updates.
+- The graph (graph.md), global names (names.md), offline grants (capabilities.md) and the mailbox
+  (mailbox.md).
+- Tunnel datagrams (`kin.ip`, transport.md §5.1).
+- The application services (`kin.files`, `kin.forward`, `kin.pipe`, `kin.web`, `kin.http`, SOCKS and the
+  others in `kin-apps`) and the local daemon protocol.
+
+An incompatible change to an experimental part uses a new packet sub-type, service name or object version,
+so that an older node ignores what it does not know instead of misreading it (§1, "Unknown values"). A
+node that speaks only the old form then sees the new one as a different service.
+
+### Not specified yet
+
+These exist in the code (all experimental) but are not specified here yet; their layouts are in the module named, and
 interoperating nodes can leave them out:
 
 - The DHT run by area boundaries: the type-5 routed envelope and its RPCs (`crates/kin-net/src/dht/wire.rs`),

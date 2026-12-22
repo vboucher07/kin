@@ -6,6 +6,10 @@ A node's interfaces, identity, relaying, areas, DHT and post-quantum settings ar
 Lines starting with `#` and blank lines are ignored. Interface names must be unique, 1–15 characters from
 `a-z`, `0-9`, `-`, `_` (up to 255 interfaces per node).
 
+The directives under "Area & DHT directives", and others that exist only for a part the specification lists
+as experimental ([§3](../../../spec/README.md#3-stability)), can change in a 1.x minor version. The rest are
+covered by semver from 1.0.0.
+
 ## Example
 
 ```text

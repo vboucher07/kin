@@ -58,6 +58,10 @@ versions:
 goes up for a breaking change, the **minor** version for compatible features and for raising the minimum
 Rust version, and the **patch** version for fixes.
 
+Parts listed as experimental in [the specification](docs/spec/README.md#3-stability) are the exception:
+from 1.0.0 on, a breaking change to one of them goes in a minor version, with a `CHANGELOG.md` entry that
+says so. The same goes for the commands, config directives and Rust items that exist only for them.
+
 How a release is made is in [RELEASING.md](RELEASING.md).
 
 ## Constraints

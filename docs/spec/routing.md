@@ -144,6 +144,8 @@ Vectors: `reroute.key`, `reroute.token.1`, `reroute.mac.init.1`, `punch.token`.
 
 ## 6. Areas
 
+> **Experimental.** This part can change in a 1.x minor version ([README §3](README.md#3-stability)).
+
 Large networks are split into **areas** (8-byte area IDs). Inside an area, announces flood as above. Between
 areas, **boundary** nodes run a DHT (not in this version, README §3) that maps addresses to areas, and route
 over a backbone by area:

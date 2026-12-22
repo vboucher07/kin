@@ -1,5 +1,7 @@
 # Offline capability tokens
 
+> **Experimental.** This part can change in a 1.x minor version ([README §3](README.md#3-stability)).
+
 Version 1 is implemented in `kin-net`, the token CLI and protected forwarding.
 Graph and mailbox presentation below describe integration requirements.
 A token names a holder. Copying the bytes gives

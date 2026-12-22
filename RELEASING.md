@@ -4,6 +4,10 @@ Releases follow [Semantic Versioning](https://semver.org/); [CONTRIBUTING.md](CO
 says which part of the version a change bumps. All published crates (`kin-crypto`, `kin-net`, `kin-std`,
 `kin-apps`, `kin-web`, `kin-cli`) are released together at the workspace version.
 
+From 1.0.0, a release with a breaking change to a frozen part is a major release. A breaking change to a part
+the specification lists as experimental ([§3](docs/spec/README.md#3-stability)) goes in a minor release, and
+its `CHANGELOG.md` entry says which part changed.
+
 ## Making a release
 
 From an up-to-date clone, logged in to `gh` with an account that may push release tags:

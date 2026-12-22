@@ -1,5 +1,7 @@
 # Global names
 
+> **Experimental.** This part can change in a 1.x minor version ([README §3](README.md#3-stability)).
+
 Global names (`café.qc.ca`, `5145551234.tel.ca`) lead to site keys through **grants**: each zone signs, for one
 label, "this label → this key, until this date", and logs what it signs. This page gives the formats and
 the rules a client checks. The code is `crates/kin-apps/src/zone/` (sans-I/O), `crates/kin-web/src/zone.rs` and

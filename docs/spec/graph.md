@@ -1,5 +1,7 @@
 # The Kin graph: topics, services, actions and time
 
+> **Experimental.** This part can change in a 1.x minor version ([README §3](README.md#3-stability)).
+
 The graph features listed in §17 have landed. The [capability token proposal](capabilities.md)
 for §12 is still a draft. The microcontroller subset is described in §15.1.
 

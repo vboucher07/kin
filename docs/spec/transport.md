@@ -100,6 +100,8 @@ either credit closes the session with FLOW_CONTROL_ERROR. Credit only grows; a s
 
 ### 5.1 Tunnel datagrams (`kin.ip`)
 
+> **Experimental.** This part can change in a 1.x minor version ([README §3](README.md#3-stability)).
+
 `kin tun` carries one IPv6 packet per DATAGRAM on a session to the peer's `kin.ip` destination, without
 the parts of its header both ends know:
 
