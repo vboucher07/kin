@@ -146,3 +146,23 @@ number, and used only with a peer that asked for them:
 
 Everything else is extended by the rules in README §1: unknown packet versions, packet types, hop sub-kinds
 and transport parameters are dropped or skipped, and those changes need no extension number.
+
+### 7.1 Reserved values
+
+A rule to ignore unknown values only keeps working if receivers see unknown values: otherwise
+implementations start to reject them, and the extension points stop working (RFC 8701; RFC 9000 §18.1). So
+some values are reserved, never get a meaning, and are sent now and then:
+
+| Field | Reserved values | Sent |
+|---|---|---|
+| Transport parameter ID (handshake.md §5) | `27 + 31·n` (27, 58, …) | in about half the initiations and responses, with a value of 0–4 bytes |
+| Hop sub-kind (wire.md §9) | `27 + 31·n`, `n` = 0–7 (27, 58, …, 244) | to a neighbour, after about one liveness probe in eight: `[type][sub-kind][1–8 bytes]` |
+| Extension number (§7) | `27 + 31·n` | not sent by 1.0.0 |
+
+A receiver treats them like any unknown value: it skips the parameter, drops the hop packet, and ignores the
+extension number. Nodes send them only on interfaces of at least 1 Mbit/s, so they cost nothing on LoRa and
+slow serial links. Kin's implementation sends them unless `NodeConfig::grease` is off.
+
+Announce flag bits, beacon flag bits and capability bits are reserved for later use, not as reserved values:
+a node that set them at random would make them unusable for the meaning a later version gives them.
+

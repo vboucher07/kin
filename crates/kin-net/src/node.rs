@@ -285,6 +285,19 @@ const ENV_HEADER: usize = 50;
 /// `SLOW_FORWARD_INTERVAL_MS` per destination.
 pub const SLOW_IFACE_BPS: u64 = 10_000_000;
 
+/// Interfaces below this rate never carry reserved values ([`NodeConfig::grease`]): they cost
+/// airtime on LoRa and slow serial links.
+pub const GREASE_MIN_BPS: u64 = 1_000_000;
+
+/// Spreads a liveness probe's nonce over 64 bits (SplitMix64's finalizer), for the choices
+/// made when greasing ([`NodeConfig::grease`]).
+const fn grease_mix(nonce: u32) -> u64 {
+    let mut z = (nonce as u64).wrapping_add(0x9e37_79b9_7f4a_7c15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    z ^ (z >> 31)
+}
+
 // ---------------------------------------------------------------------------------------------
 // Configuration
 // ---------------------------------------------------------------------------------------------
@@ -402,6 +415,11 @@ pub struct NodeConfig {
     /// destination accepts them. The initiation grows to ~2.5 KB (two fragments on UDP) and
     /// carries no early data. Needs `pq`; off by default.
     pub pq_auth: bool,
+    /// Send reserved values now and then, so that peers keep ignoring unknown ones
+    /// (`docs/spec/transport.md` §7.1): a reserved transport parameter in about half the
+    /// handshakes, and a reserved hop packet with about one liveness probe in eight. Only on
+    /// interfaces of at least [`GREASE_MIN_BPS`]. On by default.
+    pub grease: bool,
 }
 
 impl NodeConfig {
@@ -441,6 +459,7 @@ impl NodeConfig {
         address_v2: false,
         announce_chain: false,
         pq_auth: false,
+        grease: false,
     };
 
     /// PC defaults: 4-byte link IDs, 1400-byte packets, 60 s idle timeout, 15 s keepalive,
@@ -486,6 +505,7 @@ impl NodeConfig {
             address_v2: cfg!(feature = "pq"),
             announce_chain: false,
             pq_auth: cfg!(feature = "pq"),
+            grease: true,
         }
     }
 }
@@ -2233,6 +2253,8 @@ pub struct Node<
     /// last refreshed.
     live: liveness::Liveness,
     live_refresh: Instant,
+    /// A reserved hop packet to send to this neighbour ([`NodeConfig::grease`]).
+    grease_hop: ZeroOpt<(IfaceId, PeerId, u64)>,
     /// When [`Node::neighbour_lost`] last re-announced (`None`: never).
     lost_announce: ZeroOpt<Instant>,
     /// When a boundary last asked its area for a destination it never heard, for an
@@ -2452,6 +2474,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
             next_hop_check: Instant(0),
             live: liveness::Liveness::ZERO,
             live_refresh: Instant(0),
+            grease_hop: ZeroOpt::NONE,
             lost_announce: ZeroOpt::NONE,
             bb_ask: ZeroOpt::NONE,
             labels: LabelTable::new(),
@@ -3798,23 +3821,31 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
         &self,
         t: &F::Transport,
         link: &LinkId,
+        iface: IfaceId,
         hop_recovery: bool,
         out: &mut [u8],
     ) -> Option<usize> {
-        self.encode_params_with(t, link, hop_recovery, None, false, out)
+        self.encode_params_with(t, link, iface, hop_recovery, None, false, out)
     }
 
+    /// Whether reserved values may be sent on `iface` ([`NodeConfig::grease`]).
+    fn grease_on(&self, iface: IfaceId) -> bool {
+        self.cfg.grease && crate::wire::rate::decode(self.interface(iface).rate) >= GREASE_MIN_BPS
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn encode_params_with(
         &self,
         t: &F::Transport,
         link: &LinkId,
+        iface: IfaceId,
         hop_recovery: bool,
         early: Option<(u64, &[u8])>,
         early_accepted: bool,
         out: &mut [u8],
     ) -> Option<usize> {
         let p = t.local_params();
-        TransportParams {
+        let len = TransportParams {
             link_id: link.as_bytes(),
             max_packet_size: Some(self.cfg.max_packet_size as u64),
             initial_max_data: Some(p.initial_max_data),
@@ -3828,7 +3859,30 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
             extensions: &[],
         }
         .encode(out)
-        .ok()
+        .ok()?;
+        if !self.grease_on(iface) {
+            return Some(len);
+        }
+        // A reserved parameter in about half the handshakes, its ID, length and value taken
+        // from the link ID (random, and sent in the same parameters).
+        let h = link.as_bytes().iter().fold(0x811c_9dc5u32, |h, &b| {
+            (h ^ u32::from(b)).wrapping_mul(0x0100_0193)
+        });
+        if h & 1 == 0 {
+            return Some(len);
+        }
+        let id = crate::wire::packet::param::grease((h >> 1) & 1);
+        let vlen = ((h >> 2) % 5) as usize;
+        // Left out if it doesn't fit: the parameters are complete without it.
+        let Some(o) = out.get_mut(len..len + 2 + vlen) else {
+            return Some(len);
+        };
+        o[0] = id as u8;
+        o[1] = vlen as u8;
+        for (i, b) in o[2..].iter_mut().enumerate() {
+            *b = (h >> (8 + 6 * i)) as u8;
+        }
+        Some(len + 2 + vlen)
     }
 
     /// The transport settings for a new session whose path takes packets of up to `mtu`
@@ -4010,7 +4064,15 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
             .map(|(d, t)| (t, d));
         let mut params = [0u8; HS_BUF];
         let mut plen = self
-            .encode_params_with(&transport, &link, path_arq, early_in, false, &mut params)
+            .encode_params_with(
+                &transport,
+                &link,
+                route.iface,
+                path_arq,
+                early_in,
+                false,
+                &mut params,
+            )
             // With early data, the initiation (longest link ID, an area ID, slack) must fit;
             // without, a too-small MTU is refused below (`PathMtuTooSmall`).
             .filter(|&n| {
@@ -4019,7 +4081,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
                         <= room
             });
         if plen.is_none() && early_in.is_some() {
-            plen = self.encode_params(&transport, &link, path_arq, &mut params);
+            plen = self.encode_params(&transport, &link, route.iface, path_arq, &mut params);
         }
         let plen = plen.ok_or(Error::NoSlot)?;
         let area_extra = if area.is_some() && cfg!(feature = "relay") {
@@ -5032,7 +5094,10 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
                 }
             }
             _ => {
-                if !self.live.on_packet(iface, peer, data) {
+                // Reserved sub-kinds (`grease_hop_kind`) are dropped like any unknown one, but
+                // not counted: they are expected.
+                let reserved = arq::hop_kind(data).is_some_and(|k| k % 31 == 27);
+                if !self.live.on_packet(iface, peer, data) && !reserved {
                     self.stats.packets_dropped += 1;
                 }
             }
@@ -6620,7 +6685,8 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
         let link = self.new_link_id().unwrap_or(old_link);
         let s = self.slots[slot_idx].as_ref().unwrap();
         let mut params = [0u8; PARAMS_BUF];
-        let Some(plen) = self.encode_params(&s.transport, &link, path_arq, &mut params) else {
+        let Some(plen) = self.encode_params(&s.transport, &link, s.iface, path_arq, &mut params)
+        else {
             return false;
         };
         let suite = if use_aes {
@@ -6699,7 +6765,8 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
         let link = self.new_link_id().unwrap_or(old_link);
         let s = self.slots[slot_idx].as_ref().unwrap();
         let mut params = [0u8; PARAMS_BUF];
-        let Some(plen) = self.encode_params(&s.transport, &link, path_arq, &mut params) else {
+        let Some(plen) = self.encode_params(&s.transport, &link, s.iface, path_arq, &mut params)
+        else {
             return false;
         };
         let suite = Suite::HybridChaCha20Poly1305.with_aes_gcm(use_aes);
@@ -7573,7 +7640,7 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
         let path_arq = self.interface(iface).arq || from_arq || tp.hop_recovery;
         let mut params = [0u8; PARAMS_BUF];
         let Some(plen) =
-            self.encode_params_with(&transport, &link, path_arq, None, early, &mut params)
+            self.encode_params_with(&transport, &link, iface, path_arq, None, early, &mut params)
         else {
             return false;
         };
@@ -9375,7 +9442,36 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
                 len,
             });
         }
+        if let Some((iface, peer, h)) = self.grease_hop.take() {
+            // `[type][reserved sub-kind][1–8 bytes]`, all taken from `h`.
+            let mut r = [0u8; 16];
+            r[..8].copy_from_slice(&h.to_le_bytes());
+            r[8..].copy_from_slice(&grease_mix((h >> 32) as u32 ^ h as u32).to_le_bytes());
+            let len = 3 + usize::from(r[1] % 8);
+            if let Some(o) = buf.get_mut(..len) {
+                o[0] = arq::type_byte();
+                o[1] = crate::wire::packet::grease_hop_kind(r[0]);
+                o[2..].copy_from_slice(&r[2..len]);
+                return Some(Transmit {
+                    iface,
+                    dest: Dest::Unicast(peer),
+                    len,
+                });
+            }
+        }
         if let Some((iface, peer, len)) = self.live.poll_with_key(now, Some(&self.x_pub), buf) {
+            // About one probe in eight is followed by a reserved hop packet. Its choice and
+            // contents come from the probe's nonce, not from `rng`: greasing leaves every
+            // other random choice the node makes as it was.
+            if buf.get(1) == Some(&liveness::KIND_PROBE)
+                && self.grease_on(iface)
+                && let Some(n) = buf.get(2..liveness::PROBE_LEN)
+            {
+                let h = grease_mix(u32::from_le_bytes([n[0], n[1], n[2], n[3]]));
+                if h >> 61 == 0 {
+                    self.grease_hop = ZeroOpt::Some((iface, peer, h));
+                }
+            }
             return Some(Transmit {
                 iface,
                 dest: Dest::Unicast(peer),

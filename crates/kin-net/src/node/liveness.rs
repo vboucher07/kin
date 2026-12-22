@@ -30,7 +30,7 @@ const PAIR_BYTES: u64 = 64;
 pub const PROBE_LEN: usize = 6;
 /// Length of a first-contact probe or answer carrying the sender's 32-byte X25519 hop key.
 pub const PROBE_KEY_LEN: usize = PROBE_LEN + 32;
-const KIND_PROBE: u8 = 2;
+pub(crate) const KIND_PROBE: u8 = 2;
 const KIND_ANSWER: u8 = 3;
 /// Answers waiting to be sent: `(iface, peer, nonce, include_key)`.
 const ANSWERS: usize = if cfg!(feature = "alloc") { 16 } else { 4 };

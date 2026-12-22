@@ -1478,6 +1478,23 @@ pub mod param {
     /// The extensions the sender supports: a list of varints (`docs/spec/transport.md` §7). A
     /// frame type or key phase added after 1.0.0 is used only when the peer lists its extension.
     pub const EXTENSIONS: u64 = 0x09;
+
+    /// The `n`th reserved ID, `27 + 31·n` (`docs/spec/transport.md` §7.1): never given a
+    /// meaning, and sent now and then so that receivers keep skipping unknown parameters.
+    pub const fn grease(n: u32) -> u64 {
+        27 + 31 * n as u64
+    }
+
+    /// Whether `id` is one of the reserved IDs ([`grease`]).
+    pub const fn is_grease(id: u64) -> bool {
+        id % 31 == 27
+    }
+}
+
+/// The `n`th reserved hop sub-kind (`n` in 0–7: 27, 58, …, 244; `docs/spec/wire.md` §9): never
+/// given a meaning, sent now and then so that receivers keep dropping unknown sub-kinds.
+pub const fn grease_hop_kind(n: u8) -> u8 {
+    27 + 31 * (n % 8)
 }
 
 /// The plaintext of a handshake payload: the sender's link ID and transport parameters.
