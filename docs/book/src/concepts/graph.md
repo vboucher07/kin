@@ -234,7 +234,7 @@ let outcome = client.action_result(MOVE, id, Duration::from_secs(60))?;
 ```
 
 The node keeps the outcomes of its last 64 finished actions, so the result can be asked for after the
-action ended. Tokens on calls (#46) aren't checked yet.
+action ended. Grants on calls aren't checked yet (#194).
 
 ## Site time
 
@@ -306,6 +306,6 @@ board stamps them. That's measured against the board's own clock with `SiteClock
 
 ## Not implemented yet
 
-Capability tokens on subscriptions and calls (#46), the local path on systems other than Linux, and coarse
-site time for microcontrollers without a clock (from the home node's signed announces, #46). The command-line
+Grants on subscriptions, calls and actions (#194), the local path on systems other than Linux, and coarse
+site time for microcontrollers without a clock (from the home node's signed announces). The command-line
 tools are in [the graph from the command line](../getting-started/graph-cli.md).
