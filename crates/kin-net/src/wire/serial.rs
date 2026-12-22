@@ -73,6 +73,7 @@ pub fn encode(packet: &[u8], out: &mut [u8]) -> Option<usize> {
 
 /// Why a received frame was dropped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum FrameError {
     /// Longer than the deframer's buffer.
     TooLong,

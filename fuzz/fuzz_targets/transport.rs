@@ -14,12 +14,7 @@ use libfuzzer_sys::fuzz_target;
 type Mcu = Transport<[u8; 1024], 2, 16, 8>;
 type Pc = Transport<Vec<u8>, 4, 64, 32>;
 
-const PARAMS: Params = Params {
-    initial_max_data: 4096,
-    initial_max_stream_data: 1024,
-    max_streams: 2,
-    max_streams_uni: 2,
-};
+const PARAMS: Params = Params::new(4096, 1024, 2, 2);
 
 fuzz_target!(|data: &[u8]| {
     let Some((&mode, script)) = data.split_first() else {

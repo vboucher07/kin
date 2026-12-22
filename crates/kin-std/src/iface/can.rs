@@ -43,6 +43,7 @@ type Queued = (u8, Vec<u8>);
 
 /// What a CAN interface is configured with.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct CanConfig {
     /// SocketCAN interface, e.g. `can0`.
     pub dev: String,
@@ -54,6 +55,20 @@ pub struct CanConfig {
     pub frame_len: usize,
     /// Identifier prefix (13 bits).
     pub prefix: u16,
+}
+
+impl CanConfig {
+    /// Classic CAN (8-byte frames) on `dev` as bus address `node`, with the default identifier
+    /// prefix.
+    pub fn new(dev: impl Into<String>, node: u8) -> Self {
+        CanConfig {
+            dev: dev.into(),
+            node,
+            fd: false,
+            frame_len: 8,
+            prefix: kin_net::wire::can::DEFAULT_PREFIX,
+        }
+    }
 }
 
 /// A CAN interface (see the module docs).

@@ -424,13 +424,7 @@ fn pc_pair_with(window: usize, mkcfg: impl Fn(bool) -> Config) -> [Box<Pc>; 2] {
             vec![0u8; 16 * 1024],
         ))
     };
-    let params = Params {
-        initial_max_data: 4 * window as u64,
-        initial_max_stream_data: window as u64,
-        // The default credit split for 4 slots: the peer may hold N/4 of each kind.
-        max_streams: 1,
-        max_streams_uni: 1,
-    };
+    let params = Params::new(4 * window as u64, window as u64, 1, 1);
     let a = mk(true, params);
     let b = mk(false, params);
     assert_eq!(a.local_params(), params);
@@ -526,12 +520,7 @@ fn mcu_pair(cc: CongestionControl) -> [Box<Mcu>; 2] {
         });
         Box::new(Mcu::new(cfg, peer, bufs, [0u8; 2048], [0u8; 2048]))
     };
-    let params = Params {
-        initial_max_data: 4096,
-        initial_max_stream_data: 2048,
-        max_streams: 1,
-        max_streams_uni: 0,
-    };
+    let params = Params::new(4096, 2048, 1, 0);
     [mk(true, params), mk(false, params)]
 }
 
@@ -739,9 +728,10 @@ fn one_way_transfer_never_waits_for_timers() {
     const WINDOW: usize = 8 << 20;
     const TOTAL: u64 = 48 << 20;
     // Time never advances, so pacing (which releases packets as time passes) is off.
-    let [mut a, mut b] = pc_pair_with(WINDOW, |i| Config {
-        pacing: false,
-        ..Config::new(i)
+    let [mut a, mut b] = pc_pair_with(WINDOW, |i| {
+        let mut c = Config::new(i);
+        c.pacing = false;
+        c
     });
     let now = Instant(1);
     let sid = a.open_stream().unwrap();
@@ -865,9 +855,10 @@ fn run_cc(name: &str, mkcfg: impl Fn(bool) -> Config + Copy) -> Vec<Outcome> {
 }
 
 fn newreno_unpaced(initiator: bool) -> Config {
-    Config {
-        pacing: false,
-        ..Config::new(initiator).with_congestion(CongestionControl::NewReno)
+    {
+        let mut c = Config::new(initiator).with_congestion(CongestionControl::NewReno);
+        c.pacing = false;
+        c
     }
 }
 
@@ -938,12 +929,7 @@ fn big_pair_with(window: usize, mkcfg: impl Fn(bool) -> Config) -> [Box<Big>; 2]
         });
         Box::new(Big::new(
             mkcfg(initiator),
-            Params {
-                initial_max_data: 0,
-                initial_max_stream_data: 0,
-                max_streams: 0,
-                max_streams_uni: 0,
-            },
+            Params::new(0, 0, 0, 0),
             bufs,
             vec![0u8; 64 * 1024],
             vec![0u8; 64 * 1024],
@@ -1298,9 +1284,10 @@ fn stream_credit_backpressure() {
     use kin_net::stream::{MessageOpts, StreamEvent, error_code};
     use kin_net::wire::frame::{Frame, StreamFrame};
     let mut net = Net::new(
-        big_pair_with(64 * 1024, |i| Config {
-            max_streams_uni: Some(2),
-            ..Config::new(i)
+        big_pair_with(64 * 1024, |i| {
+            let mut c = Config::new(i);
+            c.max_streams_uni = Some(2);
+            c
         }),
         LAN100,
         41,
@@ -1355,9 +1342,10 @@ fn stream_credit_backpressure() {
         Err(StreamError::NoSlot)
     );
     // Out-of-order opening and the limit, with hand-made frames into a fresh receiver.
-    let [_, mut b] = big_pair_with(64 * 1024, |i| Config {
-        max_streams_uni: Some(2),
-        ..Config::new(i)
+    let [_, mut b] = big_pair_with(64 * 1024, |i| {
+        let mut c = Config::new(i);
+        c.max_streams_uni = Some(2);
+        c
     });
     let frame = |id: u64, data: &'static [u8]| {
         let mut p = vec![0u8; 64];
@@ -1545,10 +1533,9 @@ fn messages_expire_under_loss_bulk_exact() {
             net.io();
             // A: a message every 33 ms for 3 s, deadline 120 ms; bulk kept full.
             if net.now >= next_msg && next_msg < 3_000_000 {
-                let opts = MessageOpts {
-                    urgency: 1,
-                    deadline: Some(Instant(net.now + 120_000)),
-                };
+                let mut opts = MessageOpts::default();
+                opts.urgency = 1;
+                opts.deadline = Some(Instant(net.now + 120_000));
                 match net.ep[0].send_message(&msg(k), opts) {
                     Ok(id) => {
                         sent += 1;
@@ -1610,6 +1597,7 @@ fn messages_expire_under_loss_bulk_exact() {
                     }
                     StreamEvent::MessageStarted { .. } => {}
                     StreamEvent::Reset { .. } => panic!("bulk stream reset"),
+                    _ => {}
                 }
             }
             net.transmit();
@@ -1675,9 +1663,11 @@ fn messages_expire_under_loss_bulk_exact() {
 fn datagram_urgency_and_deadline() {
     use kin_net::stream::MessageOpts;
     let [mut a, mut b] = big_pair(4096);
-    let at = |urgency: u8, deadline: Option<u64>| MessageOpts {
-        urgency,
-        deadline: deadline.map(Instant),
+    let at = |urgency: u8, deadline: Option<u64>| {
+        let mut c = MessageOpts::default();
+        c.urgency = urgency;
+        c.deadline = deadline.map(Instant);
+        c
     };
     a.send_datagram_with(b"late-5", at(5, None)).unwrap();
     a.send_datagram_with(b"expires", at(0, Some(1_000)))
@@ -1861,10 +1851,9 @@ fn std_video_60fps_200ms_20pct_loss_no_credit_stall() {
     loop {
         net.io();
         if k < frames && net.now >= next {
-            let opts = MessageOpts {
-                urgency: if k.is_multiple_of(60) { 1 } else { 2 },
-                deadline: Some(Instant(net.now + 200_000)),
-            };
+            let mut opts = MessageOpts::default();
+            opts.urgency = if k.is_multiple_of(60) { 1 } else { 2 };
+            opts.deadline = Some(Instant(net.now + 200_000));
             match net.ep[0].send_message(&frame(k), opts) {
                 Ok(id) => {
                     sent += 1;
@@ -1895,6 +1884,7 @@ fn std_video_60fps_200ms_20pct_loss_no_credit_stall() {
                     dropped += 1;
                 }
                 StreamEvent::Reset { .. } => panic!("no bidirectional streams here"),
+                _ => {}
             }
         }
         net.transmit();

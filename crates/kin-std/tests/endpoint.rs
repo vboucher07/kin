@@ -19,10 +19,11 @@ fn bind(seed: u8, threads: usize, peers: Vec<SocketAddr>) -> Endpoint {
     let mut cfg = EndpointConfig::new([seed; 32]);
     cfg.port = 0;
     cfg.peers = peers;
-    cfg.driver = DriverOptions {
-        threads,
-        broadcast: false,
-        ..DriverOptions::default()
+    cfg.driver = {
+        let mut c = DriverOptions::default();
+        c.threads = threads;
+        c.broadcast = false;
+        c
     };
     Endpoint::bind(cfg).unwrap()
 }
@@ -234,10 +235,11 @@ fn idle_close_ends_timeout_polling() {
     let bind_quick = |seed: u8| {
         let mut cfg = EndpointConfig::new([seed; 32]);
         cfg.port = 0;
-        cfg.driver = DriverOptions {
-            threads: 1,
-            broadcast: false,
-            ..DriverOptions::default()
+        cfg.driver = {
+            let mut c = DriverOptions::default();
+            c.threads = 1;
+            c.broadcast = false;
+            c
         };
         cfg.configure_node = Some(quick);
         Endpoint::bind(cfg).unwrap()
@@ -488,11 +490,12 @@ fn announces_are_reported() {
 fn portable_io_wakes_driver() {
     let mut cfg = EndpointConfig::new([60; 32]);
     cfg.port = 0;
-    cfg.driver = DriverOptions {
-        threads: 1,
-        broadcast: false,
-        batch: kin_std::sys::Config::PORTABLE,
-        ..DriverOptions::default()
+    cfg.driver = {
+        let mut c = DriverOptions::default();
+        c.threads = 1;
+        c.broadcast = false;
+        c.batch = kin_std::sys::Config::PORTABLE;
+        c
     };
     let client = Endpoint::bind(cfg.clone()).unwrap();
     cfg.seed = [61; 32];
@@ -589,6 +592,7 @@ fn latest_messages_replace_queued_ones() {
                     assert_eq!(error_code, kin_net::stream::reset_code::SUPERSEDED);
                     dropped += 1;
                 }
+                m => panic!("unexpected {m:?}"),
             }
         }
         conn.send_message(b"ok", MessageOpts::default()).unwrap();
@@ -640,6 +644,7 @@ fn message_deadlines() {
                     assert_eq!(error_code, kin_net::stream::reset_code::EXPIRED);
                     dropped += 1;
                 }
+                m => panic!("unexpected {m:?}"),
             }
         }
         // "last" is more urgent than the large messages, so it can overtake the notices of the
@@ -1092,10 +1097,11 @@ fn sessions_on_every_shard_reroute_when_a_relay_goes() {
             *keepalive = None;
         }
         cfg.interfaces = vec![udp];
-        cfg.driver = DriverOptions {
-            threads,
-            broadcast: false,
-            ..DriverOptions::default()
+        cfg.driver = {
+            let mut c = DriverOptions::default();
+            c.threads = threads;
+            c.broadcast = false;
+            c
         };
         cfg.configure_node = Some(|c| c.multipath = false);
         Endpoint::bind(cfg).unwrap()

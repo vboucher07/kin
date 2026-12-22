@@ -44,9 +44,10 @@ fn node_id(i: usize) -> Identity {
 }
 
 fn bb_link(cost: u64) -> IfaceParams {
-    IfaceParams {
-        area: AREA_BACKBONE,
-        ..link(cost, 1_000_000_000)
+    {
+        let mut c = link(cost, 1_000_000_000);
+        c.area = AREA_BACKBONE;
+        c
     }
 }
 

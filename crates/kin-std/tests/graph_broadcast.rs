@@ -61,22 +61,17 @@ fn channel(stations: usize, mute: Arc<AtomicBool>) -> String {
 
 fn station(seed: u8, addr: &str, node: u8) -> Endpoint {
     let mut cfg = EndpointConfig::new([seed; 32]);
-    cfg.interfaces = vec![IfaceConfig {
-        name: "radio".into(),
-        kind: IfaceKind::Kiss(KissConfig {
-            target: KissTarget::Tcp(addr.into()),
-            port: 0,
-            node: Some(node),
-        }),
-        rate: Some(10_000_000),
-        cost: None,
-        relay: true,
-        relay_share: None,
-        relay_policy: kin_net::node::RelayPolicy::Cap,
-        mtu: None,
-        key_file: None,
-        area: None,
-        arq: false,
+    cfg.interfaces = vec![{
+        let mut iface = IfaceConfig::new(
+            "radio",
+            IfaceKind::Kiss({
+                let mut c = KissConfig::new(KissTarget::Tcp(addr.into()));
+                c.node = Some(node);
+                c
+            }),
+        );
+        iface.rate = Some(10_000_000);
+        iface
     }];
     Endpoint::bind(cfg).unwrap()
 }

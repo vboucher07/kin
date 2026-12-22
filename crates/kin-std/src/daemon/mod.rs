@@ -64,6 +64,7 @@ pub const SYSTEM_GROUP: &str = "kin";
 
 /// Where the daemon listens.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct DaemonConfig {
     /// The socket path.
     pub socket: PathBuf,

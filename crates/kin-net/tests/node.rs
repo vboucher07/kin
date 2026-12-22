@@ -361,24 +361,20 @@ fn messages_and_drops() {
         .send_message(a, &big, MessageOpts::default())
         .unwrap();
     let m2 = sim.nodes[0]
-        .send_message(
-            a,
-            b"too late",
-            MessageOpts {
-                urgency: 1,
-                deadline: Some(now),
-            },
-        )
+        .send_message(a, b"too late", {
+            let mut c = MessageOpts::default();
+            c.urgency = 1;
+            c.deadline = Some(now);
+            c
+        })
         .unwrap();
     let m3 = sim.nodes[0]
-        .send_message(
-            a,
-            b"urgent",
-            MessageOpts {
-                urgency: 0,
-                deadline: Some(now.add_ms(500)),
-            },
-        )
+        .send_message(a, b"urgent", {
+            let mut c = MessageOpts::default();
+            c.urgency = 0;
+            c.deadline = Some(now.add_ms(500));
+            c
+        })
         .unwrap();
     sim.flush();
     sim.run_until(2000, |s| {
@@ -487,13 +483,11 @@ fn connect_and_datagram() {
 fn datagram_bounded_by_path_mtu() {
     let mut sim = Sim::new(3, 0.0, 3);
     sim.nodes[2]
-        .set_interface(
-            0,
-            IfaceParams {
-                mtu: 251,
-                ..IfaceParams::DEFAULT
-            },
-        )
+        .set_interface(0, {
+            let mut c = IfaceParams::DEFAULT;
+            c.mtu = 251;
+            c
+        })
         .unwrap();
     sim.run_for(10);
     let (a, b) = sim.connect(0, 2);
@@ -648,10 +642,8 @@ fn keepalive_then_idle_timeout() {
 
 #[test]
 fn idle_timeout_without_path_loss_detection() {
-    let cfg = NodeConfig {
-        path_lost_ms: 0,
-        ..NodeConfig::new()
-    };
+    let mut cfg = NodeConfig::new();
+    cfg.path_lost_ms = 0;
     let mut sim = Sim::with_config(2, 0.0, 7, cfg);
     sim.run_for(10);
     let (_a, _b) = sim.connect(0, 1);
@@ -909,14 +901,12 @@ fn idle_timeout_after_peer_vanishes_mid_stream() {
                 *tick = t;
                 if sending {
                     let now = Instant(sim.now);
-                    let _ = sim.nodes[1].send_message(
-                        b,
-                        &frame,
-                        MessageOpts {
-                            urgency: 2,
-                            deadline: Some(now.add_ms(200)),
-                        },
-                    );
+                    let _ = sim.nodes[1].send_message(b, &frame, {
+                        let mut c = MessageOpts::default();
+                        c.urgency = 2;
+                        c.deadline = Some(now.add_ms(200));
+                        c
+                    });
                 }
                 if probes && t.is_multiple_of(6) {
                     let _ = sim.nodes[0].send_datagram(a, b"T12345678");
@@ -1315,7 +1305,6 @@ fn rp2040_firmware_node_accepts_a_session() {
             ip.cost = 1 + 100_000_000 / bps;
             ip.rate = kin_net::wire::rate::encode_floor(bps);
             ip.shared = false;
-            ip.relay_share = 100;
             fw.set_interface(iface, ip).unwrap();
         }
         let d = fw.add_destination("kin.node").unwrap();
@@ -1914,13 +1903,11 @@ fn pq_auth_over_v2_addresses_end_to_end() {
         sim.nodes[0] = TestNode::new_std(Identity::from_seed(&[1; 32]), XorShift(11), cfg_i);
         sim.nodes[1] = TestNode::new_std(Identity::from_seed(&[2; 32]), XorShift(22), cfg);
         for node in &mut sim.nodes {
-            node.set_interface(
-                0,
-                IfaceParams {
-                    mtu: 1400,
-                    ..IfaceParams::DEFAULT
-                },
-            )
+            node.set_interface(0, {
+                let mut c = IfaceParams::DEFAULT;
+                c.mtu = 1400;
+                c
+            })
             .unwrap();
         }
         let d = sim.nodes[1].add_destination(APP).unwrap();

@@ -628,10 +628,8 @@ pub(crate) fn endpoint(o: &Opts, threads: usize) -> Result<Endpoint> {
 
 /// Binds the endpoint with `threads` driver threads.
 pub(crate) fn bind_endpoint(o: &Opts, threads: usize) -> Result<Endpoint> {
-    let mut driver = DriverOptions {
-        threads,
-        ..DriverOptions::default()
-    };
+    let mut driver = DriverOptions::default();
+    driver.threads = threads;
     driver.batch.gso = !o.no_gso;
     let id_path = identity_path(o)?;
     let seed = identity_file::load_or_create(&id_path)

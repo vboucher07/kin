@@ -83,6 +83,7 @@ const D_PRNG_KEY: u8 = 0xff;
 
 /// Errors returned by LMS/HSS operations.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum LmsError {
     /// Unknown or unsupported parameter set, or mismatched LMS/LM-OTS hash sizes.
     UnsupportedParam,
@@ -111,6 +112,7 @@ impl core::fmt::Display for LmsError {
 /// LM-OTS one-time signature parameter sets (RFC 8554 Table 1 + NIST SP 800-208 Table 1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
+#[non_exhaustive]
 pub enum LmotsParam {
     /// SHA-256 with Winternitz width 1.
     Sha256N32W1 = 1,
@@ -225,6 +227,7 @@ impl LmotsParam {
 /// LMS Merkle tree parameter sets (RFC 8554 Table 2 + NIST SP 800-208 Table 2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
+#[non_exhaustive]
 pub enum LmsParam {
     /// SHA-256 with tree height 5.
     Sha256M32H5 = 5,

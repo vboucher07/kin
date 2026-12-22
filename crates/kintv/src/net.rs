@@ -91,9 +91,10 @@ pub fn open_endpoint(o: &NetOpts) -> Result<(Endpoint, String)> {
         let mut cfg = EndpointConfig::new(seed);
         cfg.port = port;
         cfg.peers = o.peers.clone();
-        cfg.driver = DriverOptions {
-            threads: 2,
-            ..DriverOptions::default()
+        cfg.driver = {
+            let mut c = DriverOptions::default();
+            c.threads = 2;
+            c
         };
         Endpoint::bind(cfg)
     };

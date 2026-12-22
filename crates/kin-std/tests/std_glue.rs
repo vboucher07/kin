@@ -137,10 +137,11 @@ fn announce_chain_cache_round_trip_and_permissions() {
         cfg.port = 0;
         cfg.address_v2 = true;
         cfg.announce_chain = true;
-        cfg.driver = DriverOptions {
-            threads: 2,
-            broadcast: false,
-            ..DriverOptions::default()
+        cfg.driver = {
+            let mut c = DriverOptions::default();
+            c.threads = 2;
+            c.broadcast = false;
+            c
         };
         let ep = Endpoint::bind(cfg).unwrap();
         ep.set_chain_cache_path(&id_path);

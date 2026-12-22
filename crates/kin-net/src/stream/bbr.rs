@@ -93,6 +93,7 @@ const PATH_LONGER_ROUNDS: u8 = 2;
 
 /// BBR's state machine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum BbrState {
     /// Exponential search for the bottleneck bandwidth.
     Startup,

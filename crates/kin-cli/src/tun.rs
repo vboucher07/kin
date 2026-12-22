@@ -132,12 +132,11 @@ pub(crate) fn run(o: &Opts, args: &[&str]) -> Result<()> {
     if dns {
         start_dns(&ep, &actual_name, self_ip, dns_port, setup);
     }
-    let cfg = TunConfig {
-        mtu,
-        idle,
-        connect_timeout: Duration::from_secs(15),
-        reannounce: REANNOUNCE,
-    };
+    let mut cfg = TunConfig::default();
+    cfg.mtu = mtu;
+    cfg.idle = idle;
+    cfg.connect_timeout = Duration::from_secs(15);
+    cfg.reannounce = REANNOUNCE;
     let stop = Arc::new(AtomicBool::new(false));
     run_tun_bridge(ep, tun, cfg, stop).map_err(|e| format!("tun {actual_name}: {e}"))
 }

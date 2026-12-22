@@ -103,16 +103,18 @@ pub(crate) fn setup(c: &NetConfig, dir: &Path) -> Result<AreaSetup> {
         .as_deref()
         .map(|p| load_pq_area(&rel(p)))
         .transpose()?;
-    Ok(AreaSetup {
-        pq_area,
-        pq_records: c.pq_records,
-        cert,
-        hint: c.area_hint,
-        direct_links: c.direct_links,
-        dht: c.dht,
-        dht_key,
-        global: c.global.clone(),
-        site_check: Some(kin_web::sitedht::check),
+    Ok({
+        let mut cfg = AreaSetup::default();
+        cfg.pq_area = pq_area;
+        cfg.pq_records = c.pq_records;
+        cfg.cert = cert;
+        cfg.hint = c.area_hint;
+        cfg.direct_links = c.direct_links;
+        cfg.dht = c.dht;
+        cfg.dht_key = dht_key;
+        cfg.global = c.global.clone();
+        cfg.site_check = Some(kin_web::sitedht::check);
+        cfg
     })
 }
 

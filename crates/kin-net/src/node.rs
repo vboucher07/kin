@@ -291,6 +291,7 @@ pub const SLOW_IFACE_BPS: u64 = 10_000_000;
 
 /// Run-time node settings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct NodeConfig {
     /// Length of the link IDs this node picks (1–8). Longer = fewer collisions and harder to
     /// guess; shorter = less overhead per packet.
@@ -491,6 +492,7 @@ impl NodeConfig {
 
 /// What the node knows about one of its interfaces ([`Node::set_interface`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct IfaceParams {
     /// Routing cost of a hop over this interface.
     pub cost: u64,
@@ -1079,6 +1081,7 @@ pub enum Relayed {
 
 /// Why a session ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum CloseReason {
     /// The handshake got no valid response.
     HandshakeTimeout,
@@ -1359,6 +1362,7 @@ impl FixedGroups {
 
 /// Something the application should know about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Event {
     /// A valid announce with a new address or a higher sequence number.
     AnnounceHeard {
@@ -1436,6 +1440,7 @@ pub enum Event {
 
 /// Who a session is with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct SessionInfo {
     /// We sent the initiation.
     pub initiator: bool,
@@ -1511,6 +1516,7 @@ pub struct TraceHop {
 
 /// Command errors.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Error {
     /// The address isn't in the announce table.
     UnknownDestination,
@@ -1563,6 +1569,7 @@ impl core::fmt::Display for Error {
 
 /// Counters of dropped input, for tests and diagnostics.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct NodeStats {
     /// Packets dropped: malformed, unsupported, unknown link ID, failed authentication,
     /// handshakes for other destinations, and so on.

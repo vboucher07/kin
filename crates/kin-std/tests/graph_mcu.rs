@@ -150,10 +150,11 @@ fn a_board_publishes_and_serves() {
     let mut cfg = EndpointConfig::new([0x78; 32]);
     cfg.port = 0;
     cfg.peers = vec![board_addr];
-    cfg.driver = DriverOptions {
-        threads: 1,
-        broadcast: false,
-        ..DriverOptions::default()
+    cfg.driver = {
+        let mut c = DriverOptions::default();
+        c.threads = 1;
+        c.broadcast = false;
+        c
     };
     let ep = Endpoint::bind(cfg).unwrap();
     let stop = Arc::new(AtomicBool::new(false));

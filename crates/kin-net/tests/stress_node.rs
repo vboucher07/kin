@@ -412,25 +412,19 @@ fn s2_api_misuse() {
     );
     t!(
         "message urgency 200",
-        n[0].send_message(
-            sa,
-            b"x",
-            MessageOpts {
-                urgency: 200,
-                ..Default::default()
-            }
-        )
+        n[0].send_message(sa, b"x", {
+            let mut c = MessageOpts::default();
+            c.urgency = 200;
+            c
+        })
     );
     t!(
         "message deadline in past",
-        n[0].send_message(
-            sa,
-            b"x",
-            MessageOpts {
-                deadline: Some(Instant(0)),
-                ..Default::default()
-            }
-        )
+        n[0].send_message(sa, b"x", {
+            let mut c = MessageOpts::default();
+            c.deadline = Some(Instant(0));
+            c
+        })
     );
     t!("refuse unknown message", n[1].refuse_message(sb, 12345));
     t!("read_message unknown", n[1].read_message(sb, 3, &mut buf));
@@ -473,43 +467,35 @@ fn s2_api_misuse() {
     t!("interface(200)", n[0].interface(200).cost);
     t!(
         "set_interface mtu 0",
-        n[0].set_interface(
-            1,
-            IfaceParams {
-                mtu: 0,
-                ..IfaceParams::DEFAULT
-            }
-        )
+        n[0].set_interface(1, {
+            let mut c = IfaceParams::DEFAULT;
+            c.mtu = 0;
+            c
+        })
     );
     t!(
         "set_interface mtu 10",
-        n[0].set_interface(
-            2,
-            IfaceParams {
-                mtu: 10,
-                ..IfaceParams::DEFAULT
-            }
-        )
+        n[0].set_interface(2, {
+            let mut c = IfaceParams::DEFAULT;
+            c.mtu = 10;
+            c
+        })
     );
     t!(
         "set_interface rate 0",
-        n[0].set_interface(
-            3,
-            IfaceParams {
-                rate: 0,
-                ..IfaceParams::DEFAULT
-            }
-        )
+        n[0].set_interface(3, {
+            let mut c = IfaceParams::DEFAULT;
+            c.rate = 0;
+            c
+        })
     );
     t!(
         "set_interface cost u64::MAX",
-        n[0].set_interface(
-            4,
-            IfaceParams {
-                cost: u64::MAX,
-                ..IfaceParams::DEFAULT
-            }
-        )
+        n[0].set_interface(4, {
+            let mut c = IfaceParams::DEFAULT;
+            c.cost = u64::MAX;
+            c
+        })
     );
     t!(
         "handle_packet on iface 200",

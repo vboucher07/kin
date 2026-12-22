@@ -14,10 +14,11 @@ use kin_std::driver::{Driver, DriverOptions, Runner};
 const APP: &str = "test.driver";
 
 fn opts(threads: usize) -> DriverOptions {
-    DriverOptions {
-        threads,
-        broadcast: false,
-        ..DriverOptions::default()
+    {
+        let mut c = DriverOptions::default();
+        c.threads = threads;
+        c.broadcast = false;
+        c
     }
 }
 

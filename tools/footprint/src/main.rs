@@ -136,13 +136,12 @@ pub extern "C" fn _start() -> ! {
             }
             #[cfg(not(feature = "m1"))]
             {
-                let opts = MessageOpts {
-                    urgency: input(55),
-                    deadline: if input(56) != 0 {
-                        Some(Instant(u64::from(input(57))))
-                    } else {
-                        None
-                    },
+                let mut opts = MessageOpts::default();
+                opts.urgency = input(55);
+                opts.deadline = if input(56) != 0 {
+                    Some(Instant(u64::from(input(57))))
+                } else {
+                    None
                 };
                 if let Ok(m) = node.send_message(id, &data, opts) {
                     let _ = node.read_message(id, m, &mut rd);

@@ -32,11 +32,22 @@ const POLL: Duration = Duration::from_millis(100);
 
 /// What an Ethernet interface is configured with.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct EthernetConfig {
     /// Network interface, e.g. `eth0`.
     pub dev: String,
     /// EtherType of Kin's frames.
     pub ethertype: u16,
+}
+
+impl EthernetConfig {
+    /// Network interface `dev` with Kin's EtherType ([`DEFAULT_ETHERTYPE`]).
+    pub fn new(dev: impl Into<String>) -> Self {
+        EthernetConfig {
+            dev: dev.into(),
+            ethertype: DEFAULT_ETHERTYPE,
+        }
+    }
 }
 
 /// MAC address ↔ peer ID, IDs handed out in order and kept.

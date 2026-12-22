@@ -1093,10 +1093,8 @@ fn announce_load_1000_destinations() {
     }
     core_links.push(m.join(&[0, 5], fast, 1));
     core_links.push(m.join(&[2, 7], fast, 1));
-    let leaf = IfaceParams {
-        relay: false,
-        ..fast
-    };
+    let mut leaf = fast;
+    leaf.relay = false;
     let mut dests = Vec::new(); // (node, destination, address)
     for h in RELAYS..RELAYS + HOSTS {
         m.join(&[(h - RELAYS) % RELAYS, h], leaf, 1);

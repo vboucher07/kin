@@ -53,9 +53,10 @@ fn main() -> io::Result<()> {
         let c = NetConfig::parse(&text).map_err(|e| io::Error::other(format!("{p}: {e:?}")))?;
         cfg.interfaces = c.ifaces;
     }
-    cfg.driver = DriverOptions {
-        threads: 1,
-        ..DriverOptions::default()
+    cfg.driver = {
+        let mut c = DriverOptions::default();
+        c.threads = 1;
+        c
     };
     let ep = Endpoint::bind(cfg)?;
     let source = source.unwrap_or(node);

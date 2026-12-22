@@ -77,11 +77,12 @@ fn bind(
     let mut cfg = EndpointConfig::new(seed);
     cfg.port = 0;
     cfg.peers = peers;
-    cfg.driver = DriverOptions {
-        threads,
-        broadcast: false,
-        thread_name: name,
-        ..DriverOptions::default()
+    cfg.driver = {
+        let mut c = DriverOptions::default();
+        c.threads = threads;
+        c.broadcast = false;
+        c.thread_name = name;
+        c
     };
     Endpoint::bind(cfg).map_err(|e| e.to_string())
 }

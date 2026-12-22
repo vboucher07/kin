@@ -37,9 +37,10 @@ fn node_id(i: usize) -> Identity {
 }
 
 fn bb_link() -> IfaceParams {
-    IfaceParams {
-        area: AREA_BACKBONE,
-        ..link(1, 1_000_000_000)
+    {
+        let mut c = link(1, 1_000_000_000);
+        c.area = AREA_BACKBONE;
+        c
     }
 }
 
@@ -407,10 +408,11 @@ fn forged_and_expired_certificates_are_rejected() {
 }
 
 fn bb_link_depth(depth: u8) -> IfaceParams {
-    IfaceParams {
-        area: AREA_BACKBONE,
-        prefix_depth: depth,
-        ..link(1, 1_000_000_000)
+    {
+        let mut c = link(1, 1_000_000_000);
+        c.area = AREA_BACKBONE;
+        c.prefix_depth = depth;
+        c
     }
 }
 

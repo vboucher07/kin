@@ -667,9 +667,11 @@ fn core_opts(d: &Driver<'_>, opts: MessageOpts) -> Option<CoreOpts> {
             Some(Instant::add_us(d.now(), us))
         }
     };
-    Some(CoreOpts {
-        urgency: opts.urgency,
-        deadline,
+    Some({
+        let mut v = CoreOpts::default();
+        v.urgency = opts.urgency;
+        v.deadline = deadline;
+        v
     })
 }
 

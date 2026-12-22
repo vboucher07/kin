@@ -8,7 +8,7 @@ use std::thread;
 use std::time::Duration;
 
 use kin_std::endpoint::{Endpoint, EndpointConfig};
-use kin_std::iface::ethernet::{DEFAULT_ETHERTYPE, EthernetConfig};
+use kin_std::iface::ethernet::EthernetConfig;
 use kin_std::iface::{IfaceConfig, IfaceKind};
 
 const APP: &str = "test.ethernet";
@@ -16,21 +16,10 @@ const T: Duration = Duration::from_secs(20);
 
 fn bind(seed: u8, dev: &str) -> Endpoint {
     let mut cfg = EndpointConfig::new([seed; 32]);
-    cfg.interfaces = vec![IfaceConfig {
-        name: "lan".into(),
-        kind: IfaceKind::Ethernet(EthernetConfig {
-            dev: dev.into(),
-            ethertype: DEFAULT_ETHERTYPE,
-        }),
-        rate: Some(1_000_000_000),
-        cost: None,
-        relay: true,
-        relay_share: None,
-        relay_policy: kin_net::node::RelayPolicy::Cap,
-        mtu: None,
-        key_file: None,
-        area: None,
-        arq: false,
+    cfg.interfaces = vec![{
+        let mut iface = IfaceConfig::new("lan", IfaceKind::Ethernet(EthernetConfig::new(dev)));
+        iface.rate = Some(1_000_000_000);
+        iface
     }];
     Endpoint::bind(cfg).unwrap()
 }

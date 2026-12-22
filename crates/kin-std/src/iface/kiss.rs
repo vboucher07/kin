@@ -35,6 +35,7 @@ pub const DEFAULT_MTU: u16 = 500;
 
 /// Where the TNC is.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum KissTarget {
     /// A serial port at a baud rate.
     Serial {
@@ -58,6 +59,7 @@ impl std::fmt::Display for KissTarget {
 
 /// What a KISS interface is configured with.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct KissConfig {
     /// Serial device or TCP address used to reach the TNC.
     pub target: KissTarget,
@@ -65,6 +67,17 @@ pub struct KissConfig {
     pub port: u8,
     /// This station's address on a shared channel; `None`: one peer.
     pub node: Option<u8>,
+}
+
+impl KissConfig {
+    /// A TNC reached through `target`, on port 0, with one peer.
+    pub fn new(target: KissTarget) -> Self {
+        KissConfig {
+            target,
+            port: 0,
+            node: None,
+        }
+    }
 }
 
 /// A KISS interface (see the module docs).

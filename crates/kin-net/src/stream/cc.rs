@@ -38,6 +38,7 @@ use crate::time::Instant;
 
 /// Which congestion controller a [`super::Transport`] uses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum CongestionControl {
     /// RFC 9002 NewReno: loss-based, halves on loss. Simple and predictable on slow links
     /// (LoRa, serial), where loss is rarely random and RTTs are long.
