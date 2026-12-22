@@ -1064,3 +1064,92 @@ fn relay_with_lan_broadcast_and_distinct_udp_ports() {
         assert_eq!(&out, b"hello");
     }
 }
+
+/// A relay that carries sessions to a server with several node threads goes away: each
+/// session re-routes through the other relay and goes on. The re-route initiation reaches
+/// whichever thread the neighbour's packets go to, which isn't always the one holding the
+/// session, so every thread gets it.
+#[test]
+fn sessions_on_every_shard_reroute_when_a_relay_goes() {
+    const N: usize = 6;
+    let r1 = bind(50, 1, Vec::new());
+    let r2 = bind(51, 1, Vec::new());
+    // One path per session, so that losing it needs a re-route: no multipath (sessions would
+    // already have a second path through the other relay) and no keepalive echoes (without
+    // their public address, the ends can't punch a direct path on loopback).
+    let one_path = |seed, threads, peers: Vec<SocketAddr>| {
+        let mut cfg = EndpointConfig::new([seed; 32]);
+        let mut udp = kin_std::iface::IfaceConfig::udp_any(0);
+        if let kin_std::iface::IfaceKind::Udp {
+            bind,
+            broadcast,
+            peers: p,
+            keepalive,
+            ..
+        } = &mut udp.kind
+        {
+            *bind = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
+            *broadcast = kin_std::iface::Broadcast::Off;
+            *p = peers;
+            *keepalive = None;
+        }
+        cfg.interfaces = vec![udp];
+        cfg.driver = DriverOptions {
+            threads,
+            broadcast: false,
+            ..DriverOptions::default()
+        };
+        cfg.configure_node = Some(|c| c.multipath = false);
+        Endpoint::bind(cfg).unwrap()
+    };
+    let client = one_path(52, 1, vec![lo(&r1), lo(&r2)]);
+    let srv = one_path(53, 5, vec![lo(&r1), lo(&r2)]);
+    assert_eq!(srv.shards(), 4);
+    let dest = srv.add_destination(APP).unwrap();
+    srv.announce_every(&dest, b"two relays", Duration::from_millis(100))
+        .unwrap();
+    client.wait_announce(&dest.address, T).unwrap();
+    let pairs: Vec<_> = (0..N)
+        .map(|_| {
+            let c = connect(&client, &dest.address);
+            let s = srv.accept_timeout(T).unwrap();
+            c.send_datagram(b"before").unwrap();
+            let mut out = [0; 16];
+            assert_eq!(s.recv_datagram_timeout(&mut out, T).unwrap(), 6);
+            (c, s)
+        })
+        .collect();
+    let mut shards: Vec<_> = pairs.iter().map(|(_, s)| s.shard()).collect();
+    shards.sort();
+    shards.dedup();
+    assert!(shards.len() > 1, "all sessions on shard {shards:?}");
+    // Drop the relay the sessions went through.
+    let (busy, other) =
+        if r1.stats().unwrap().node.packets_relayed >= r2.stats().unwrap().node.packets_relayed {
+            (r1, r2)
+        } else {
+            (r2, r1)
+        };
+    busy.shutdown();
+    drop(busy);
+    for (i, (c, s)) in pairs.iter().enumerate() {
+        let mut out = [0; 16];
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        loop {
+            let _ = c.send_datagram(b"after");
+            if s.recv_datagram_timeout(&mut out, Duration::from_millis(200))
+                .is_ok_and(|n| &out[..n] == b"after")
+            {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "session {i} (shard {}) didn't re-route",
+                s.shard()
+            );
+        }
+    }
+    // Every session moved by a re-route.
+    assert_eq!(srv.stats().unwrap().node.reroutes_accepted, N as u64);
+    drop(other);
+}

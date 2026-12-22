@@ -2410,6 +2410,25 @@ impl<'a> Driver<'a> {
         if self.handoff.len() < data.len() {
             self.handoff.resize(data.len(), 0);
         }
+        // A re-route belongs to a session that may be on any shard, and only the shard holding
+        // it can tell (by its token): every other shard gets a copy too, and this one handles
+        // it as well. Re-routes are rare (a path broke), so the copies cost little.
+        if let Some(len) = self.node.reroute_init(data, &mut self.handoff) {
+            if let Io::Shard { all, .. } = &self.io {
+                for (k, tx) in all.iter().enumerate() {
+                    if k == self.shard {
+                        continue;
+                    }
+                    let mut b = Batch {
+                        handed: true,
+                        ..Batch::default()
+                    };
+                    b.push(iface, src, peer, &self.handoff[..len]);
+                    let _ = tx.try_send(b);
+                }
+            }
+            return false;
+        }
         let Some((e, sealed)) = self.node.own_init(data, &mut self.handoff) else {
             return false;
         };

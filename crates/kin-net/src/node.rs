@@ -4811,6 +4811,37 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
         }
     }
 
+    /// A re-route initiation for one of this node's destinations (routing.md §5), hop-sealed
+    /// or not: its plain bytes are written to `out` and their length returned. It belongs to an
+    /// existing session, which only the node holding the session can recognise (by its token).
+    /// A driver that splits sessions over several nodes gives it to all of them.
+    pub fn reroute_init(&self, data: &[u8], out: &mut [u8]) -> Option<usize> {
+        let len = match arq::hop_kind(data) {
+            Some(hop_seal::KIND_SEALED_HOP) => {
+                hop_seal::unseal_hop(&self.x_secret, &self.x_pub, data, out)?
+            }
+            None => {
+                out.get_mut(..data.len())?.copy_from_slice(data);
+                data.len()
+            }
+            Some(_) => return None,
+        };
+        let plain = &out[..len];
+        let tb = peek_type(plain).ok()?;
+        if tb.packet_type != PacketType::HandshakeInit
+            || plain.get(1).is_none_or(|b| b & HOP_FLAG_REROUTE == 0)
+        {
+            return None;
+        }
+        let (h, _) = InitHeader::parse(plain).ok()?;
+        let ours = self
+            .dests
+            .iter()
+            .flatten()
+            .any(|d| d.address.0 == *h.destination);
+        ours.then_some(len)
+    }
+
     /// For a platform running several nodes (shards) behind one socket: if `data` is a handshake
     /// initiation for one of our destinations, plain or hop-sealed, returns its ephemeral key
     /// and, if it was sealed, the unsealed initiation's length in `out` (`out` needs
