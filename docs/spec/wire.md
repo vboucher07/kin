@@ -140,7 +140,7 @@ ID of an established session that is waiting for a re-route, and as a handshake 
 
 ```text
 [type 3 | flags][public key 32][name hash 8][sequence u64 LE]
-{[area ID 8] if G}{[caps 1] if C}{[post-quantum ID 32] if caps bit 4}{[chain token 32] if caps bit 6}
+{[area ID 8] if G}{[caps 1–4] if C}{[post-quantum ID 32] if caps bit 4}{[chain token 32] if caps bit 6}
 [app data length varint][app data]
 [signature 64]
 [hops 1][cost varint][rate 1]
@@ -163,7 +163,12 @@ means a capability byte follows, written only when not 0:
 | 4 | version-2 address: the post-quantum ID follows (routing.md §1) |
 | 5 | accepts the suites that authenticate the initiator with ML-KEM too (5, 7) |
 | 6 | a hash-chain token follows the post-quantum ID; the sequence is a multiple of 8 000 (routing.md §3) |
-| 7 | reserved, 0 |
+| 7 | another capability byte follows |
+
+Each capability byte after the first carries 7 more cap bits in its bits 0–6 (cap bits 7–13, 14–20 and
+21–27, low bit first), and sets bit 7 when another follows. At most 3 follow the first, and the last is not
+0. 1.0.0 defines no cap bit above 6 and writes no further byte; a receiver ignores cap bits it doesn't know.
+A later version advertises new suites and features here.
 
 `sequence` is the destination's announce counter; nodes use Unix milliseconds. Values above 2⁶³ − 1 are
 dropped. The address isn't sent: receivers derive it (routing.md §1). An empty local announce is 117 bytes.
@@ -221,7 +226,7 @@ Answered by the link driver or the node that received it, never forwarded. The f
 | 0 | echo request: "what address do you see me at?" | 19 zero bytes (so the reply is never larger) |
 | 1 | echo reply | the requester's address as seen: IPv4 ‖ port (6 bytes) or IPv6 ‖ port (18), at most 19 |
 | 2 | punch: opens the sender's NAT towards a peer | `[link ID: L][token 16]` (routing.md §5) |
-| 3 | LAN beacon, multicast | `[version 0][flags 1][port u16 BE][network tag 8]`; flag bit 0: waiting to be paired |
+| 3 | LAN beacon, multicast | `[version 0][flags 1][port u16 BE][network tag 8]`; flag bit 0: waiting to be paired; other flag bits and any bytes after the tag are ignored |
 | 4–6 | pairing (not in this version) | |
 | 7 | hop packets: a second byte gives the sub-kind, below | |
 

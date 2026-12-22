@@ -127,6 +127,11 @@ to the wire format) is a new minor version; see [CONTRIBUTING.md](CONTRIBUTING.m
 - `TunDevice::open_offload`, `TunDevice::offload` and `run_tun_bridge`.
 
 ### Changed
+- **Breaking:** announce cap bit 7 now means "another capability byte follows" (up to 3 more, 7 cap bits
+  each), so later versions can advertise new suites and features; `Announce::caps_more` and
+  `Announce::has_cap`. No node sets it yet. A LAN beacon may be longer than 13 bytes; bytes after the
+  network tag are ignored. `docs/spec/limits.md` lists the frozen format's limits and how each part is
+  extended (#203).
 - **Breaking:** the internal modules `kin_net::{announce, chain, dht, noise, path_seg, pqrec, relay,
   session}`, `kin_crypto::util` and `kin_std::sys` are public only with the new `unstable` feature, which
   is not covered by semver. `kin_crypto::field25519` is private. `kin-apps` and `kin-web` are documented

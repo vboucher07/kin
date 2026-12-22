@@ -61,8 +61,8 @@ too small shows up as a failure, never as a missed case.
 | `packet::kem_request_any` | `KemRequest::parse` (post-quantum key fetch) | 0–40 bytes | writes back to as many bytes, parsing the same | 15 s |
 | `packet::kem_reply_any` | `KemReply::parse` | 0–24 bytes | the chunk lies inside the key record; writes back identically | < 10 s |
 | `packet::handshake_frag_any` | `HandshakeFrag::parse` | 0–48 bytes | header and chunk make up the packet; writes back to bytes that parse the same | 44 s, 2 GB |
-| `packet::control_any` | `Beacon::parse`, `parse_echo_reply`, `parse_punch` | 0–32 bytes | beacon writes back identically; the punch's link ID and token have their lengths | < 10 s |
-| `packet::announce_any` | `Announce::parse`, `rewrite_announce_metric` | 0–152 bytes | signed bytes are the packet's prefix; rewriting the metric with the parsed one re-parses the same (identical bytes when the cost was minimal); a chain token only with a sequence on a slot | 28 min, under 16 GB (run it in a scope capped at 16 GB) |
+| `packet::control_any` | `Beacon::parse`, `parse_echo_reply`, `parse_punch` | 0–32 bytes | beacon writes back its first 13 bytes (later ones are ignored); the punch's link ID and token have their lengths | < 10 s |
+| `packet::announce_any` | `Announce::parse`, `rewrite_announce_metric` | 0–152 bytes (including capability bytes after the first) | signed bytes are the packet's prefix; rewriting the metric with the parsed one re-parses the same (identical bytes when the cost was minimal); a chain token only with a sequence on a slot | 46 min, under 16 GB (run it in a scope capped at 16 GB) |
 | `packet::transport_params_decode_any` | `TransportParams::decode` | 0–16 bytes | no panic | 4 min, 7 GB |
 | `packet::transport_params_round_trip_ints` | `TransportParams::encode`, `decode` | a 1-byte link ID and one of the five integer parameters, any value | encodes (`encoded_len` exact) and decodes to itself | 6 min, 14 GB |
 | `packet::transport_params_round_trip_link_early` | the same | an 8-byte link ID, early data (any time, 4 bytes), both flags | the same | 4 min, 8 GB |

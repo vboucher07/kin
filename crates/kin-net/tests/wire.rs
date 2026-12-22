@@ -1442,3 +1442,59 @@ fn announce_chain_token() {
     b[41..49].copy_from_slice(&(seq + 1).to_le_bytes());
     assert_eq!(Announce::parse(&b[..n1]).err(), Some(Error::Malformed));
 }
+
+#[test]
+fn announce_capability_bytes_after_the_first() {
+    let mut buf = [0u8; 256];
+    let n = write_announce_caps(
+        &mut buf,
+        &[1; 32],
+        &[2; 8],
+        5,
+        None,
+        ANNOUNCE_CAP_AES_GCM | ANNOUNCE_CAP_EARLY_DATA,
+        None,
+        b"",
+        |_| [3; 64],
+    )
+    .unwrap();
+    let a = Announce::parse(&buf[..n]).unwrap();
+    assert!(a.caps_more.is_empty() && a.has_cap(0) && a.has_cap(1) && !a.has_cap(7));
+    // Bit 7 set and the bytes after the first spliced in: cap bits 8 and 20.
+    let at = 1 + 32 + 8 + 8;
+    let with = |more: &[u8]| {
+        let mut p = buf[..at].to_vec();
+        p.push(buf[at] | ANNOUNCE_CAP_MORE);
+        p.extend_from_slice(more);
+        p.extend_from_slice(&buf[at + 1..n]);
+        p
+    };
+    let p = with(&[0x82, 0x40]);
+    let a = Announce::parse(&p).unwrap();
+    assert_eq!(a.caps_more, [0x82, 0x40]);
+    assert!(a.has_cap(0) && a.has_cap(8) && a.has_cap(20));
+    assert!(!a.has_cap(7) && !a.has_cap(14) && !a.has_cap(21) && !a.has_cap(27));
+    assert_eq!(a.app_data, b"");
+    // Three further bytes at most, the last not 0.
+    assert!(Announce::parse(&with(&[0x80, 0x80, 0x01])).is_ok());
+    assert_eq!(
+        Announce::parse(&with(&[0x80, 0x80, 0x80, 0x01])),
+        Err(Error::Malformed)
+    );
+    assert_eq!(Announce::parse(&with(&[0x00])), Err(Error::Malformed));
+    // A writer never sets bit 7 itself.
+    assert_eq!(
+        write_announce_caps(
+            &mut buf,
+            &[1; 32],
+            &[2; 8],
+            5,
+            None,
+            ANNOUNCE_CAP_MORE,
+            None,
+            b"",
+            |_| [3; 64]
+        ),
+        Err(Error::Malformed)
+    );
+}
