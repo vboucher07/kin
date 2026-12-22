@@ -1610,6 +1610,24 @@ enum To {
     AllExcept(Option<PeerId>),
 }
 
+// LAN broadcasts go to the bound port. A unicast peer using another
+// port needs a relay reply even when it uses the same network interface.
+fn note_udp_peer(
+    node: &mut StdNode<OsRng>,
+    link: &Iface,
+    iface: IfaceId,
+    peer: PeerId,
+    src: SocketAddr,
+) {
+    if let Iface::Udp {
+        broadcast: Some(to),
+        ..
+    } = link
+    {
+        node.set_peer_on_segment(iface, peer, src.port() == to.port());
+    }
+}
+
 impl<'a> Driver<'a> {
     fn build(r: &'a Runner, shard: usize, io: Io) -> Self {
         let shards = r.shards();
@@ -2218,6 +2236,10 @@ impl<'a> Driver<'a> {
                     }
                 }
             }
+            // Data packets cannot install a route or request one.
+            if (data[0] >> 3) & 7 != 0 {
+                note_udp_peer(&mut self.node, &self.ifaces[0], 0, peer, from);
+            }
             self.node.handle_packet(now, 0, peer, data);
         }
         self.stats.packets_received += n as u64;
@@ -2247,7 +2269,15 @@ impl<'a> Driver<'a> {
             if let Some(slot) = peers
                 .get_mut(usize::from(iface))
                 .and_then(|p| p.get_mut(usize::from(peer)))
+                && *slot != Some(src)
             {
+                note_udp_peer(
+                    &mut self.node,
+                    &self.ifaces[usize::from(iface)],
+                    iface,
+                    peer,
+                    src,
+                );
                 *slot = Some(src);
             }
         }
@@ -2800,7 +2830,15 @@ impl<'a> Driver<'a> {
                 if let Some(slot) = peers
                     .get_mut(usize::from(o.iface))
                     .and_then(|p| p.get_mut(usize::from(id)))
+                    && *slot != Some(src)
                 {
+                    note_udp_peer(
+                        &mut self.node,
+                        &self.ifaces[usize::from(o.iface)],
+                        o.iface,
+                        id,
+                        src,
+                    );
                     *slot = Some(src);
                 }
                 o.ids.push(id);
