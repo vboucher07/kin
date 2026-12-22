@@ -1732,6 +1732,13 @@ pub const ANNOUNCE_CAP_PQ_CHAIN: u8 = 0x40;
 pub const CHAIN_TOKEN_LEN: usize = 32;
 /// A chain announce's sequence is its slot times this (8 s in ms).
 pub const CHAIN_SLOT_MS: u64 = 8_000;
+/// Signed announce capability bit 7: another capability byte follows ([`Announce::caps_more`]).
+/// Each further byte carries 7 more capability bits in its bits 0–6 (cap bits 7–13, 14–20,
+/// 21–27) and has bit 7 set when yet another follows. None is defined in 1.0.0; receivers
+/// ignore cap bits they don't know.
+pub const ANNOUNCE_CAP_MORE: u8 = 0x80;
+/// The most capability bytes that may follow the first ([`ANNOUNCE_CAP_MORE`]).
+pub const MAX_CAP_MORE: usize = 3;
 
 /// A parsed announce:
 /// `[type=3 | flags][public key 32][name hash 8][sequence u64 LE]{[area ID 8] if G}{[caps 1] if C}{[pq id 32] if caps has PQ_ID}{[chain token 32] if caps has PQ_CHAIN}[app data len varint][app data][signature 64][hops 1][cost varint][rate 1]`.
@@ -1755,6 +1762,9 @@ pub struct Announce<'a> {
     pub area: Option<&'a [u8; AREA_ID_LEN]>,
     /// Signed destination capability bits (`ANNOUNCE_CAP_*`, 0 when [`ANNOUNCE_FLAG_CAPS`] is clear).
     pub caps: u8,
+    /// The capability bytes after the first, when it has [`ANNOUNCE_CAP_MORE`] (at most
+    /// [`MAX_CAP_MORE`]; empty otherwise). Read with [`Announce::has_cap`].
+    pub caps_more: &'a [u8],
     /// The post-quantum ID of a version-2 destination ([`ANNOUNCE_CAP_PQ_ID`]).
     pub pq_id: Option<&'a [u8; PQ_ID_LEN]>,
     /// The hash-chain token of the announce's slot ([`ANNOUNCE_CAP_PQ_CHAIN`]).
@@ -1769,6 +1779,21 @@ pub struct Announce<'a> {
 }
 
 impl<'a> Announce<'a> {
+    /// Whether capability bit `bit` is set: bits 0–6 in [`Announce::caps`], then 7 per byte of
+    /// [`Announce::caps_more`]. Bit 7 of each byte (another byte follows) isn't a capability.
+    pub fn has_cap(&self, bit: u32) -> bool {
+        let (byte, pos) = ((bit / 7) as usize, bit % 7);
+        let b = if byte == 0 {
+            self.caps
+        } else {
+            match self.caps_more.get(byte - 1) {
+                Some(&b) => b,
+                None => return false,
+            }
+        };
+        b & (1 << pos) != 0
+    }
+
     /// Parses an announce. Unknown flag bits are ignored (but they are signed). Errors include
     /// [`Error::UnsupportedFeature`] for the area flag in the hop byte.
     pub fn parse(packet: &'a [u8]) -> Result<Self, Error> {
@@ -1790,6 +1815,27 @@ impl<'a> Announce<'a> {
             c
         } else {
             0
+        };
+        let caps_more = if caps & ANNOUNCE_CAP_MORE != 0 {
+            let rest = r.remaining();
+            let mut n = 0;
+            loop {
+                let b = r.u8()?;
+                n += 1;
+                if b & ANNOUNCE_CAP_MORE == 0 {
+                    // The last byte carries a bit, as the first must (canonical form).
+                    if b == 0 {
+                        return Err(Error::Malformed);
+                    }
+                    break;
+                }
+                if n == MAX_CAP_MORE {
+                    return Err(Error::Malformed);
+                }
+            }
+            rest.get(..n).ok_or(Error::UnexpectedEnd)?
+        } else {
+            &[]
         };
         let pq_id = if caps & ANNOUNCE_CAP_PQ_ID != 0 {
             Some(r.array()?)
@@ -1825,6 +1871,7 @@ impl<'a> Announce<'a> {
             sequence,
             area,
             caps,
+            caps_more,
             pq_id,
             chain,
             app_data,
@@ -1939,6 +1986,10 @@ pub fn write_announce_chain(
     app_data: &[u8],
     sign: impl FnOnce(&[u8]) -> [u8; SIGNATURE_LEN],
 ) -> Result<usize, Error> {
+    // Capability bytes after the first aren't written: 1.0.0 defines none.
+    if caps & ANNOUNCE_CAP_MORE != 0 {
+        return Err(Error::Malformed);
+    }
     // The post-quantum ID and the token are present exactly when their bits say so.
     let caps = if pq_id.is_some() {
         caps | ANNOUNCE_CAP_PQ_ID
@@ -2062,16 +2113,17 @@ impl Beacon {
         Ok(BEACON_LEN)
     }
 
-    /// A version-0 beacon of exactly [`BEACON_LEN`] bytes with a non-zero port.
+    /// A version-0 beacon of at least [`BEACON_LEN`] bytes with a non-zero port. Bytes after the
+    /// network tag are ignored, so a later version can add fields.
     pub fn parse(packet: &[u8]) -> Option<Beacon> {
-        if control_kind(packet)? != CONTROL_BEACON || packet.len() != BEACON_LEN || packet[1] != 0 {
+        if control_kind(packet)? != CONTROL_BEACON || packet.len() < BEACON_LEN || packet[1] != 0 {
             return None;
         }
         let port = u16::from_be_bytes([packet[3], packet[4]]);
         (port != 0).then(|| Beacon {
             flags: packet[2],
             port,
-            tag: packet[5..].try_into().unwrap_or_default(),
+            tag: packet[5..BEACON_LEN].try_into().unwrap_or_default(),
         })
     }
 }
@@ -2161,7 +2213,11 @@ mod tests {
             b.write(&mut [0u8; BEACON_LEN - 1]),
             Err(Error::BufferTooSmall)
         );
-        // Wrong length, unknown version, port 0, another control kind.
+        // Bytes after the tag (a later version's fields) are ignored.
+        let mut longer = [0xee; BEACON_LEN + 4];
+        longer[..BEACON_LEN].copy_from_slice(&buf);
+        assert_eq!(Beacon::parse(&longer), Some(b));
+        // Too short, unknown version, port 0, another control kind.
         assert_eq!(Beacon::parse(&buf[..BEACON_LEN - 1]), None);
         let mut v = buf;
         v[1] = 1;

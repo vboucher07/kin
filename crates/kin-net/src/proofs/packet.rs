@@ -231,7 +231,7 @@ fn path_small_any() {
 }
 
 /// Control packets up to 32 bytes: no panic in the beacon, echo-reply and punch parsers;
-/// a parsed beacon writes back to the same bytes.
+/// a parsed beacon writes back to the input's first `BEACON_LEN` bytes (later bytes are ignored).
 #[kani::proof]
 #[kani::unwind(34)]
 fn control_any() {
@@ -240,7 +240,7 @@ fn control_any() {
     if let Some(b) = Beacon::parse(input) {
         let mut out = [0u8; packet::BEACON_LEN];
         assert_eq!(b.write(&mut out), Ok(packet::BEACON_LEN));
-        assert_eq!(&out[..], input);
+        assert_eq!(&out[..], &input[..packet::BEACON_LEN]);
     }
     if let Some(addr) = packet::parse_echo_reply(input) {
         assert_eq!(addr.len() + 1, n);

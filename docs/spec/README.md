@@ -17,6 +17,7 @@ version 0.1.0. Where the two differ, the code is right and this text has a bug.
 | [capability-vectors.txt](capability-vectors.txt) | Signed examples for capability tokens |
 | [mailbox.md](mailbox.md) | Offline sealed delivery and [vectors](mailbox-vectors.txt) |
 | [names.md](names.md) | Global names: labels, grants, zone logs, the root list, resolving, numbers, emergency, DNS on the TUN |
+| [limits.md](limits.md) | The frozen format's field limits, and how each part is extended without breaking 1.0.0 nodes |
 | [vectors.txt](vectors.txt) | Test vectors made by the implementation, checked by a test |
 | [check.py](check.py) | A second, independent implementation of parts of the spec in plain Python, run against the vectors |
 
@@ -73,7 +74,7 @@ version. Experimental parts can change in a minor version (1.1, 1.2, …), with 
   others in `kin-apps`) and the local daemon protocol.
 
 An incompatible change to an experimental part uses a new packet sub-type, service name or object version,
-so that an older node ignores what it does not know instead of misreading it (§1, "Unknown values"). A
+so that an older node ignores what it does not know instead of misreading it (§1, "Unknown values"). [limits.md](limits.md) lists each of these. A
 node that speaks only the old form then sees the new one as a different service.
 
 ### Not specified yet
