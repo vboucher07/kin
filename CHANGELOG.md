@@ -9,6 +9,11 @@ to the wire format) is a new minor version; see [CONTRIBUTING.md](CONTRIBUTING.m
 
 ### Added
 
+- Transport parameter 9, `extensions` (`docs/spec/transport.md` §7): the list of extensions a node
+  supports. A new frame type, or key update, is sent only to a peer that lists it, so later versions can
+  add them without breaking 1.0 nodes. 1.0.0 defines none and sends an empty list (not written at
+  all). `TransportParams::extensions` and `supports` (#202).
+
 - Store encrypted messages for sleeping devices with the optional daemon mailbox,
   deposit grants, per-sender quotas and acknowledged pickup via `kin mail`.
 
@@ -127,6 +132,8 @@ to the wire format) is a new minor version; see [CONTRIBUTING.md](CONTRIBUTING.m
 - `TunDevice::open_offload`, `TunDevice::offload` and `run_tun_bridge`.
 
 ### Changed
+- **Breaking:** `TransportParams` is `#[non_exhaustive]`, so later transport parameters can be added
+  in minor versions. Build one with `TransportParams::new(link_id)` and set the fields you need (#202).
 - **Breaking:** announce cap bit 7 now means "another capability byte follows" (up to 3 more, 7 cap bits
   each), so later versions can advertise new suites and features; `Announce::caps_more` and
   `Announce::has_cap`. No node sets it yet. A LAN beacon may be longer than 13 bytes; bytes after the

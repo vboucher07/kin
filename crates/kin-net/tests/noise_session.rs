@@ -18,19 +18,7 @@ const I_LINK: &[u8] = &[0xa1, 0xa2];
 const R_LINK: &[u8] = &[0xb1];
 
 fn params(link_id: &[u8], buf: &mut [u8]) -> usize {
-    TransportParams {
-        link_id,
-        max_packet_size: None,
-        initial_max_data: None,
-        initial_max_stream_data: None,
-        max_streams: None,
-        max_streams_uni: None,
-        hop_recovery: false,
-        early: None,
-        early_accepted: false,
-    }
-    .encode(buf)
-    .unwrap()
+    TransportParams::new(link_id).encode(buf).unwrap()
 }
 
 fn initiator() -> (Initiator, [u8; 256], usize) {

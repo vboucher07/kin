@@ -1473,6 +1473,9 @@ pub mod param {
     pub const EARLY_DATA: u64 = 0x07;
     /// The responder delivered the initiation's early data (response only; empty value).
     pub const EARLY_ACCEPTED: u64 = 0x08;
+    /// The extensions the sender supports: a list of varints (`docs/spec/transport.md` §7). A
+    /// frame type or key phase added after 1.0.0 is used only when the peer lists its extension.
+    pub const EXTENSIONS: u64 = 0x09;
 }
 
 /// The plaintext of a handshake payload: the sender's link ID and transport parameters.
@@ -1492,7 +1495,11 @@ pub mod param {
 /// The doc says "the payload carries each side's chosen link ID and transport parameters"
 /// without a layout; carrying the link ID as parameter 0 is the simplest reading (one
 /// format, no separate fixed field).
+///
+/// The struct is `#[non_exhaustive]` so later parameters can be added without breaking the API:
+/// outside this crate, start from [`TransportParams::new`] and set the fields you need.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct TransportParams<'a> {
     /// The sender's link ID: the peer puts it on every data packet it sends to the sender.
     pub link_id: &'a [u8],
@@ -1512,9 +1519,30 @@ pub struct TransportParams<'a> {
     pub early: Option<(u64, &'a [u8])>,
     /// The responder delivered the early data ([`param::EARLY_ACCEPTED`]).
     pub early_accepted: bool,
+    /// The extensions the sender supports ([`param::EXTENSIONS`]): varints one after another
+    /// (`encode` refuses a list that ends inside one; when decoding, such a last number is
+    /// ignored). Empty when the parameter is absent. Read with
+    /// [`TransportParams::extensions`] and [`TransportParams::supports`].
+    pub extensions: &'a [u8],
 }
 
 impl<'a> TransportParams<'a> {
+    /// Parameters with this link ID and every other parameter absent (`None`, `false`, empty).
+    pub const fn new(link_id: &'a [u8]) -> Self {
+        Self {
+            link_id,
+            max_packet_size: None,
+            initial_max_data: None,
+            initial_max_stream_data: None,
+            max_streams: None,
+            max_streams_uni: None,
+            hop_recovery: false,
+            early: None,
+            early_accepted: false,
+            extensions: &[],
+        }
+    }
+
     /// Decodes a handshake payload plaintext.
     pub fn decode(plaintext: &'a [u8]) -> Result<Self, Error> {
         let mut r = Reader::new(plaintext);
@@ -1523,6 +1551,7 @@ impl<'a> TransportParams<'a> {
         let mut hop_recovery: Option<bool> = None;
         let mut early = None;
         let mut early_accepted = false;
+        let mut extensions = None;
         while !r.is_empty() {
             let id = r.varint()?;
             let value = r.varint_prefixed()?;
@@ -1572,6 +1601,14 @@ impl<'a> TransportParams<'a> {
                     }
                     early_accepted = true;
                 }
+                param::EXTENSIONS => {
+                    if extensions.is_some() {
+                        return Err(Error::Malformed);
+                    }
+                    // Not checked here (a loop in this loop): `extensions()` stops at a number
+                    // cut short.
+                    extensions = Some(value);
+                }
                 _ => {} // Unknown parameter: skipped.
             }
         }
@@ -1592,7 +1629,24 @@ impl<'a> TransportParams<'a> {
             hop_recovery: hop_recovery.unwrap_or(false),
             early,
             early_accepted,
+            extensions: extensions.unwrap_or(&[]),
         })
+    }
+
+    /// The extension numbers the sender listed, in order. Unknown numbers are the caller's to
+    /// ignore. Stops at the first byte that isn't a whole varint (none, after `decode`).
+    pub fn extensions(&self) -> impl Iterator<Item = u64> + '_ {
+        let mut rest = self.extensions;
+        core::iter::from_fn(move || {
+            let (v, used) = varint::decode(rest).ok()?;
+            rest = &rest[used..];
+            Some(v)
+        })
+    }
+
+    /// Whether the sender listed extension `ext`.
+    pub fn supports(&self, ext: u64) -> bool {
+        self.extensions().any(|e| e == ext)
     }
 
     fn int_params(&self) -> [(u64, Option<u64>); 6] {
@@ -1626,14 +1680,25 @@ impl<'a> TransportParams<'a> {
         if self.early_accepted {
             len += varint::encoded_len(param::EARLY_ACCEPTED) + 1;
         }
+        if !self.extensions.is_empty() {
+            len += varint::encoded_len(param::EXTENSIONS)
+                + varint::encoded_len(self.extensions.len() as u64)
+                + self.extensions.len();
+        }
         len
     }
 
     /// Encodes the parameters (link ID first, then the integers in ID order; absent ones are
     /// omitted). Errors: [`Error::InvalidLinkIdLen`], [`Error::ValueTooLarge`] for a value
-    /// above `2^62 - 1`, [`Error::BufferTooSmall`].
+    /// above `2^62 - 1`, [`Error::Malformed`] for `extensions` that aren't whole varints,
+    /// [`Error::BufferTooSmall`].
     pub fn encode(&self, buf: &mut [u8]) -> Result<usize, Error> {
         check_link_id_len(self.link_id.len())?;
+        let mut rest = self.extensions;
+        while !rest.is_empty() {
+            let (_, used) = varint::decode(rest).map_err(|_| Error::Malformed)?;
+            rest = &rest[used..];
+        }
         let mut w = Writer::new(buf);
         w.varint(param::LINK_ID)?;
         w.varint_prefixed(self.link_id)?;
@@ -1656,6 +1721,10 @@ impl<'a> TransportParams<'a> {
         if self.early_accepted {
             w.varint(param::EARLY_ACCEPTED)?;
             w.varint(0)?;
+        }
+        if !self.extensions.is_empty() {
+            w.varint(param::EXTENSIONS)?;
+            w.varint_prefixed(self.extensions)?;
         }
         Ok(w.len())
     }

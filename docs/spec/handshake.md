@@ -132,6 +132,7 @@ malformed.
 | 6 | hop recovery | varint 1 when a hop on the path recovers lost packets; omitted otherwise |
 | 7 | early data (initiation only) | the initiator's Unix time in ms (u64 LE) ‖ one datagram for the application |
 | 8 | early data accepted (response only) | empty |
+| 9 | extensions | the extension numbers the sender supports, varints one after another; a last number cut short is ignored (transport.md §7) |
 
 Parameters left out take the receiver's defaults. Vector: `handshake.payload_alice` (`00 04 a1a2a3a4`: link
 ID `a1a2a3a4`).

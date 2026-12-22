@@ -21,17 +21,7 @@ fn hex(b: &[u8]) -> String {
 
 /// Handshake parameters with only a link ID.
 fn params(link_id: &[u8]) -> TransportParams<'_> {
-    TransportParams {
-        link_id,
-        max_packet_size: None,
-        initial_max_data: None,
-        initial_max_stream_data: None,
-        max_streams: None,
-        max_streams_uni: None,
-        hop_recovery: false,
-        early: None,
-        early_accepted: false,
-    }
+    TransportParams::new(link_id)
 }
 
 /// Every vector: `(name, hex value)`, in file order.

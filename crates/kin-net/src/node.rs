@@ -3817,6 +3817,8 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
             hop_recovery,
             early,
             early_accepted,
+            // 1.0.0 defines no extensions (docs/spec/transport.md §7).
+            extensions: &[],
         }
         .encode(out)
         .ok()

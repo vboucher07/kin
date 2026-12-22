@@ -661,6 +661,52 @@ fn close_and_errors() {
     assert!(ep[1].poll_payload(Instant(1), 0, &mut pkt).is_none());
 }
 
+/// A packet with a frame type the receiver doesn't know is dropped whole (none of its frames is
+/// acted on), and the session goes on (transport.md §7: new frame types need an extension).
+#[test]
+fn an_unknown_frame_drops_only_its_packet() {
+    use kin_net::wire::frame::{Frame, StreamFrame};
+    let mut ep = pc_pair(4096);
+    let mut pkt = vec![0u8; 256];
+    // A STREAM frame followed by frame type 0x3f, which 1.0.0 doesn't define.
+    let n = Frame::Stream(StreamFrame {
+        stream_id: 0,
+        offset: 0,
+        data: b"lost",
+        fin: false,
+        explicit_len: true,
+    })
+    .write(&mut pkt)
+    .unwrap();
+    pkt[n] = 0x3f;
+    assert!(matches!(
+        ep[1].handle_frames(Instant(0), 0, FrameIter::new(&pkt[..n + 1])),
+        Err(RecvError::Malformed(_))
+    ));
+    assert_eq!(ep[1].state(), State::Open);
+    let mut chunk = [0u8; 16];
+    assert!(
+        ep[1]
+            .stream_read(0, &mut chunk)
+            .map_or(true, |r| r.len == 0)
+    );
+    // The same data in a packet of known frames is taken.
+    let n = Frame::Stream(StreamFrame {
+        stream_id: 0,
+        offset: 0,
+        data: b"kept",
+        fin: false,
+        explicit_len: false,
+    })
+    .write(&mut pkt)
+    .unwrap();
+    ep[1]
+        .handle_frames(Instant(1), 1, FrameIter::new(&pkt[..n]))
+        .unwrap();
+    assert_eq!(ep[1].stream_read(0, &mut chunk).unwrap().len, 4);
+    assert_eq!(&chunk[..4], b"kept");
+}
+
 #[test]
 fn flow_control_violation_closes() {
     use kin_net::wire::frame::{Frame, StreamFrame};
