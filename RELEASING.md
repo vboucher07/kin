@@ -78,6 +78,30 @@ These are what `scripts/release.sh` does, for reference or for doing a release b
 A published version can never be changed or reused. If a release is broken, yank it
 (`cargo yank --version 1.2.0 <crate>`), fix it and release the next patch version.
 
+## Release candidates for a major version
+
+A major version (1.0.0 first) freezes the wire format and the API until the next one, so it is tried on real
+nodes before it is tagged:
+
+1. **Tag a release candidate** with `scripts/release.sh 1.0.0-rc.1`. It is published like any release, and
+   marked as a pre-release on GitHub. Cargo only picks it for a dependency that names it.
+2. **Run it for at least two weeks**, on:
+   - two PCs on one LAN: discovery, `ping`, `msg`, `send`, `kin tun` with an SSH session left open;
+   - two PCs that reach each other only through a relay on the internet, then directly after hole punching;
+   - a session whose relay is stopped, to see it re-route;
+   - the boards: a USB serial link, and LoRa over two radio hops;
+   - a node on the candidate talking to a node on the previous candidate (and, from 2.0, on the last
+     release). The interoperability job in CI checks the same against the last release tag.
+3. **Record what was run** in the release issue's checklist, with anything that went wrong as its own issue in
+   the version's milestone.
+4. **If a frozen part has to change** ([spec §3](docs/spec/README.md#3-stability)), change it, tag the next
+   candidate (`1.0.0-rc.2`) and start the two weeks again. Fixes that leave the format and API alone don't
+   restart the period.
+5. **Tag the release** (`scripts/release.sh 1.0.0`) once a candidate has run its two weeks without a change
+   to a frozen part. Its notes are the candidates' notes together.
+
+Minor and patch versions don't need a candidate.
+
 ## Publishing to crates.io
 
 The `publish` job authenticates with [Trusted Publishing](https://crates.io/docs/trusted-publishing): each
