@@ -146,4 +146,3 @@ number, and used only with a peer that asked for them:
 
 Everything else is extended by the rules in README §1: unknown packet versions, packet types, hop sub-kinds
 and transport parameters are dropped or skipped, and those changes need no extension number.
-
