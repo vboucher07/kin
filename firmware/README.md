@@ -256,3 +256,31 @@ iface bt-rak4631 ble addr=<board BLE address>
 - [ ] Exchange announces and `kin ping` over LoRa with a second RAK4631 or a Heltec V3 (915 MHz SF7 / 500 kHz).
 - [ ] Relay a session between USB/BLE and LoRa through the RAK4631.
 - [ ] Re-flash via `firmware/nrf52840/flash.sh` (1200-baud touch to Adafruit UF2 bootloader).
+
+## Mail pickup on the RP reference nodes
+
+Set `KIN_MAILBOX` to the home daemon's 32-digit hex `kin.mailbox` address
+at build time in `rp2040/` or `rp2350/`. For example, with that address in
+`$MAILBOX`, run `KIN_MAILBOX="$MAILBOX" cargo build --release --locked`.
+Omit the variable to disable pickup. The home must allow a classical session
+with this device. Use the board's printed recipient public key and `kin.node`
+address as the inbox for the [deposit grant](../docs/book/src/reference/cli.md#offline-mailbox).
+
+The node checks on boot, requests a route if necessary, retries after failures
+and sets a wake timer for one hour after draining the queue. These boards
+use the normal event-loop timer. They do not enter a new deep-sleep mode.
+Without a real-time clock the device trusts the home to expire messages.
+The demo queues verified values as hex on the USB console with the sender
+and digest. It acknowledges after queueing, so the host must keep up.
+It discards unauthentic boxes and logs their digest.
+
+Use test data on these development boards. The console displays plaintext,
+and development identities derived from board IDs are unsuitable for secrets.
+A product should provision a private identity and replace `accept_mail` with
+a durable, sender-authorized consumer that deduplicates by digest.
+
+Bench check with a connected board
+
+- [ ] Deposit a message while powered off, boot and check sender, digest and value.
+- [ ] Restart after pickup and verify that the home queue is empty.
+- [ ] Leave the node running and check the next hourly wake.
