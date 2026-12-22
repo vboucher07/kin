@@ -116,6 +116,8 @@ impl core::fmt::Write for Line {
     }
 }
 
+include!("../../mailbox.rs");
+
 struct Hex<'a>(&'a [u8]);
 impl core::fmt::Display for Hex<'_> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -400,6 +402,7 @@ async fn main(spawner: Spawner) {
     }
     let dest = node.add_destination("kin.node").unwrap();
     let addr = node.destination_address(dest).unwrap();
+    let mut mail = MailClient::configured(node);
     paint_stack();
 
     let (mut usb_tx, mut usb_rx) = link.split();
@@ -441,6 +444,9 @@ async fn main(spawner: Spawner) {
             );
             next_status = Now::now() + STATUS_EVERY;
         }
+        if let Some(m) = mail.as_mut() {
+            m.tick(node);
+        }
         if Now::now() >= next_announce {
             let _ = node.announce(now(), dest, b"rp2350");
             next_announce = Now::now() + ANNOUNCE_EVERY;
@@ -451,6 +457,9 @@ async fn main(spawner: Spawner) {
         }
 
         while let Some(e) = node.poll_event() {
+            if mail.as_mut().is_some_and(|m| m.event(node, e)) {
+                continue;
+            }
             match e {
                 Event::SessionUp(id) => log!("session {id:?} up"),
                 Event::SessionClosed(id, why) => log!("session {id:?} closed: {why:?}"),
@@ -495,7 +504,8 @@ async fn main(spawner: Spawner) {
             .poll_timeout()
             .map_or(next_announce, |t| Now::from_micros(t.0))
             .min(next_announce)
-            .min(next_status);
+            .min(next_status)
+            .min(mail.as_ref().map_or(next_status, |m| m.next));
         let (iface, bytes) = match select4(
             usb_rx.read_packet(&mut usb_buf),
             uart0_rx.read(&mut uart0_buf),
