@@ -19,6 +19,9 @@ use kin_std::driver::DriverOptions;
 use kin_std::endpoint::{Endpoint, EndpointConfig};
 use kin_std::graph::{CallError, GraphClient};
 
+#[path = "common/grant.rs"]
+mod grant;
+
 const T: Duration = Duration::from_secs(10);
 
 /// As a firmware would size it: 4 sessions of 4 streams of 1 KiB.
@@ -220,6 +223,9 @@ fn a_board_publishes_and_serves() {
         c.call(7, &req[..3], T),
         Err(CallError::BadRequest)
     ));
+    // A subscription and a call with a grant, which the board doesn't check (graph.md §12).
+    let reply = grant::subscribe_and_call(&ep, &addr, 1, 7, &req);
+    assert_eq!(reply, 42i32.to_le_bytes());
 
     // After unsubscribing, the counter stops coming.
     c.unsubscribe(1).unwrap();

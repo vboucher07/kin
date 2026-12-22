@@ -10,7 +10,8 @@
 //! - **Services:** calls answered from fixed buffers, by a function the firmware passes in.
 //!
 //! Not here: history (a subscriber gets values from when it subscribed), sealed topics,
-//! repeaters, actions and capability tokens. A subscription that needs one of them is refused.
+//! repeaters and actions. A subscription that needs one of them is refused. Grants (§12) aren't
+//! checked: a subscription or call that carries one is served as one without.
 //!
 //! The firmware feeds every [`Event`] of its [`Node`] to [`McuGraph::handle`], and publishes
 //! with [`McuGraph::publish`]. It announces the `kin.graph` destination with

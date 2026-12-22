@@ -579,7 +579,8 @@ type kin.Time                   type_hash 9ed4001259265e25a815ae137d0379bc
 
 ## 12. Permissions
 
-Graph resources are capability-token resources (#46), named `<site or node>/<path>` with the patterns of §2:
+Graph resources are grant resources ([capabilities.md](capabilities.md)), named `<site or node>/<path>` with
+the patterns of §2:
 
 | Action | Allows |
 |---|---|
@@ -588,9 +589,17 @@ Graph resources are capability-token resources (#46), named `<site or node>/<pat
 | `call` | calling a service |
 | `act` | sending goals to an action, and cancelling them |
 
-A subscriber presents its token in `SUBSCRIBE`, and a caller in its request. The node checks the token
-offline, one Ed25519 verification per link in the chain. Until #46 lands, a node uses an allow file of
-identities per node, like the other `kin` services, and the docs say so.
+A subscriber presents its grant in `SUBSCRIBE` (field 3, `token`), and a caller in its request
+(`token_len ‖ token`, §10); an action's goals and cancels are calls. The field holds the encoded grant chain
+of capabilities.md, at most 1024 bytes. A node that checks grants verifies the chain offline, one Ed25519
+verification per link, and answers a missing grant, or one that doesn't cover the request, with `REFUSED`
+reason 2 or call status 2 (not allowed).
+
+Nodes don't check grants yet (#194). Until they do, a node reads the field and serves the request as if it
+were absent, and access is set by an allow file of identities per node, like the other `kin` services. A
+client may send a grant to any node: one that doesn't check grants ignores it, so a client doesn't need to
+know which kind it talks to. Test vectors: `control.subscribe_grant`, `control.refused_not_allowed` and
+`service.request` in `graph-vectors.txt`.
 
 ## 13. Tools
 
