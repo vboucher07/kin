@@ -365,11 +365,40 @@ jobs:
       - name: Compare with the base branch
         run: cargo semver-checks -p kin-crypto -p kin-net -p kin-std --baseline-rev "origin/${{ github.base_ref }}"
 
+  # Wire compatibility: nodes built from this tree against nodes built from the newest 1.x release
+  # (tools/interop/run.sh), or from the base branch until 1.0.0 is tagged. A pull request labelled
+  # `breaking` skips it.
+  interop:
+    name: Interoperability with the last release
+    needs: changes
+    if: >-
+      needs.changes.outputs.code == 'true'
+      && !contains(github.event.pull_request.labels.*.name, 'breaking')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build this tree
+        run: cargo build --release --locked -p kin-cli && cp target/release/kin "$RUNNER_TEMP/kin-new"
+      - name: Build the baseline
+        run: |
+          base=$(git tag --list 'v[1-9]*' --sort=-v:refname | grep -v -- - | head -1)
+          [ -n "$base" ] || base="origin/${{ github.base_ref || 'main' }}"
+          echo "baseline: $base"
+          git worktree add "$RUNNER_TEMP/base" "$base"
+          (cd "$RUNNER_TEMP/base" && cargo build --release --locked -p kin-cli)
+          cp "$RUNNER_TEMP/base/target/release/kin" "$RUNNER_TEMP/kin-old"
+      - name: Old and new nodes together
+        run: sudo tools/interop/run.sh "$RUNNER_TEMP/kin-old" "$RUNNER_TEMP/kin-new"
+
   # The single required status check for branch protection: passes only when every job above passed.
   ci-ok:
     name: CI passed
     if: always()
-    needs: [changes, fmt, rust, debug-net, msrv, docs, firmware, cross, macos, freebsd, windows, semver]
+    needs: [changes, fmt, rust, debug-net, msrv, docs, firmware, cross, macos, freebsd, windows, semver, interop]
     runs-on: ubuntu-latest
     steps:
       # Every job passed or was skipped as not affected; none failed or was cancelled.
