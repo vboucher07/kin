@@ -70,3 +70,6 @@ Each reserved or ignored bit is written as 0 and not checked, so a later version
 | Unknown frame type | the packet is dropped, the session goes on (`an_unknown_frame_drops_only_its_packet`) |
 | Key phase 1 | the packet is dropped |
 | Type 7, path-request member `100`, unknown hop sub-kinds | dropped |
+
+Transport parameter IDs and hop sub-kinds of the form `27 + 31·n` are reserved and never defined; nodes
+send them now and then so that receivers keep skipping unknown values (transport.md §7.1).

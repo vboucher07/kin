@@ -9,6 +9,10 @@ to the wire format) is a new minor version; see [CONTRIBUTING.md](CONTRIBUTING.m
 
 ### Added
 
+- Nodes send reserved values now and then (`docs/spec/transport.md` §7.1), so that receivers keep
+  ignoring unknown ones: a reserved transport parameter (`27 + 31·n`) in about half the handshakes,
+  and a reserved hop packet after about one liveness probe in eight, only on interfaces of at least
+  1 Mbit/s. `NodeConfig::grease` turns it off. Older nodes already skip both (#204).
 - Transport parameter 9, `extensions` (`docs/spec/transport.md` §7): the list of extensions a node
   supports. A new frame type, or key update, is sent only to a peer that lists it, so later versions can
   add them without breaking 1.0 nodes. 1.0.0 defines none and sends an empty list (not written at

@@ -1774,7 +1774,9 @@ fn multipath_run(
     len: u64,
     cut: Option<u64>,
 ) -> (u64, u64, kin_net::node::NodeStats) {
-    let mut m = Mesh::new(2, seed, &[]);
+    // No reserved hop packets (NodeConfig::grease): each extra packet shifts the simulator's
+    // loss and jitter draws, and these runs compare stalls of a few seeds with a 20 ms margin.
+    let mut m = Mesh::with_config(2, seed, |_, cfg| cfg.grease = false);
     let segs: Vec<usize> = (0..links)
         .map(|k| m.join(&[0, 1], link(1, 100_000_000), 5 + 5 * k as u64))
         .collect();
@@ -1868,7 +1870,13 @@ fn multipath_relayed_run(
     cut: Option<(usize, u64)>,
 ) -> (u64, u64, kin_net::node::NodeStats, kin_net::node::NodeStats) {
     let dst = relays + 1;
-    let mut m = Mesh::new(dst + 1, seed, &[0, dst]);
+    // No reserved hop packets (NodeConfig::grease): each extra packet shifts the simulator's
+    // loss and jitter draws, and these runs compare stalls of a few seeds with a 20 ms margin.
+    let mut m = Mesh::with_config(dst + 1, seed, |i, cfg| {
+        cfg.relay = i != 0 && i != dst;
+        cfg.relay_sessions = cfg.relay;
+        cfg.grease = false;
+    });
     let mut relay_segs: Vec<Vec<usize>> = Vec::with_capacity(relays + 1);
     relay_segs.push(Vec::new());
     for r in 1..=relays {

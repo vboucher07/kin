@@ -78,6 +78,18 @@ struct Sim {
     moved: Option<(usize, u16)>,
     buf: Vec<u8>,
     last_at: Vec<Vec<u64>>,
+    /// Reserved hop packets sent (docs/spec/transport.md §7.1).
+    reserved_hops: usize,
+}
+
+/// A hop packet with a reserved sub-kind (`grease_hop_kind`).
+fn is_reserved_hop(data: &[u8]) -> bool {
+    let hop = kin_net::wire::packet::TypeByte {
+        packet_type: kin_net::wire::packet::PacketType::Control,
+        flags: kin_net::wire::packet::CONTROL_HOP,
+    }
+    .to_byte();
+    data.len() >= 3 && data[0] == hop && data[1] % 31 == 27
 }
 
 impl Sim {
@@ -111,12 +123,16 @@ impl Sim {
             moved: None,
             buf: vec![0u8; 2048],
             last_at: vec![vec![0; n]; n],
+            reserved_hops: 0,
         };
         s.flush();
         s
     }
 
     fn send(&mut self, from: usize, to: usize, data: &[u8]) {
+        if is_reserved_hop(data) {
+            self.reserved_hops += 1;
+        }
         if self.down[from] || self.down[to] || self.rng.chance(self.loss) {
             return;
         }
@@ -2287,4 +2303,54 @@ fn batch_seal_spans_and_recv_data_spans_deliver_stream() {
         "expected multi-packet batch, got {max_batch}"
     );
     assert_eq!(got, payload);
+}
+
+/// Reserved values (docs/spec/transport.md §7.1): nodes send reserved hop packets with some
+/// liveness probes, and a node receiving them, or a reserved transport parameter in every
+/// handshake, keeps working. With `grease` off, none are sent.
+#[test]
+fn reserved_values_are_sent_and_ignored() {
+    for grease in [true, false] {
+        let mut cfg = NodeConfig::new();
+        cfg.grease = grease;
+        let mut sim = Sim::with_config(3, 0.0, 70, cfg);
+        sim.run_for(10);
+        let (a, b) = sim.connect(0, 1);
+        // Quiet for 10 minutes: liveness probes between the neighbours.
+        sim.run_for(600_000);
+        if grease {
+            assert!(sim.reserved_hops > 0, "no reserved hop packet sent");
+        } else {
+            assert_eq!(sim.reserved_hops, 0);
+        }
+        // Reserved hop packets of every sub-kind, straight to node 1: dropped, not counted.
+        let dropped = sim.nodes[1].stats().packets_dropped;
+        let hop = kin_net::wire::packet::TypeByte {
+            packet_type: kin_net::wire::packet::PacketType::Control,
+            flags: kin_net::wire::packet::CONTROL_HOP,
+        }
+        .to_byte();
+        for n in 0..8 {
+            let mut p = [
+                hop,
+                kin_net::wire::packet::grease_hop_kind(n),
+                1,
+                2,
+                3,
+                4,
+                5,
+            ];
+            sim.nodes[1].handle_packet(Instant(sim.now), 0, 0, &mut p[..3 + usize::from(n % 4)]);
+        }
+        assert_eq!(sim.nodes[1].stats().packets_dropped, dropped);
+        // The session still carries data both ways.
+        sim.nodes[0].send_datagram(a, b"after").unwrap();
+        sim.nodes[1].send_datagram(b, b"back").unwrap();
+        sim.flush();
+        sim.run_for(100);
+        assert!(sim.closed(0).is_none() && sim.closed(1).is_none());
+        let mut buf = [0u8; 64];
+        assert_eq!(sim.nodes[1].recv_datagram(b, &mut buf), Some(5));
+        assert_eq!(sim.nodes[0].recv_datagram(a, &mut buf), Some(4));
+    }
 }

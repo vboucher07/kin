@@ -1497,3 +1497,22 @@ fn announce_capability_bytes_after_the_first() {
         Err(Error::Malformed)
     );
 }
+
+/// Reserved transport parameters (docs/spec/transport.md §7.1) are skipped wherever they are.
+#[test]
+fn transport_params_reserved_are_skipped() {
+    use kin_net::wire::packet::{TransportParams, param};
+    assert_eq!(param::grease(0), 27);
+    assert_eq!(param::grease(1), 58);
+    assert!(param::is_grease(param::grease(7)) && !param::is_grease(param::EXTENSIONS));
+    let known = [0x00, 0x01, 0x11, 0x01, 0x02, 0x40, 0x80];
+    let want = TransportParams::decode(&known).unwrap();
+    for (before, after) in [
+        (&[27u8, 0][..], &[][..]),
+        (&[], &[58, 4, 1, 2, 3, 4]),
+        (&[27, 1, 9], &[58, 0]),
+    ] {
+        let p = [before, &known[..], after].concat();
+        assert_eq!(TransportParams::decode(&p).unwrap(), want);
+    }
+}
