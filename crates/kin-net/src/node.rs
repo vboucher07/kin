@@ -7227,6 +7227,12 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
             order[n] = (hops, k);
             n += 1;
         }
+        // Processing a forward may drop it or change its refill deadline
+        // without producing a transmit. In that case the caller won't
+        // invalidate the cached minimum for us.
+        if n != 0 {
+            self.timeout_cache.clear();
+        }
         order[..n].sort_unstable();
         for &(_, k) in &order[..n] {
             let ZeroOpt::Some(f) = self.fwd[k] else {
