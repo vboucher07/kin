@@ -162,6 +162,8 @@ to the wire format) is a new minor version; see [CONTRIBUTING.md](CONTRIBUTING.m
   About 9 % less CPU per GB through the tunnel.
 
 ### Fixed
+- A boundary no longer looks a destination up again when the fragments of a new initiation reach it
+  out of order: only a first fragment it already forwarded counts as a retransmission (#214).
 - A session to an endpoint or daemon with several node threads now re-routes when its relay goes
   away: the re-route initiation goes to every node thread, since only the one holding the session can
   recognise it (`Node::reroute_init`). Before, it often reached another thread and the session closed

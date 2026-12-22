@@ -129,6 +129,9 @@ struct Entry {
     packets: u64,
     /// The area an initiation routed by area went to.
     area: Option<[u8; 8]>,
+    /// The first fragment of a fragmented initiation went through this label: a later one is
+    /// a retransmission (the others may arrive first and create the label).
+    first_frag: bool,
 }
 
 /// One direction of a relayed session ([`crate::node::Node::relayed`]).
@@ -310,6 +313,15 @@ impl<const N: usize> LabelTable<N> {
         }
     }
 
+    /// Records that the first fragment of `slot`'s initiation went through, and returns
+    /// whether one already had: then this one is a retransmission.
+    pub fn saw_first_frag(&mut self, slot: u16) -> bool {
+        match self.entries.get_mut(usize::from(slot)) {
+            Some(ZeroOpt::Some(e)) => core::mem::replace(&mut e.first_frag, true),
+            _ => false,
+        }
+    }
+
     /// The area `slot`'s initiation was routed to, if by area.
     pub fn area(&self, slot: u16) -> Option<[u8; 8]> {
         self.entries.get(usize::from(slot))?.as_ref()?.area
@@ -414,6 +426,7 @@ impl<const N: usize> LabelTable<N> {
                 bytes: 0,
                 packets: 0,
                 area: None,
+                first_frag: false,
             });
             self.count += 1;
             self.cursor = (i + 1) % N.max(1);

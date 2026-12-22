@@ -6425,9 +6425,11 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
             Some(s) => {
                 self.labels.touch(s, now);
                 // Still no response on a retry, toward another area: the destination may have
-                // moved areas since we resolved it, so a boundary looks it up again.
+                // moved areas since we resolved it, so a boundary looks it up again. Only a
+                // first fragment seen before is a retry: the others may arrive ahead of it.
                 #[cfg(feature = "dht")]
                 if frag.frag_idx == 0
+                    && self.labels.saw_first_frag(s)
                     && !in_bb
                     && area_out.is_some()
                     && self.labels.pair(s).is_none()
@@ -6437,7 +6439,12 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
                 s
             }
             None => match self.new_label(up, now) {
-                Some(s) => s,
+                Some(s) => {
+                    if frag.frag_idx == 0 {
+                        self.labels.saw_first_frag(s);
+                    }
+                    s
+                }
                 None => return refuse(self, out, RefuseReason::Busy),
             },
         };
