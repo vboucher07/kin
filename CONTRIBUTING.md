@@ -64,6 +64,25 @@ says so. The same goes for the commands, config directives and Rust items that e
 
 How a release is made is in [RELEASING.md](RELEASING.md).
 
+### What the public API is
+
+The versioning rules cover the public Rust API of `kin-crypto`, `kin-net` and `kin-std` as built without
+the `unstable` feature, and the `kin` command and its config file. They do not cover:
+
+- **the `unstable` feature** of `kin-crypto`, `kin-net` and `kin-std`. It makes internal modules public
+  (`kin_net::{announce, chain, dht, noise, path_seg, pqrec, relay, session}`, `kin_crypto::util`,
+  `kin_std::sys`) for Kin's own crates, firmware, tests and tools. Anything behind it can change in any
+  release. Cargo unifies features, so depending on `kin-std` also turns it on in `kin-net`: name the
+  feature yourself before using these modules;
+- **the internal crates `kin-apps` and `kin-web`**, published only because `kin-cli` depends on them.
+
+Don't use either from outside this repository unless you accept that.
+
+CI runs [`cargo-semver-checks`](https://github.com/obi1kenobi/cargo-semver-checks) on every pull request
+against the branch it targets. A pull request that breaks the API on purpose gets the `breaking` label (then
+re-run the job, which the label skips) and a line in `CHANGELOG.md`. A pull request that changes only a part
+documented as experimental gets the `experimental` label instead.
+
 ## Constraints
 
 - **Rust version.** The published crates build with Rust 1.89 (`rust-version` in `Cargo.toml`; CI checks

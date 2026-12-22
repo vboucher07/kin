@@ -184,8 +184,8 @@ version number and are released together.
 | [`kin-crypto`](crates/kin-crypto) [crates.io](https://crates.io/crates/kin-crypto) [docs](https://docs.rs/kin-crypto) | Cryptographic primitives: BLAKE2s, SHA-2, SHA-3, ChaCha20-Poly1305, AES-256-GCM, X25519, Ed25519, CPace, ML-KEM-768, ML-DSA, LMS/HSS. `no_std`. |
 | [`kin-net`](crates/kin-net) [crates.io](https://crates.io/crates/kin-net) [docs](https://docs.rs/kin-net) | The protocol, as a state machine with no I/O: wire format, handshake, sessions, streams, routing, relaying, areas, DHT. `no_std`, no `unsafe`. |
 | [`kin-std`](crates/kin-std) [crates.io](https://crates.io/crates/kin-std) [docs](https://docs.rs/kin-std) | Runs `kin-net` on an OS: UDP, TCP, serial and BLE interfaces, the multi-threaded driver, the daemon, the TUN device, and a blocking API. |
-| [`kin-apps`](crates/kin-apps) [crates.io](https://crates.io/crates/kin-apps) [docs](https://docs.rs/kin-apps) | Application protocols: file transfer, port forwarding, SOCKS5, video pipe, web pages, names. |
-| [`kin-web`](crates/kin-web) [crates.io](https://crates.io/crates/kin-web) [docs](https://docs.rs/kin-web) | Client side of `kin://` URLs: resolving names and site records, fetching pages. |
+| [`kin-apps`](crates/kin-apps) [crates.io](https://crates.io/crates/kin-apps) [docs](https://docs.rs/kin-apps) | Internal, used by `kin-cli`; no stability guarantee. Application protocols: file transfer, port forwarding, SOCKS5, video pipe, web pages, names. |
+| [`kin-web`](crates/kin-web) [crates.io](https://crates.io/crates/kin-web) [docs](https://docs.rs/kin-web) | Internal, used by `kin-cli`; no stability guarantee. Client side of `kin://` URLs: resolving names and site records, fetching pages. |
 | [`kin-cli`](crates/kin-cli) [crates.io](https://crates.io/crates/kin-cli) [docs](https://docs.rs/kin-cli) | The `kin` command and daemon. |
 | [`kin-ros2`](crates/kin-ros2) | [ROS 2 bridge](docs/book/src/getting-started/ros2.md) for graph topics, services and actions. |
 | [`kintv`](crates/kintv) | A desktop video player for files and live streams served over Kin. Optional; needs libmpv. |

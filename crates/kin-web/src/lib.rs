@@ -1,5 +1,9 @@
 //! Network client layer for Kin applications (`kin-web`).
 //!
+//! **Internal crate.** It is published because `kin-cli` depends on it, and its API changes whenever
+//! the `kin` command needs it to: it is not covered by Kin's versioning rules. To build on Kin, use
+//! [`kin-std`](https://docs.rs/kin-std) and [`kin-net`](https://docs.rs/kin-net).
+//!
 //! Bridges the sans-I/O codecs in [`kin_apps`] with live [`Endpoint`] connections from
 //! [`kin_std`], powering both the `kin` CLI and native Kin browsers:
 //!

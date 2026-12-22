@@ -286,6 +286,7 @@ impl<const N: usize> LabelTable<N> {
     }
 
     /// Whether a packet for `slot` heard from `(iface, peer)` comes from the hop it's bound to.
+    #[allow(clippy::wrong_self_convention)] // "from" names the sender, not a conversion
     pub fn from_ok(&self, slot: u16, iface: IfaceId, peer: PeerId) -> bool {
         self.entries
             .get(usize::from(slot))

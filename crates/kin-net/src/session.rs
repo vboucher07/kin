@@ -33,7 +33,16 @@ use kin_crypto::aead::{noise_nonce, open_in_place, seal_in_place};
     target_arch = "x86_64",
     all(target_arch = "aarch64", target_endian = "little")
 ))]
-use kin_crypto::aes_gcm::{Aes256Gcm, OpenIntoPacket, OpenPacket, SealPacket};
+use kin_crypto::aes_gcm::{Aes256Gcm, OpenPacket};
+// The batched seal and open paths (alloc builds with the hardware AES backend).
+#[cfg(all(
+    feature = "alloc",
+    any(
+        target_arch = "x86_64",
+        all(target_arch = "aarch64", target_endian = "little")
+    )
+))]
+use kin_crypto::aes_gcm::{OpenIntoPacket, SealPacket};
 use kin_crypto::util::{ct_eq, zeroize};
 
 /// Packet numbers must stay below this (RFC 9000's bound, which the reconstruction relies on).

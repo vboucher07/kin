@@ -12,6 +12,9 @@ categories = ["network-programming", "no-std", "cryptography"]
 
 [features]
 default = []
+# Makes internal modules public for Kin's own crates, firmware, tests and tools. They are not
+# covered by semver: anything behind this feature can change in any release.
+unstable = []
 alloc = []
 # Relaying sessions (label table). Endpoint-only builds leave it off.
 relay = []
@@ -27,7 +30,7 @@ verify-memo = ["kin-crypto/verify-memo"]
 dht = ["alloc"]
 
 [dependencies]
-kin-crypto = { workspace = true }
+kin-crypto = { workspace = true, features = ["unstable"] }
 
 [lints]
 workspace = true
@@ -37,7 +40,7 @@ workspace = true
 # without relaying (`cargo test -p kin-net`: the endpoint build) and with it (`--features relay`,
 # or any workspace build, since `kin-std` turns it on); `tests/mesh.rs` needs `relay`.
 # `dht` only adds the self-contained `kin_net::dht` module (unit tests, `tests/dht_sim.rs`).
-kin-net = { path = ".", features = ["alloc", "verify-memo", "dht", "pq"] }
+kin-net = { path = ".", features = ["alloc", "verify-memo", "dht", "pq", "unstable"] }
 
 [[example]]
 name = "scale"

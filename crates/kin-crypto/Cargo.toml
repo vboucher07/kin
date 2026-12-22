@@ -11,6 +11,9 @@ keywords = ["cryptography", "post-quantum", "ml-kem", "ml-dsa", "no-std"]
 categories = ["cryptography", "no-std"]
 
 [features]
+# Makes internal modules public for Kin's own crates, firmware, tests and tools. They are not
+# covered by semver: anything behind this feature can change in any release.
+unstable = []
 # Runtime CPU feature detection (AVX2 ChaCha20 and AES-256-GCM hardware backends on x86_64 and
 # aarch64). Without it, hardware backends are used only when enabled at compile time
 # (`-C target-feature=...` / `target-cpu=native`).

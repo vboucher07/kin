@@ -84,9 +84,9 @@ pub extern "C" fn _start() -> ! {
         p.relay_share = input(47);
         p.mtu = u16::from(input(48)) * 2;
         p.relay_policy = if input(49) & 1 == 0 {
-            kin_net::relay::RelayPolicy::Cap
+            kin_net::node::RelayPolicy::Cap
         } else {
-            kin_net::relay::RelayPolicy::Share
+            kin_net::node::RelayPolicy::Share
         };
         let _ = node.set_interface(input(39) & 1, p);
         let _ = node.interface(1);
