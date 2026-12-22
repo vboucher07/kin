@@ -127,6 +127,32 @@ fn cancel_on_overhear() {
     );
 }
 
+/// Receiving on one UDP interface does not imply a shared broadcast
+/// segment. Suppress a cached reply only when both peers share it.
+#[cfg(feature = "std")]
+#[test]
+fn path_request_on_mixed_segment() {
+    for (requester, next_hop) in [(true, true), (true, false), (false, true), (false, false)] {
+        let mut m = Mesh::new(3, 156, &[0, 2]);
+        m.join(&[0, 1, 2], link(1, 1_000_000_000), 1);
+        m.down[0] = true;
+        m.announce(2);
+        m.run_for(100);
+        assert!(m.route(1, 2).is_some());
+        // Reassigning a peer ID must also clear its old exception.
+        m.nodes[1].set_peer_on_segment(0, 0, false);
+        m.nodes[1].set_peer_on_segment(0, 0, requester);
+        m.nodes[1].set_peer_on_segment(0, 2, next_hop);
+        m.down[0] = false;
+        m.down[2] = true;
+        m.nodes[0]
+            .request_path(Instant(m.now), &m.addrs[2])
+            .unwrap();
+        m.run_for(200);
+        assert_eq!(m.route(0, 2).is_some(), !(requester && next_hop));
+    }
+}
+
 /// A late joiner asks for a destination it missed: the first relay answers from its table, so
 /// the request goes no further.
 #[test]

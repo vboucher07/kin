@@ -1038,3 +1038,29 @@ fn stream_reader_lowat_flushes_small_writes_promptly() {
     conn.close().unwrap();
     assert_eq!(h.join().unwrap(), b"helloworldagain");
 }
+
+#[test]
+fn relay_with_lan_broadcast_and_distinct_udp_ports() {
+    for threads in [1, 2] {
+        let bind_lan = |seed, peers| {
+            let mut cfg = EndpointConfig::new([seed; 32]);
+            cfg.port = 0;
+            cfg.peers = peers;
+            cfg.driver.threads = threads;
+            Endpoint::bind(cfg).unwrap()
+        };
+        let relay = bind_lan(41, Vec::new());
+        let source = bind_lan(42, vec![lo(&relay)]);
+        let client = bind_lan(43, vec![lo(&relay)]);
+        let dest = source.add_destination(APP).unwrap();
+        source.announce(&dest, b"via relay").unwrap();
+        relay.wait_announce(&dest.address, T).unwrap();
+        client.wait_announce(&dest.address, T).unwrap();
+        let c = client.connect(&dest.address, T).unwrap();
+        let s = source.accept_timeout(T).unwrap();
+        c.send_datagram(b"hello").unwrap();
+        let mut out = [0; 5];
+        assert_eq!(s.recv_datagram_timeout(&mut out, T).unwrap(), 5);
+        assert_eq!(&out, b"hello");
+    }
+}

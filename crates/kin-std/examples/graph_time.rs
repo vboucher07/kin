@@ -20,7 +20,6 @@ use std::time::Duration;
 use kin_net::graph::catalog::{CatalogWriter, Service};
 use kin_net::graph::time;
 use kin_net::identity::Address;
-use kin_std::driver::DriverOptions;
 use kin_std::endpoint::{Endpoint, EndpointConfig};
 use kin_std::graph::{GraphNode, SiteClock, now_stamp};
 
@@ -50,11 +49,6 @@ fn main() -> io::Result<()> {
     let mut cfg = EndpointConfig::new([seed; 32]);
     cfg.port = port;
     cfg.peers = peers;
-    cfg.driver = DriverOptions {
-        threads: 1,
-        broadcast: false,
-        ..DriverOptions::default()
-    };
     let ep = Endpoint::bind(cfg)?;
 
     match role.as_str() {

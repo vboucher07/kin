@@ -2207,6 +2207,10 @@ pub struct Node<
     public_addr: [u8; PUBLIC_ADDR_MAX],
     public_len: usize,
     ifaces: [IfaceParams; MAX_NODE_IFACES],
+    // A UDP socket can serve both a broadcast LAN and unicast peers on
+    // different ports. Track exceptions by the driver's bounded peer IDs.
+    #[cfg(feature = "std")]
+    off_segment: alloc::collections::BTreeSet<(IfaceId, PeerId)>,
     iface_count: usize,
     fwd: [ZeroOpt<Forward>; FWD_SLOTS],
     recent: [[u8; REQUEST_ID_LEN]; RECENT_REQUESTS],
@@ -2426,6 +2430,8 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
             public_addr: [0; PUBLIC_ADDR_MAX],
             public_len: 0,
             ifaces: [IfaceParams::ZERO; MAX_NODE_IFACES],
+            #[cfg(feature = "std")]
+            off_segment: alloc::collections::BTreeSet::new(),
             iface_count: 0,
             fwd: [ZeroOpt::NONE; FWD_SLOTS],
             recent: [[0; REQUEST_ID_LEN]; RECENT_REQUESTS],
@@ -2673,6 +2679,25 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
         #[cfg(feature = "dht")]
         self.update_dht_mode();
         Ok(())
+    }
+
+    /// Tell the relay whether a peer can hear broadcasts on this interface.
+    /// Update this when reusing a peer ID for another address.
+    #[cfg(feature = "std")]
+    pub fn set_peer_on_segment(&mut self, iface: IfaceId, peer: PeerId, on_segment: bool) {
+        if on_segment {
+            self.off_segment.remove(&(iface, peer));
+        } else {
+            self.off_segment.insert((iface, peer));
+        }
+    }
+
+    fn shares_segment(&self, iface: IfaceId, _peer: PeerId) -> bool {
+        #[cfg(feature = "std")]
+        if self.off_segment.contains(&(iface, _peer)) {
+            return false;
+        }
+        self.interface(iface).shared
     }
 
     /// The parameters of interface `iface`.
@@ -7122,7 +7147,10 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
         {
             // If our next hop is on the same shared segment as the requester, it hears that
             // hop directly: let the hop answer rather than pull the route through us.
-            if !(e.iface == iface && self.interface(iface).shared) {
+            if !(e.iface == iface
+                && self.shares_segment(iface, peer)
+                && self.shares_segment(iface, e.peer))
+            {
                 self.stats.requests_answered += 1;
                 self.queue_answer(dest, iface, peer);
             }
@@ -7155,7 +7183,10 @@ impl<F: TransportFactory, G: Rng, const W: usize, const S: usize, const D: usize
         let n = self.relay_ifaces();
         let mut mask = 0u16;
         for (i, p) in self.ifaces.iter().enumerate().take(n) {
-            if p.relay && p.area == zone && !(i == usize::from(iface) && p.shared) {
+            if p.relay
+                && p.area == zone
+                && !(i == usize::from(iface) && self.shares_segment(iface, peer))
+            {
                 mask |= 1 << i;
             }
         }
