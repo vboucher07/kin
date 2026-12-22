@@ -3,6 +3,10 @@
 A `kin` command uses the user daemon (`$XDG_RUNTIME_DIR/kin/daemon.sock`) or the system daemon
 (`/run/kin/daemon.sock`) if one answers. Otherwise, or with `--no-daemon`, it opens its own UDP socket.
 
+Commands for parts the specification lists as experimental ([§3](../../../spec/README.md#3-stability): areas
+and the DHT, pairing, firmware updates, `kin tun`, the application services, sites and names, the graph,
+grants and the mailbox) can change in a 1.x minor version. The rest are covered by semver from 1.0.0.
+
 ## Global options
 
 ```text

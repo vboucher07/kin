@@ -1,5 +1,7 @@
 # Offline mailbox v1
 
+> **Experimental.** This part can change in a 1.x minor version ([README §3](README.md#3-stability)).
+
 A home daemon announces `kin.mailbox`. A client pins that service address and
 asks on wake. No recipient announcement or online key lookup is required.
 The sender obtains the recipient's Ed25519 public key out of band. The inbox
