@@ -119,6 +119,7 @@ mod fw;
 mod fw_lms;
 mod graph;
 mod http;
+mod mailbox;
 mod pairing;
 mod pipe;
 mod serve_web;
@@ -144,6 +145,9 @@ commands:
   peers [--wait SECS]
   msg <address> <text>
   send <address> <file> [--sessions N]   (default: 1 under 64 MiB, else one per 4 cores, up to 3)
+  daemon --mailbox DIR --issuer KEY --revocations DIR [--quota BYTES] [--sender-quota BYTES]
+  send --mailbox HOME RECIPIENT_KEY FILE --token FILE --expires UNIX_SECONDS
+  mail HOME --out DIR
   ping <address> [early] [--count N]
   trace <address>   (each relay on the path to it: link rate, cost, queue delay, RTT)
   daemon [--system] [--socket PATH] [--socket-mode OCTAL] [--pairable [--pair-code-file PATH]]
@@ -327,6 +331,10 @@ fn parse_args() -> Result<Opts> {
             // modules.
             "--allow-file"
             | "--token"
+            | "--mailbox"
+            | "--expires"
+            | "--sender-quota"
+            | "--quota"
             | "--issuer"
             | "--grant"
             | "--revocations"
@@ -512,7 +520,11 @@ fn main() -> ExitCode {
             ["ping", addr] => ping(&o, addr, false),
             ["ping", addr, "early"] => ping(&o, addr, true),
             ["trace", addr] => trace(&o, addr),
-            ["daemon"] => daemon::run(&o),
+            ["daemon", rest @ ..] => daemon::run(&o, rest),
+            ["send", "--mailbox", home, key, file, rest @ ..] => {
+                mailbox::send(&o, home, key, file, rest)
+            }
+            ["mail", home, "--out", dir] => mailbox::pickup(&o, home, Path::new(dir)),
             ["status", rest @ ..] => daemon::status(&o, rest),
             ["netkey", "new", file] => netkey_new(Path::new(file)),
             ["pair", rest @ ..] => pairing::home(&o, rest),
@@ -725,9 +737,10 @@ fn id_new(o: &Opts) -> Result<()> {
 }
 
 /// Service names `rtr` and `rtv` use; `kin id show` prints the address of each.
-pub(crate) const SERVICES: [&str; 7] = [
+pub(crate) const SERVICES: [&str; 8] = [
     DEFAULT_NAME,
     forward::SERVICE,
+    kin_net::mailbox::SERVICE,
     kin_apps::files::SERVICE,
     pipe::PIPE_NAME,
     kin_apps::web::SERVICE_WEB,
@@ -745,6 +758,7 @@ fn id_show(o: &Opts) -> Result<()> {
     let pq_id = id.pq_id();
     println!("identity    {}", p.display());
     println!("public key  {}", hex(&pk.0));
+    println!("inbox       {}", kin_net::mailbox::inbox(&pk));
     println!("pq id       {pq_id}");
     println!(
         "allow entry {}:{pq_id}  (pq-auth peers; the key alone allows any)",

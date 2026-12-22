@@ -476,4 +476,21 @@ for case, name in [("delegated", b"graph:arm/joint"), ("broader", b"graph:arm2/j
 revoked = b"KCRL\x01" + ed25519_public(root_seed) + struct.pack("<QH", 1, 1) + serial
 check("cap.revoked", revoked + ed25519_sign(root_seed, b"kin/cap/revoke/1" + revoked))
 
+# ---- Mailbox (mailbox.md) -----------------------------------------------------------------------
+
+VECTORS.update(
+    line.split(" = ", 1)
+    for line in open(os.path.join(HERE, "mailbox-vectors.txt")).read().splitlines()
+    if line and not line.startswith("#")
+)
+inbox = blake2s(b"kin/dest", bob_pk, blake2s(b"kin/name", b"kin.node")[:8])[:16]
+esk = bytes([0x33]) * 32
+header = b"KMB1" + inbox + alice_pk + struct.pack("<Q", 2000000000) + x25519_base(esk)
+shared = x25519(esk, ed25519_to_x25519_public(bob_pk))
+key = hkdf(blake2s(b"kin/mail/1", header), shared)[0]
+box = header + seal(key, 0, header, b"wake" + ed25519_sign(ALICE, header + b"wake"))
+check("mail.box", box)
+check("mail.pickup", b"\x02" + bob_pk)
+check("mail.ack", b"\x03" + blake2s(box))
+
 print(f"{checked} vectors recomputed from the spec")

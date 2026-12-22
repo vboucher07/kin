@@ -15,6 +15,7 @@ version 0.1.0. Where the two differ, the code is right and this text has a bug.
 | [graph-vectors.txt](graph-vectors.txt) | Test vectors of the graph's types: canonical forms, type hashes, value encodings |
 | [capabilities.md](capabilities.md) | Offline permissions, delegation and revocation (#46) |
 | [capability-vectors.txt](capability-vectors.txt) | Signed examples for capability tokens |
+| [mailbox.md](mailbox.md) | Offline sealed delivery and [vectors](mailbox-vectors.txt) |
 | [names.md](names.md) | Global names: labels, grants, zone logs, the root list, resolving, numbers, emergency, DNS on the TUN |
 | [vectors.txt](vectors.txt) | Test vectors made by the implementation, checked by a test |
 | [check.py](check.py) | A second, independent implementation of parts of the spec in plain Python, run against the vectors |

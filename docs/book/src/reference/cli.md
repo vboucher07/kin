@@ -150,3 +150,63 @@ servers learn of revocations only after installation, so prefer short expiries.
 For device provisioning, `kin --identity home token clock SEQUENCE --out time.bin`
 exports a signed time announce. Use increasing sequence numbers and account for
 delivery delay and clock error before relying on the sample.
+
+## Offline mailbox
+
+A home daemon can hold small encrypted messages for a device while it sleeps.
+The sender needs the recipient's public key, the home service address and a
+deposit grant. The recipient only needs its own identity and the trusted home
+address. Both clients must use an identity file matching their network session.
+
+Run `kin --identity FILE id show` on each machine. Exchange the following
+public values over a trusted channel. Keep the identity files private.
+
+| Variable | Value |
+|---|---|
+| `MAILBOX` | Home's `kin.mailbox` address |
+| `ISSUER` | Grant issuer's public key |
+| `SENDER` | Sender's public key |
+| `RECIPIENT` | Recipient's public key |
+| `INBOX` | Recipient's `inbox` address, independent of its service address version |
+
+On the issuer, give the sender one day to deposit mail to this inbox.
+Transfer `send.cap` to the sender and `initial.list` to the home. For an
+existing issuer use the current [revocation list](#offline-grants).
+
+```sh
+kin --identity issuer token issue "$MAILBOX" "$SENDER" "mailbox:$INBOX" deposit $(($(date +%s)+86400)) 0 --out send.cap
+kin --identity issuer token revocations 1 --out initial.list
+```
+
+On the home, use dedicated private directories and enable the mailbox at startup.
+
+```sh
+kin token install lists initial.list
+kin --identity home daemon --mailbox spool --issuer "$ISSUER" --revocations lists
+```
+
+The default limits are 64 MiB per inbox and 8 MiB per authenticated sender
+within that inbox. Override them with `--quota BYTES` and `--sender-quota BYTES`.
+The limits count sealed values. Allow additional disk space for metadata and
+filesystem blocks. The home sees routing, time, size and grants but cannot
+decrypt the payload. Revocation stops new deposits. Stored messages remain
+until acknowledgment or expiry.
+
+On the sender, send a 1–768 byte file. Choose an absolute expiry in Unix
+seconds up to seven days ahead. The example keeps the message for an hour.
+
+```sh
+kin --no-daemon --identity sender send --mailbox "$MAILBOX" "$RECIPIENT" command.bin --token send.cap --expires $(($(date +%s)+3600))
+```
+
+On the recipient, ask for mail on wake.
+
+```sh
+kin --no-daemon --identity recipient mail "$MAILBOX" --out inbox
+```
+
+Use a private local directory on a filesystem that supports hard links.
+Pickup verifies the sender signature and writes `SENDER-DIGEST.mail` before
+acknowledgment. Unreadable or expired boxes are saved encrypted as
+`DIGEST.rejected`. A lost acknowledgment can cause redelivery. Keep the
+digest when processing a message and check the sender before taking action.

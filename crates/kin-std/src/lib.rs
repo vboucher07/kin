@@ -40,6 +40,7 @@ pub mod identity_file;
 pub mod iface;
 pub mod pair;
 pub mod rng;
+pub mod spool;
 pub mod sys;
 pub mod tun;
 #[cfg(all(unix, not(any(target_os = "macos", target_os = "freebsd"))))]

@@ -64,6 +64,7 @@ pub mod dht;
 pub mod fw;
 pub mod graph;
 pub mod identity;
+pub mod mailbox;
 pub mod node;
 pub mod noise;
 pub mod path_seg;
