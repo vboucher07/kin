@@ -46,14 +46,15 @@ session onto a path of their choice. The key is now derived from the Noise chain
 ## Decoder proofs (Kani)
 
 Every parser of network input in `kin-net` has a [Kani](https://model-checking.github.io/kani/) harness
-(40 in `crates/kin-net/src/proofs/`, listed in [`docs/proofs/README.md`](../../../proofs/README.md)). For every
+(73 in `crates/kin-net/src/proofs/`, listed in [`docs/proofs/README.md`](../../../proofs/README.md)). For every
 input up to the harness's size bound, Kani checks that the parser does not panic (no out-of-bounds access,
 overflow or failed `unwrap`), and that an accepted input encodes back to the same bytes or to a canonical form
 that parses the same way.
 
 Covered: varints, packet headers, every packet type, frames and ACK ranges, transport parameters, packet number
 decoding, announces, area certificates and location grants, DHT envelopes and locators, `pq-dest` and `pq-area`
-records, firmware manifests and board configuration.
+records, firmware manifests and board configuration, capability grants, mailbox requests, and the graph's
+encodings, control messages, catalogs, service calls and site-time replies.
 
 These proofs found that firmware manifests accepted any value in two reserved bytes, so two different manifests
 could carry the same valid signature. The decoder now requires them to be zero.
@@ -78,8 +79,8 @@ without bounds. `scripts/lean-proofs.sh` regenerates the translation and checks 
 - `tools/xcheck/`, a separate workspace so that `kin-crypto` keeps no dependencies, compares AES-256-GCM (all
   backends), SHA-2, SHA-3, ML-KEM-768, ML-DSA-44 and 65, and LMS/HSS byte for byte against `libcrux` (HACL\*),
   `aes-gcm` and `hbs-lms`, and fuzzes each comparison.
-- `fuzz/` has nine `cargo-fuzz` targets: packets, frames, transport state, a whole node, config files, DHT
-  messages, pairing, records, and names.
+- `fuzz/` has twelve `cargo-fuzz` targets: packets, frames, transport state, a whole node, config files, DHT
+  messages, pairing, records, names, capability grants, mailbox requests and graph messages.
 - Stress tests (`crates/kin-net/tests/stress_mesh.rs`, `stress_node.rs`, `crates/kin-std/tests/stress_endpoint.rs`)
   cover malformed input, floods of handshakes, announces and path requests, 40 % loss, bit flips, long runs,
   flapping relays and abusive TCP clients. The slow ones run with `--include-ignored`.

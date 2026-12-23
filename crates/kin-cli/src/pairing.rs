@@ -1,8 +1,8 @@
 //! Pairing from the command line.
 //!
 //! ```text
-//! rtr --config /etc/kin/daemon.conf pair <CODE> [--device IP:PORT] [--wait SECS]
-//! rtr --config dev.conf daemon --pairable [--pair-code-file PATH]
+//! kin --config /etc/kin/daemon.conf pair <CODE> [--device IP:PORT] [--wait SECS]
+//! kin --config dev.conf daemon --pairable [--pair-code-file PATH]
 //! ```
 //!
 //! **Home side** (`kin pair`): reads the home daemon's config for its first keyed UDP interface

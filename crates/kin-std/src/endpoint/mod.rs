@@ -169,7 +169,7 @@ pub struct EndpointConfig {
     /// ([`NodeConfig::announce_chain`], the config file's `announce-chain`). Off by default.
     pub announce_chain: bool,
     /// Authenticate with ML-KEM as initiator where the destination accepts it
-    /// ([`NodeConfig::pq_auth`], the config file's `pq-auth`). Off by default.
+    /// ([`NodeConfig::pq_auth`], the config file's `pq-auth`). On by default.
     pub pq_auth: bool,
 }
 

@@ -6,7 +6,7 @@ PCs and can relay between their own links (USB, UART, Wi-Fi, Bluetooth LE, LoRa)
 ## Size
 
 For a Cortex-M0+ (`thumbv6m-none-eabi`), the endpoint build (no relaying) with crypto, wire format, handshake,
-streams and path repair is about 114 KiB of flash and 23 KiB of RAM for the node. Without the `pq` feature,
+streams and path repair is about 117 KiB of flash and 25 KiB of RAM for the node. Without the `pq` feature,
 handshakes use the classical suites. A 1-byte sensor reading sent end-to-end encrypted takes 22 bytes on the
 wire: 21 bytes of header, frame and authentication tag, plus the byte itself.
 
@@ -23,12 +23,14 @@ setup.
 | RP2040 (`firmware/rp2040/`) | `thumbv6m-none-eabi`, stable Rust | USB CDC, two UARTs at 921 600 baud | Relays between USB and the UARTs; tested as a three-board chain. |
 | Heltec WiFi LoRa 32 V3 (`firmware/heltec-v3/`) | `xtensa-esp32s3-none-elf`, `esp` toolchain | USB serial, SX1262 LoRa, Wi-Fi (UDP), BLE L2CAP | OLED status screen, battery reading, `kinboot` bootloader with A/B slots, signed OTA updates. |
 | Seeed XIAO ESP32-C6 (`firmware/esp32c6/`) | `riscv32imac-unknown-none-elf`, stable Rust | USB-Serial-JTAG, Wi-Fi (UDP) | Relays between USB and Wi-Fi. No OTA or BLE yet. |
+| RP2350, Raspberry Pi Pico 2 (`firmware/rp2350/`) | `thumbv8m.main-none-eabihf`, stable Rust | USB CDC, two UARTs | Relays between USB and the UARTs. Built in CI; not yet tested on a board. |
+| nRF52840, RAK4631 WisBlock (`firmware/nrf52840/`) | `thumbv7em-none-eabihf`, stable Rust | USB CDC, SX1262 LoRa, BLE | Relays between its links. Built in CI; not yet tested on a board. |
 
 ## Host setup
 
 ```sh
-rustup target add thumbv6m-none-eabi thumbv7em-none-eabihf
-cargo install elf2uf2-rs --locked         # RP2040
+rustup target add thumbv6m-none-eabi thumbv7em-none-eabihf thumbv8m.main-none-eabihf
+cargo install elf2uf2-rs --locked         # RP2040 (RP2350 and nRF52840 use scripts/elf2uf2.py)
 cargo install espup espflash --locked     # ESP32
 espup install --targets esp32s3,esp32c6
 ```

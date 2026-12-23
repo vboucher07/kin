@@ -22,8 +22,8 @@ values at every length up to the bound, not for samples. Each harness proves:
   longer form than needed), re-decoding gives the same value (`decode(encode(decode(b))) == decode(b)`).
 - Facts that callers rely on, listed per harness below.
 
-Run them on Linux (`--features dht` adds the DHT harnesses, `-Z stubbing` the firmware ones). All 40 take about
-80 minutes one after another, and the largest needs 16 GB of memory, so after a change run the harnesses of the
+Run them on Linux (`--features dht` adds the DHT harnesses, `-Z stubbing` the firmware ones). All 73 take a
+few hours one after another, and the largest needs 16 GB of memory, so after a change run the harnesses of the
 decoders it touched:
 
 ```sh

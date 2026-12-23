@@ -3,17 +3,17 @@
 //! connection and stream on its own thread).
 //!
 //! ```text
-//! rtr [global options] id new|show
-//! rtr [global options] listen [--name kin.files] [--dir DIR]
-//! rtr [global options] peers [--wait SECS]
-//! rtr [global options] msg  <address> <text>
-//! rtr [global options] send <address> <file> [--sessions N]
+//! kin [global options] id new|show
+//! kin [global options] listen [--name kin.files] [--dir DIR]
+//! kin [global options] peers [--wait SECS]
+//! kin [global options] msg  <address> <text>
+//! kin [global options] send <address> <file> [--sessions N]
 //!                     (N sessions, each a node thread; default 1 under 64 MiB, else one per four
 //!                     cores up to 3: `transfer.rs`)
-//! rtr [global options] ping <address> [early] [--count N]
-//! rtr [global options] trace <address>   (each relay on the path: its link, cost and queue)
-//! rtr [global options] daemon [--system] [--socket PATH] [--socket-mode OCTAL]
-//! rtr [global options] status [--interval SECS]
+//! kin [global options] ping <address> [early] [--count N]
+//! kin [global options] trace <address>   (each relay on the path: its link, cost and queue)
+//! kin [global options] daemon [--system] [--socket PATH] [--socket-mode OCTAL]
+//! kin [global options] status [--interval SECS]
 //!
 //! global options:
 //!   --identity PATH   identity seed file (default $KIN_IDENTITY, else the config file's
@@ -35,30 +35,30 @@
 //!                     then the system daemon's /run/kin/daemon.sock)
 //!   --no-daemon       bind the UDP port even if a daemon is running (see `daemon.rs`)
 //!
-//! rtr serve-forward [--allow-file PATH]      serve `kin.forward` (default-deny allow file,
+//! kin serve-forward [--allow-file PATH]      serve `kin.forward` (default-deny allow file,
 //!                                            default ~/.config/kin/forward_allow)
-//! rtr serve-files --dir DIR [--allow-file PATH]
+//! kin serve-files --dir DIR [--allow-file PATH]
 //!                                            serve `kintv.files` (browse/read DIR for rtv; see
 //!                                            `files.rs`, default-deny allow file
 //!                                            ~/.config/kin/files_allow)
-//! rtr serve-http --to HOST:PORT [--allow-file PATH] [--open]
+//! kin serve-http --to HOST:PORT [--allow-file PATH] [--open]
 //!                                            serve `kin.http`: each stream is one HTTP connection
 //!                                            to the web app at HOST:PORT (see `http.rs`; default-deny
 //!                                            allow file ~/.config/kin/http_allow, or --open)
 //! kin site new|sign|show|txt ...             site keys and signed site records (`site.rs`)
 //! kin types check|canonical|gen|decode|ros   graph message type schemas (`types.rs`)
 //! kin zone ... / resolve / dial / emergency   global names: registries, root list (`zone.rs`)
-//! rtr serve-web --dir DIR [--allow-file PATH] [--open] [--site RECORD]
+//! kin serve-web --dir DIR [--allow-file PATH] [--open] [--site RECORD]
 //!                                            serve `kin.web` from a `web build` output (`serve_web.rs`)
 //! kin fetch <kin://node/path> [--out FILE] [--watch] [--event NAME[=VALUE]]...
 //!                                            GET over `kin.web` (else `kin.http`), or subscribe
-//! rtr web build <SRC> [--out DIR]            compile `.rwt` pages and themes to RWP (`web.rs`)
-//! rtr web show <FILE.rwp>                    decode, validate and print an RWP document
-//! rtr web dashboard [--open] [--allow-file PATH]  a live page of this node's status (`dashboard.rs`)
-//! rtr forward [--aliases PATH] (-L|-U [bind:]lport:<addr|alias>:host:port)...
+//! kin web build <SRC> [--out DIR]            compile `.rwt` pages and themes to RWP (`web.rs`)
+//! kin web show <FILE.rwp>                    decode, validate and print an RWP document
+//! kin web dashboard [--open] [--allow-file PATH]  a live page of this node's status (`dashboard.rs`)
+//! kin forward [--aliases PATH] (-L|-U [bind:]lport:<addr|alias>:host:port)...
 //!   TCP (-L) / UDP (-U) port forwarding to a node's `kin.forward`, like `ssh -L`
-//! rtr socks [--listen 127.0.0.1:1080]        SOCKS5 proxy for `<addr|alias>.kin` names only
-//! rtr alias list | add|set <name> <address> | rm <name>
+//! kin socks [--listen 127.0.0.1:1080]        SOCKS5 proxy for `<addr|alias>.kin` names only
+//! kin alias list | add|set <name> <address> | rm <name>
 //!                                            alias file (default ~/.config/kin/aliases)
 //! (see `forward.rs`, `socks.rs`)
 //!
@@ -66,7 +66,7 @@
 //! kin pipe recv [--name kin.pipe] [--reconnect]
 //!   live MPEG-TS from stdin to stdout as one message per video frame (see `pipe.rs`)
 //!
-//! rtr bench [--conns N] [--size MiB] [--threads N] [--client-threads N] [--relay]
+//! kin bench [--conns N] [--size MiB] [--threads N] [--client-threads N] [--relay]
 //!   in-process loopback benchmark (see `bench.rs`); --relay puts a relay endpoint in between
 //! ```
 //!
@@ -184,7 +184,7 @@ commands:
   call NODE/SERVICE REQUEST | action send NODE/ACTION GOAL [--cancel-after SECS]
   bag record NODE/PATTERN... --out FILE [--duration SECS] [--limit N] | bag play FILE [--speed X] [--loop] [--restamp] | bag info FILE
     (graph commands take --types SCHEMA, repeatable; values are text like {x: 1.5, name: \"a\"})
-  tun [--dev kin0] [--mtu 1280] [--idle 120] [--no-setup] [--no-dns] [--dns-port N] [--no-offload] | tun addr [ADDRESS]   (IPv6 over Kin TUN on Linux)
+  tun [--dev kin0] [--mtu 1377] [--idle 120] [--no-setup] [--no-dns] [--dns-port N] [--no-offload] | tun addr [ADDRESS]   (IPv6 over Kin TUN on Linux)
   serve-web --dir DIR [--allow-file PATH] [--open] [--site RECORD] [--zone ZONEDIR]   (pages built by `web build`, at kin://<node>/)
   fetch <kin://node/path> [--out FILE] [--aliases PATH] [--watch] [--event NAME[=VALUE]]...
   web build <SRC> [--out DIR] | web show <FILE.rwp>   (compile .rwt pages, inspect RWP)
@@ -734,7 +734,7 @@ fn id_new(o: &Opts) -> Result<()> {
     id_show(o)
 }
 
-/// Service names `rtr` and `rtv` use; `kin id show` prints the address of each.
+/// Service names `kin` and `kintv` use; `kin id show` prints the address of each.
 pub(crate) const SERVICES: [&str; 8] = [
     DEFAULT_NAME,
     forward::SERVICE,

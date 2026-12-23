@@ -94,9 +94,10 @@ ping -6 fd3f:9c07:...
 ssh user@fd3f:9c07:...
 ```
 
-In tests, `curl` over the tunnel reached 354 to 518 MB/s depending on the machine, roughly half of what
-`kin send` reaches on the same machines: each packet costs a system call, and TCP inside the tunnel runs its own
-congestion control.
+In the [comparison benchmark](../comparison.md#tcp-through-a-tunnel), one TCP stream through `kin tun` moved
+about 1.5 GB/s with no link limit, against 1.1 GB/s for wireguard-go and 0.6 GB/s for kernel WireGuard on the
+same machine. TCP inside the tunnel runs its own congestion control, so on lossy links it is slower than
+`kin send`.
 
 ## Next
 

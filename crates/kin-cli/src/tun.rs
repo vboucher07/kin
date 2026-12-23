@@ -1,8 +1,8 @@
 //! `kin tun`: IPv6 over Kin TUN interface on Linux.
 //!
 //! ```text
-//! rtr tun [--dev kin0] [--mtu 1377] [--idle 120] [--no-setup] [--no-dns] [--dns-port 53]
-//! rtr tun addr [ADDRESS]
+//! kin tun [--dev kin0] [--mtu 1377] [--idle 120] [--no-setup] [--no-dns] [--dns-port 53]
+//! kin tun addr [ADDRESS]
 //! ```
 //!
 //! DNS on the TUN: see `tun_dns.rs`.
@@ -23,9 +23,9 @@ use crate::{
 };
 
 const TUN_USAGE: &str = "usage:
-  rtr tun [--dev NAME] [--mtu N] [--idle SECS] [--no-setup] [--no-dns] [--dns-port N]
+  kin tun [--dev NAME] [--mtu N] [--idle SECS] [--no-setup] [--no-dns] [--dns-port N]
           [--no-offload]
-  rtr tun addr [ADDRESS]";
+  kin tun addr [ADDRESS]";
 
 pub(crate) fn run(o: &Opts, args: &[&str]) -> Result<()> {
     if let Some((&"addr", rest)) = args.split_first() {

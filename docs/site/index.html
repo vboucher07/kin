@@ -112,7 +112,7 @@ footer a{color:var(--soft)}
 
 <header class="band hero"><div class="wrap">
   <h1>A network where the address is the key</h1>
-  <p class="lead">Kin is a network protocol and its Rust implementation. A node's address is a hash of its public keys, every session is end-to-end encrypted, and relays forward packets by label without ever holding session keys. The same core runs on a PC and on a microcontroller, over UDP, TCP, serial, Bluetooth LE and LoRa.</p>
+  <p class="lead">Kin is a network protocol and its Rust implementation. A node's address is a hash of its public keys, every session is end-to-end encrypted, and relays forward packets by label without ever holding session keys. The same core runs on a PC and on a microcontroller, over UDP, TCP, serial, CAN, raw Ethernet, Bluetooth LE, LoRa and packet radio.</p>
   <div class="cta">
     <a class="btn main" href="book/getting-started/two-pcs.html">Get started</a>
     <a class="btn alt" href="https://github.com/vboucher07/kin">Source on GitHub</a>
@@ -130,8 +130,8 @@ footer a{color:var(--soft)}
     <div class="feat"><h3>Addresses from keys</h3><p>A destination's address is a hash of its public keys. There is nothing to register, no DNS or certificate authority in the path, and a session keeps going when a node changes network.</p></div>
     <div class="feat"><h3>Post-quantum on PCs</h3><p>The handshake is Noise IK with hybrid X25519 + ML-KEM-768, and the initiator is authenticated with ML-KEM too. Records are signed with Ed25519 and ML-DSA, firmware with LMS.</p></div>
     <div class="feat"><h3>Relays without keys</h3><p>Each relay assigns a session a 4-byte label and forwards by swapping it. When a relay fails, the endpoints move the session to another path without a new handshake.</p></div>
-    <div class="feat"><h3>Any link</h3><p>UDP, TCP, serial, Bluetooth LE and LoRa. Timers scale with the link rate down to 40 bit/s. Sessions can use two paths at once, and lossy radio hops can retransmit per hop.</p></div>
-    <div class="feat"><h3>Small enough for a microcontroller</h3><p>The protocol core is <code>no_std</code> with no heap and no I/O. An endpoint fits in about 114 KiB of flash and 23 KiB of RAM on a Cortex-M0+.</p></div>
+    <div class="feat"><h3>Any link</h3><p>UDP, TCP, serial and RS-485, CAN, raw Ethernet, Bluetooth LE, LoRa and KISS radio modems. Timers scale with the link rate down to 40 bit/s. Sessions can use two paths at once, and lossy radio hops can retransmit per hop.</p></div>
+    <div class="feat"><h3>Small enough for a microcontroller</h3><p>The protocol core is <code>no_std</code> with no heap and no I/O. An endpoint fits in about 117 KiB of flash and 25 KiB of RAM on a Cortex-M0+.</p></div>
     <div class="feat"><h3>Existing programs work</h3><p><code>kin tun</code> gives each node an IPv6 address derived from its key, so <code>ssh</code>, <code>curl</code> and anything else that speaks IP run over Kin unchanged.</p></div>
   </div>
 </div></section>
@@ -155,8 +155,8 @@ footer a{color:var(--soft)}
     <p class="foot">CPU time counts the tunnel processes only. Kernel WireGuard has no userspace tunnel process. Connection time measures a new TCP connection. <a href="book/comparison.html#tcp-through-a-tunnel">Method and full results</a>.</p>
   </div>
   <div class="big">
-    <div><strong>2 222 MB/s</strong><span>one AES-256-GCM session with no link limit</span></div>
-    <div><strong>186 Mbit/s</strong><span>one transfer over two 100 Mbit/s links at once</span></div>
+    <div><strong>2 326 MB/s</strong><span>one AES-256-GCM session with no link limit</span></div>
+    <div><strong>187 Mbit/s</strong><span>one transfer over two 100 Mbit/s links at once</span></div>
     <div><strong>21 B</strong><span>overhead for a 1-byte encrypted sensor reading</span></div>
     <div><strong>&lt; 1 s</strong><span>stall in a live 720p stream when its relay is killed</span></div>
   </div>
@@ -192,7 +192,7 @@ footer a{color:var(--soft)}
 
 <section class="band status"><div class="wrap">
   <h2>Status</h2>
-  <p>Kin is in 0.x: releases are published, but the wire format may still change between minor versions until 1.0. Its cryptography is written for this project and has not been audited by a third party. Parts of the protocol are checked by machine: Tamarin models of the handshake, Kani proofs for every decoder of network input, and Lean proofs of the replay window. That does not replace an audit. <a href="book/security/model-and-proofs.html">Security model and verification</a>.</p>
+  <p>Kin 1.0 freezes the core wire format and the public Rust API: a change that breaks them needs a new major version. Newer parts such as areas, the graph and global names stay experimental and can change in a minor version. Kin's cryptography is written for this project and has not been audited by a third party. Parts of the protocol are checked by machine: Tamarin models of the handshake, Kani proofs for every decoder of network input, and Lean proofs of the replay window. That does not replace an audit. <a href="book/security/model-and-proofs.html">Security model and verification</a>.</p>
 </div></section>
 
 <footer class="band"><div class="wrap">
@@ -207,10 +207,10 @@ footer a{color:var(--soft)}
 <script>
 {
   const tests = [
-    {name: "1 Gbit/s link", note: "throughput, MB/s", unit: "MB/s", max: 125, rows: [["Kin", 118.5], ["TCP + TLS 1.3", 119.3], ["QUIC (quinn)", 116.1], ["WireGuard + TCP", 114.4]]},
-    {name: "CPU time at 1 Gbit/s, both ends", note: "CPU seconds per GB (lower is better; transport only, no file I/O)", unit: "s/GB", max: 10.5, rows: [["Kin", 1.65], ["TCP + TLS 1.3", 0.45], ["QUIC (quinn)", 2.09], ["WireGuard + TCP", 10, "~10"]], foot: "Kin bar is transport only (in-memory buffer discarded on arrival, matching TLS and QUIC, without file I/O). End-to-end file transfer (kin send to kin listen, reading and writing a 1 GB tmpfs file) is 2.01 s/GB. WireGuard includes kernel wg-crypt threads."},
-    {name: "100 Mbit/s, 40 ms, 5 % loss", note: "throughput, MB/s", unit: "MB/s", max: 9, rows: [["Kin", 8.33], ["TCP + TLS 1.3", 0.18], ["QUIC (quinn)", 8.46], ["WireGuard + TCP", 0.13]]},
-    {name: "Cold request and reply, 40 ms RTT", note: "time to the reply, ms (lower is better)", unit: "ms", max: 130, rows: [["Kin", 41], ["TCP + TLS 1.3", 121], ["QUIC (quinn)", 82], ["WireGuard + TCP", 80]]},
+    {name: "1 Gbit/s link", note: "throughput, MB/s", unit: "MB/s", max: 125, rows: [["Kin", 117.2], ["TCP + TLS 1.3", 119.3], ["QUIC (quinn)", 116.1], ["WireGuard + TCP", 114.4]]},
+    {name: "CPU time at 1 Gbit/s, both ends", note: "CPU seconds per GB (lower is better; transport only, no file I/O)", unit: "s/GB", max: 10.5, rows: [["Kin", 1.28], ["TCP + TLS 1.3", 0.45], ["QUIC (quinn)", 2.09], ["WireGuard + TCP", 10, "~10"]], foot: "Kin bar is transport only (in-memory buffer discarded on arrival, matching TLS and QUIC, without file I/O). End-to-end file transfer (kin send to kin listen, reading and writing a 1 GB tmpfs file) is 1.63 s/GB. WireGuard includes kernel wg-crypt threads."},
+    {name: "100 Mbit/s, 40 ms, 5 % loss", note: "throughput, MB/s", unit: "MB/s", max: 9, rows: [["Kin", 8.7], ["TCP + TLS 1.3", 0.18], ["QUIC (quinn)", 8.46], ["WireGuard + TCP", 0.13]]},
+    {name: "Cold request and reply, 40 ms RTT", note: "time to the reply, ms (lower is better); Kin's first contact also fetches the post-quantum key", unit: "ms", max: 130, rows: [["Kin", 122], ["TCP + TLS 1.3", 121], ["QUIC (quinn)", 82], ["WireGuard + TCP", 80]]},
   ];
   const fmt = v => v >= 100 ? v.toFixed(1).replace(/\.0$/, "") : String(v);
   document.getElementById("tests").innerHTML = tests.map(t => `

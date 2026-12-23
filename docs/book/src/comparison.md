@@ -8,33 +8,38 @@ measurement, then by design.
 All numbers come from [`tools/netcmp`](../../../tools/netcmp/README.md) in one Linux container with 6 cores:
 two network namespaces joined by a `veth` pair, shaped with `tc netem` on both ends. Both ends and netem share
 the same cores.
-In the first table, each value is the median of 3 runs of a 1 GB transfer (20 MB for Reticulum).
+In the first table, each value is the median of 3 runs of a 1 GB transfer (20 MB for Reticulum; smaller files
+on the lossy and slow profiles). Kin's column was measured again on 1.0.0; the other columns come from earlier
+runs in the same container.
 
 | Scenario | Kin (AES-256-GCM, BBR) | TCP (CUBIC) | TCP + TLS 1.3 (AES) | QUIC (quinn, AES, BBR) | WireGuard + TCP | Reticulum (`rns` 1.6.2) |
 |---|---:|---:|---:|---:|---:|---:|
-| No link limit | 2 222 MB/s (ChaCha20: 690) | 10 673 MB/s | 4 626 MB/s | 1 013 MB/s (CUBIC: 1 209) | 696 MB/s | 9.5 MB/s |
-| 1 Gbit/s, 0.25 ms RTT | 118.5 MB/s | 119.5 MB/s | 119.3 MB/s | 116.1 MB/s | 114.4 MB/s | 9.1 MB/s |
-| CPU time at 1 Gbit/s, both ends | 1.65 s/GB ¹ (file: 2.01) | 0.17 s/GB | 0.45 s/GB | 2.09 s/GB | ~10 s/GB | 199 s/GB |
-| 100 Mbit/s, 40 ms, 1 % loss | 10.60 MB/s | 0.55 MB/s | 0.59 MB/s | 10.65 MB/s | 0.37 MB/s | 0.09 MB/s |
-| 100 Mbit/s, 40 ms, 5 % loss | 8.33 MB/s | 0.18 MB/s | 0.18 MB/s | 8.46 MB/s | 0.13 MB/s | 0.01 MB/s |
-| 100 Mbit/s, 40 ms, 10 % loss | 6.33 MB/s | 0.08 MB/s | not run | 5.47 MB/s | not run | not run |
-| 1 Gbit/s, 0–20 ms jitter | 102 MB/s | 4 MB/s | not run | 2.2 MB/s | not run | not run |
-| 1 Mbit/s, 100 ms, 2 % loss | 110.6 kB/s | 114.9 kB/s | 95.6 kB/s | 114.5 kB/s | 79.4 kB/s | 19.0 kB/s |
-| Connect, 40 ms RTT | 41 ms | 40 ms | 81 ms | 42 ms | 40 ms ² | 80 ms |
-| Request and reply from cold, 40 ms RTT | 41 ms ³ | ~80 ms | ~121 ms | ~82 ms | ~80 ms ² | ~160 ms |
-| Bytes on the wire, cold 64-byte exchange | 1 389 B, 13 packets | 1 073 B, 14 | 2 662 B, 18 | 10 950 B, 20 | 2 301 B, 16 | 1 598 B, 10 |
-| Two 100 Mbit/s links, one transfer | 23.2 MB/s | 11.6 MB/s | 11.6 MB/s | 11.7 MB/s | 11.4 MB/s | not run |
+| No link limit | 2 326 MB/s | 10 673 MB/s | 4 626 MB/s | 1 013 MB/s (CUBIC: 1 209) | 696 MB/s | 9.5 MB/s |
+| 1 Gbit/s, 0.25 ms RTT | 117.2 MB/s | 119.5 MB/s | 119.3 MB/s | 116.1 MB/s | 114.4 MB/s | 9.1 MB/s |
+| CPU time at 1 Gbit/s, both ends | 1.28 s/GB ¹ (file: 1.63) | 0.17 s/GB | 0.45 s/GB | 2.09 s/GB | ~10 s/GB | 199 s/GB |
+| 100 Mbit/s, 40 ms, 1 % loss | 10.71 MB/s | 0.55 MB/s | 0.59 MB/s | 10.65 MB/s | 0.37 MB/s | 0.09 MB/s |
+| 100 Mbit/s, 40 ms, 5 % loss | 8.70 MB/s | 0.18 MB/s | 0.18 MB/s | 8.46 MB/s | 0.13 MB/s | 0.01 MB/s |
+| 100 Mbit/s, 40 ms, 10 % loss | 6.41 MB/s | 0.08 MB/s | not run | 5.47 MB/s | not run | not run |
+| 1 Gbit/s, 0–20 ms jitter | 95.2 MB/s | 4 MB/s | not run | 2.2 MB/s | not run | not run |
+| 1 Mbit/s, 100 ms, 2 % loss | 112.9 kB/s | 114.9 kB/s | 95.6 kB/s | 114.5 kB/s | 79.4 kB/s | 19.0 kB/s |
+| Connect, 40 ms RTT | 82 ms ³ | 40 ms | 81 ms | 42 ms | 40 ms ² | 80 ms |
+| Request and reply from cold, 40 ms RTT | 122 ms ³ | ~80 ms | ~121 ms | ~82 ms | ~80 ms ² | ~160 ms |
+| Bytes on the wire, cold 64-byte exchange | 6 829 B, 20 packets ³ | 1 073 B, 14 | 2 662 B, 18 | 10 950 B, 20 | 2 301 B, 16 | 1 598 B, 10 |
+| Two 100 Mbit/s links, one transfer | 23.4 MB/s | 11.6 MB/s | 11.6 MB/s | 11.7 MB/s | 11.4 MB/s | not run |
 
 ¹ Transport only (`kin-mem`: `kin bench send` to `kin bench listen` using the same `Endpoint`/`Stream` API
 and defaults as `kin send`): sends a constant in-memory buffer and discards it on arrival, matching the work
-`netcmp` does for TCP, TLS and QUIC and leaving out file I/O (0.82 s sender, 0.82 s receiver). Full file
+`netcmp` does for TCP, TLS and QUIC and leaving out file I/O (0.70 s sender, 0.58 s receiver). Full file
 transfer (`kin send` to `kin listen`, which also reads the 1 GB file from tmpfs and writes it to tmpfs) is
-**2.01 s/GB** (0.99 s sender, 1.02 s receiver). Measured as user + system CPU of both endpoint processes,
+**1.63 s/GB** (0.86 s sender, 0.77 s receiver). Measured as user + system CPU of both endpoint processes,
 1 GB run minus 1-byte run, median of 5 runs (`tools/netcmp/bench.sh cpu 5`); WireGuard's `~10 s/GB` counts
 whole-host CPU including kernel `wg-crypt` threads.
 ² WireGuard's tunnel was already up; a cold WireGuard handshake adds one round trip.
-³ With early data (`connect_early`). Without it, about 81 ms. The other protocols' values in this row are their
-measured connect time plus one round trip.
+³ First contact between two PCs, with the default settings: the initiator first fetches the destination's
+ML-KEM-768 key (1 184 bytes, one round trip), then runs the hybrid handshake with `pq-auth`, so a connect takes two
+round trips and a request and its reply three. Early data (`connect_early`) and `pq-auth off` gave the same
+times in these runs. The key is fetched once: a daemon that keeps it skips that round trip on later
+connections. The other protocols' request-and-reply values are their measured connect time plus one round trip.
 
 TLS used a self-signed certificate; a real certificate chain adds 2 to 4 KB to the TLS exchange.
 

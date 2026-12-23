@@ -102,7 +102,7 @@
 //! - `announce-chain on|off` (default: as `address-v2`): hash-chain tokens in the announces of
 //!   version-2 destinations, so a quantum computer that forges Ed25519 still can't announce a
 //!   newer sequence for them. Sequences become 8 s slots.
-//! - `pq-auth on|off` (default off): as initiator, also authenticate with ML-KEM where the
+//! - `pq-auth on|off` (default on): as initiator, also authenticate with ML-KEM where the
 //!   destination accepts it, so a responder sees our post-quantum ID (`pk:pq_id` in its allow
 //!   files). The initiation grows to ~2.5 KB and carries no early data.
 //! - `area-pq PATH`: the area's post-quantum certificate (`kin area pq`), on a boundary it

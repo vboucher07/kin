@@ -3,7 +3,7 @@
 This folder describes Kin's protocol on its own: what goes on the wire, how the handshake makes keys,
 how a session carries data, and how packets find their way. It is written so that someone could build a
 node that talks to Kin from these pages without reading the Rust code. It describes the code as of
-version 0.1.0. Where the two differ, the code is right and this text has a bug.
+release 1.0.0. Where the two differ, the code is right and this text has a bug.
 
 | Page | What |
 |---|---|

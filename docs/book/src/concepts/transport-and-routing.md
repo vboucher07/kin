@@ -17,10 +17,11 @@ A session carries frames similar to QUIC's:
 
 Congestion control is BBR with paced sending. On slow links it switches to NewReno. Both are tuned to tolerate
 random loss and reordering: on a 100 Mbit/s path with 40 ms RTT and 5 % random loss, one transfer reaches
-8.3 MB/s, where Linux TCP with CUBIC reaches 0.18 MB/s (see [Comparison](../comparison.md)).
+8.7 MB/s, where Linux TCP with CUBIC reaches 0.18 MB/s (see [Comparison](../comparison.md)).
 
-Early data (0-RTT) is described in [Identities and cryptography](identities-and-crypto.md#early-data). With it,
-a request and its reply on a 40 ms path take 41 ms from a cold start.
+Early data (0-RTT) is described in [Identities and cryptography](identities-and-crypto.md#early-data). Between two
+PCs that have never talked, the initiator first fetches the destination's ML-KEM key, so a request and its reply
+on a 40 ms path take 122 ms (three round trips) with the default post-quantum settings.
 
 ## Announces
 
@@ -81,7 +82,7 @@ direct path. Behind symmetric NAT it stays on the relay.
 When there are two direct interfaces to the peer (for example Ethernet and Wi-Fi) or two relayed routes that do
 not share a relay, a session can send on both. Each path has its own congestion control, RTT estimate and loss
 detection. Bulk data is split in proportion to each path's delivery rate; urgent messages go on the path with
-the lowest RTT. Over two 100 Mbit/s links, one transfer reaches 23.2 MB/s (186 Mbit/s).
+the lowest RTT. Over two 100 Mbit/s links, one transfer reaches 23.4 MB/s (187 Mbit/s).
 
 ## Lossy and slow links
 
