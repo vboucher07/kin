@@ -47,16 +47,15 @@ version.
 A **breaking change** is one to the wire format or handshake (old and new nodes no longer interoperate), a
 public Rust API, a CLI command or a config directive.
 
-Kin is in 0.x: releases are real and published, but nothing is promised to stay stable. As Cargo treats 0.x
-versions:
+From 1.0.0 on:
 
-- the **minor** version (0.2 to 0.3) goes up for any breaking change;
-- the **patch** version (0.2.0 to 0.2.1) goes up for everything else: new features that keep compatibility,
-  fixes, performance changes, and raising the minimum Rust version.
+- the **major** version (1.x to 2.0) goes up for a breaking change;
+- the **minor** version (1.0 to 1.1) for new features that keep compatibility and for raising the minimum
+  Rust version;
+- the **patch** version (1.0.0 to 1.0.1) for fixes and performance changes.
 
-1.0.0 will come when the wire format and API are meant to stay stable. From then on, the **major** version
-goes up for a breaking change, the **minor** version for compatible features and for raising the minimum
-Rust version, and the **patch** version for fixes.
+Before 1.0.0, as Cargo treats 0.x versions, the minor version (0.1 to 0.2) went up for any breaking change and
+the patch version for everything else.
 
 Parts listed as experimental in [the specification](docs/spec/README.md#3-stability) are the exception:
 from 1.0.0 on, a breaking change to one of them goes in a minor version, with a `CHANGELOG.md` entry that

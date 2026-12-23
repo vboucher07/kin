@@ -123,5 +123,6 @@ Trusted Publishing. 0.1.0 has no tag and no GitHub release. The first release is
 (`scripts/release.sh minor`); its `CHANGELOG.md` section is `## [0.2.0] - YYYY-MM-DD` and its link points to
 the `v0.2.0` tag.
 
-Which part of the version to raise is in [CONTRIBUTING.md](CONTRIBUTING.md#versioning): in 0.x, `minor` for
-a release with breaking changes, `patch` otherwise.
+Which part of the version to raise is in [CONTRIBUTING.md](CONTRIBUTING.md#versioning): from 1.0.0 on,
+`major` for a release with breaking changes, `minor` for new features or a higher minimum Rust version,
+`patch` otherwise.
