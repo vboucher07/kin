@@ -1445,7 +1445,7 @@ checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 
 [[package]]
 name = "kin-apps"
-version = "0.2.0"
+version = "1.0.0"
 dependencies = [
  "kin-crypto",
  "kin-net",
@@ -1456,7 +1456,7 @@ dependencies = [
 
 [[package]]
 name = "kin-cli"
-version = "0.2.0"
+version = "1.0.0"
 dependencies = [
  "kin-apps",
  "kin-crypto",
@@ -1467,11 +1467,11 @@ dependencies = [
 
 [[package]]
 name = "kin-crypto"
-version = "0.2.0"
+version = "1.0.0"
 
 [[package]]
 name = "kin-net"
-version = "0.2.0"
+version = "1.0.0"
 dependencies = [
  "kin-crypto",
  "kin-net",
@@ -1479,7 +1479,7 @@ dependencies = [
 
 [[package]]
 name = "kin-ros2"
-version = "0.2.0"
+version = "1.0.0"
 dependencies = [
  "byteorder",
  "cdr-encoding",
@@ -1494,7 +1494,7 @@ dependencies = [
 
 [[package]]
 name = "kin-std"
-version = "0.2.0"
+version = "1.0.0"
 dependencies = [
  "kin-crypto",
  "kin-net",
@@ -1502,7 +1502,7 @@ dependencies = [
 
 [[package]]
 name = "kin-web"
-version = "0.2.0"
+version = "1.0.0"
 dependencies = [
  "kin-apps",
  "kin-crypto",
@@ -1512,7 +1512,7 @@ dependencies = [
 
 [[package]]
 name = "kintv"
-version = "0.2.0"
+version = "1.0.0"
 dependencies = [
  "eframe",
  "kin-apps",

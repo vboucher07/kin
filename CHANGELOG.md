@@ -7,6 +7,8 @@ to the wire format) is a new minor version; see [CONTRIBUTING.md](CONTRIBUTING.m
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-23
+
 ### Added
 
 - Nodes send reserved values now and then (`docs/spec/transport.md` §7.1), so that receivers keep
@@ -263,5 +265,6 @@ First public release.
 - Lean 4 proofs of the replay window, packet number decoding and the hop retransmission window.
 - Differential tests of `kin-crypto` against `libcrux` and other implementations.
 
-[Unreleased]: https://github.com/vboucher07/kin/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/vboucher07/kin/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/vboucher07/kin/compare/v0.2.0...v1.0.0
 [0.2.0]: https://github.com/vboucher07/kin/releases/tag/v0.2.0

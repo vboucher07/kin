@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.2.0"
+version = "1.0.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/vboucher07/kin"
@@ -13,11 +13,11 @@ rust-version = "1.89"
 
 # The published crates, at the workspace version. A release bumps `version` above and these together.
 [workspace.dependencies]
-kin-crypto = { version = "0.2.0", path = "crates/kin-crypto" }
-kin-net = { version = "0.2.0", path = "crates/kin-net" }
-kin-std = { version = "0.2.0", path = "crates/kin-std" }
-kin-apps = { version = "0.2.0", path = "crates/kin-apps" }
-kin-web = { version = "0.2.0", path = "crates/kin-web" }
+kin-crypto = { version = "1.0.0", path = "crates/kin-crypto" }
+kin-net = { version = "1.0.0", path = "crates/kin-net" }
+kin-std = { version = "1.0.0", path = "crates/kin-std" }
+kin-apps = { version = "1.0.0", path = "crates/kin-apps" }
+kin-web = { version = "1.0.0", path = "crates/kin-web" }
 
 [workspace.lints.rust]
 unsafe_code = "deny"
