@@ -41,15 +41,15 @@ wire-compatible with Reticulum.
 
 ## Status
 
-Kin is in 0.x: releases are published, but the wire format and APIs may still change between minor
-versions (0.2 to 0.3).
+1.0.0 freezes the core wire format (addresses, announces, the handshake, the transport, relaying and link
+framing) and the public Rust API of `kin-crypto`, `kin-net` and `kin-std`: from 1.0.0 on, a change that
+breaks them needs a new major version. The 1.0.0 release candidates (`1.0.0-rc.N`) already have the frozen
+format. Releases before them (0.x) could change it between minor versions.
 
-1.0.0 will freeze the core wire format (addresses, announces, the handshake, the transport, relaying and link
-framing) and the public Rust API of `kin-crypto`, `kin-net` and `kin-std`. Some newer parts stay
-experimental and can change in a 1.x minor version: areas and the DHT, hidden destinations, pairing,
-firmware updates, the graph, global names, offline grants, the mailbox, `kin tun`'s datagram format and
-the application services. The
-full list is in [the specification](docs/spec/README.md#3-stability). Stable does not mean audited.
+Some newer parts stay experimental and can change in a 1.x minor version: areas and the DHT, hidden
+destinations, pairing, firmware updates, the graph, global names, offline grants, the mailbox, `kin tun`'s
+datagram format and the application services. The full list is in
+[the specification](docs/spec/README.md#3-stability). Stable does not mean audited.
 
 The cryptography in `kin-crypto` is written for this project and has not been audited by a third party. Parts
 of the protocol are machine-checked (see [Verification](#verification)), but that does not replace an audit.
