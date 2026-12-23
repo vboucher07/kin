@@ -113,10 +113,13 @@ if [ $merged = 0 ]; then
       { print }
     ' Cargo.toml > Cargo.toml.new && mv Cargo.toml.new Cargo.toml
     cargo update -q --workspace
-    # Each firmware folder is its own workspace with its own Cargo.lock, which pins the
-    # path dependencies' versions too: CI builds them with --locked.
-    for lock in firmware/*/Cargo.lock; do
-      (cd "$(dirname "$lock")" && cargo update -q --offline -p kin-crypto -p kin-net)
+    # Each firmware and tool folder is its own workspace with its own Cargo.lock, which pins
+    # the path dependencies' versions too: CI builds the firmware with --locked. Update the
+    # published Kin crates each one lists (kinboot-core has kin-crypto but not kin-net).
+    for lock in firmware/*/Cargo.lock tools/*/Cargo.lock; do
+      pkgs=$(sed -n 's/^name = "\(kin-[a-z0-9]*\)"$/\1/p' "$lock" | while read -r p; do
+        [ -f "crates/$p/Cargo.toml" ] && printf -- ' -p %s' "$p"; done) || true
+      [ -z "$pkgs" ] || (cd "$(dirname "$lock")" && cargo update -q --offline $pkgs)
     done
     today=$(date -u +%Y-%m-%d)
     url=https://github.com/$repo
