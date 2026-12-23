@@ -3,11 +3,11 @@
 //! `--size` MiB of in-memory data on a stream from its own application thread; the server
 //! accepts each connection on a thread of its own, reads and discards the data and confirms
 //! with its own FIN. Reports the aggregate rate and the CPU time of the server and the
-//! clients (from `/proc`, in 10 ms ticks). Server = its driver threads (named `rtrs-*`) plus
+//! clients (from `/proc`, in 10 ms ticks). Server = its driver threads (named `kins-*`) plus
 //! its connection threads; clients = the rest of the process (driver and application
 //! threads).
 //!
-//! `--relay` adds a third endpoint (driver threads named `rtrr-*`, same thread count as the
+//! `--relay` adds a third endpoint (driver threads named `kinr-*`, same thread count as the
 //! server) that clients and server both talk to: sessions go through it by label switching,
 //! and its CPU time is reported apart.
 

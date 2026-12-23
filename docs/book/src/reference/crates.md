@@ -3,7 +3,7 @@
 The workspace is split so that the protocol core can be used on a microcontroller without any OS or
 third-party code.
 
-Every crate except `kintv` is published on [crates.io](https://crates.io/search?q=kin-), with API
+Every crate except `kintv` and `kin-ros2` is published on [crates.io](https://crates.io/search?q=kin-), with API
 documentation on docs.rs (for example [docs.rs/kin-net](https://docs.rs/kin-net)). All of them share the
 workspace version and are released together; [RELEASING.md](https://github.com/vboucher07/kin/blob/main/RELEASING.md)
 describes how. A program that uses Kin depends on the highest crate it needs: `kin-std` on Linux, `kin-net`
@@ -12,12 +12,13 @@ describes how. A program that uses Kin depends on the highest crate it needs: `k
 | Crate | `no_std` | Outside dependencies | `unsafe` | Contents |
 |---|---|---|---|---|
 | `kin-crypto` | yes | none | only in the SIMD backends for AES-GCM and ChaCha20 | BLAKE2s, SHA-256, SHA-512, SHA-3 and SHAKE, ChaCha20-Poly1305, AES-256-GCM, X25519, Ed25519, CPace, ML-KEM-768, ML-DSA-44 and 65, LMS/HSS |
-| `kin-net` | yes | none | forbidden | The protocol with no I/O: wire format, identities, announces, handshake, sessions, streams, congestion control, path table, relay labels, hop retransmission, areas, DHT, signed paths, firmware manifests |
-| `kin-std` | no | none | only in `sys/` (Linux UDP batching, TUN, serial, BLE) | Clock, randomness, identity files, UDP, TCP, serial and BLE interfaces, LAN discovery, the multi-threaded driver, the blocking `Endpoint` API, the daemon, the TUN bridge |
+| `kin-net` | yes | none | forbidden | The protocol with no I/O: wire format, identities, announces, handshake, sessions, streams, congestion control, path table, relay labels, hop retransmission, areas, DHT, signed paths, firmware manifests, capability grants, mailbox requests, the graph's encodings and microcontroller graph node |
+| `kin-std` | no | none | only in `sys/`, for OS calls (UDP batching, TUN, CAN, raw Ethernet, BLE, shared memory) | Clock, randomness, identity files, UDP, TCP, serial, stream, KISS, CAN, raw Ethernet and BLE interfaces, LAN discovery, pairing, the multi-threaded driver, the blocking `Endpoint` API, the daemon, the TUN bridge, the graph node and client |
 | `kin-apps` | partly | `unicode-normalization`, `unicode-script`, `unicode-security` | forbidden | Internal (no stability guarantee). Application protocols: file transfer, forwarding, SOCKS5, video pipe, web pages (RWP), site records, names |
 | `kin-web` | no | none | none | Internal (no stability guarantee). Resolving `kin://` hosts (aliases, DNS `_kin` records, site records, names) and fetching pages |
 | `kin-cli` | no | none | none | The `kin` binary and the daemon |
-| `kintv` | no | `eframe`, `serde_json`, and libmpv at run time | only in the libmpv bindings | Desktop video player |
+| `kin-ros2` | no | `ros2-client`, `rustdds` and their dependencies | none | Not published. Bridges ROS 2 topics, services and actions to the graph ([ROS 2](../getting-started/ros2.md)) |
+| `kintv` | no | `eframe`, `serde_json`, and libmpv at run time | only in the libmpv bindings | Not published. Desktop video player |
 
 ## `kin-net` has no I/O
 
@@ -42,6 +43,7 @@ churn and attackers, reproducibly and faster than real time. Kani and Aeneas als
 | `relay` | off | Forwarding for other nodes |
 | `dht` | off | Boundary DHT node, locator records, `pq-dest` and `pq-area` records |
 | `pq` | off | The hybrid suites and ML-DSA verification. On in PC builds; off for 128 KiB Cortex-M0+ endpoints. |
+| `unstable` | off | Makes internal modules public for Kin's own crates, firmware, tests and tools. Not covered by semantic versioning: anything behind it can change in any release ([CONTRIBUTING.md](https://github.com/vboucher07/kin/blob/main/CONTRIBUTING.md#what-the-public-api-is)). |
 
 ## Using Kin from Rust
 

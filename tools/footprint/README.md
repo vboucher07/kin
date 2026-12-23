@@ -28,8 +28,8 @@ went, diff the lists of two builds after removing the crate hashes (`Cs…_` in 
 
 ## Current size
 
-Endpoint build (no `relay`), Cortex-M0+ (`thumbv6m-none-eabi`), without the `pq` feature: 116 584 bytes of
-flash and 23 488 bytes for the `Node`. The target for an endpoint is 128 KiB of flash and 32 KiB of RAM,
+Endpoint build (no `relay`), Cortex-M0+ (`thumbv6m-none-eabi`), without the `pq` feature: 119 420 bytes of
+flash and 25 552 bytes for the `Node` (1.0.0). The target for an endpoint is 128 KiB of flash and 32 KiB of RAM,
 including the stack and the application.
 
 A relay needs more RAM for its label table (64 labels without `alloc`) and its packet queue, and does not fit

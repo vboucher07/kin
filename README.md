@@ -20,7 +20,7 @@
 Kin is a network protocol and a Rust implementation of it. A node's address is a hash of its public keys, not
 an IP address. Every session is end-to-end encrypted and authenticated. Relays forward packets by a short label
 and never hold session keys. The same core library runs on Linux, macOS, Windows, FreeBSD and microcontrollers,
-over UDP, TCP, serial, Bluetooth LE and LoRa.
+over UDP, TCP, serial and RS-485, CAN, raw Ethernet, Bluetooth LE, LoRa and packet radio.
 
 <p align="center">
   <img src="docs/assets/session.svg" alt="A session from node A to node B through two relays: the relays swap labels and never see the session keys." width="100%">
@@ -31,8 +31,8 @@ over UDP, TCP, serial, Bluetooth LE and LoRa.
 | Addresses from keys | No DNS, certificate authority or fixed IP. A session keeps going when a node changes network. |
 | Post-quantum by default | Hybrid X25519 + ML-KEM-768 handshake on PCs, ML-DSA-signed records, LMS-signed firmware. |
 | Relays without keys | Relays swap a 4-byte label and forward. A failed relay is routed around without a new handshake. |
-| Any link | UDP, TCP, serial, Bluetooth LE and LoRa, down to 40 bit/s, with multipath and per-hop retransmission. |
-| Runs on microcontrollers | The `no_std` core fits in about 114 KiB of flash and 23 KiB of RAM on a Cortex-M0+. |
+| Any link | UDP, TCP, serial, RS-485, CAN, raw Ethernet, Bluetooth LE, LoRa and KISS radio modems, down to 40 bit/s, with multipath and per-hop retransmission. |
+| Runs on microcontrollers | The `no_std` core fits in about 117 KiB of flash and 25 KiB of RAM on a Cortex-M0+. |
 | Existing programs work | `kin tun` gives every node an IPv6 address derived from its key, so `ssh` and `curl` run over Kin. |
 | Checked by machine | Tamarin models of the handshake, Kani proofs for every network decoder, Lean proofs of the replay window. |
 
@@ -43,8 +43,7 @@ wire-compatible with Reticulum.
 
 1.0.0 freezes the core wire format (addresses, announces, the handshake, the transport, relaying and link
 framing) and the public Rust API of `kin-crypto`, `kin-net` and `kin-std`: from 1.0.0 on, a change that
-breaks them needs a new major version. The 1.0.0 release candidates (`1.0.0-rc.N`) already have the frozen
-format. Releases before them (0.x) could change it between minor versions.
+breaks them needs a new major version. Releases before 1.0.0 (0.x) could change them between minor versions.
 
 Some newer parts stay experimental and can change in a 1.x minor version: areas and the DHT, hidden
 destinations, pairing, firmware updates, the graph, global names, offline grants, the mailbox, `kin tun`'s
@@ -117,20 +116,23 @@ For a permanent setup (a system daemon, relays, links over the internet, NAT tra
 ## Performance
 
 Measured with [`tools/netcmp`](tools/netcmp/README.md) between two network namespaces on one 6-core Linux
-machine:
+machine (Kin 1.0.0):
 
 | | Kin | TCP + TLS 1.3 | QUIC (quinn) | WireGuard + TCP |
 |---|---:|---:|---:|---:|
-| 1 Gbit/s link | 118.5 MB/s | 119.3 MB/s | 116.1 MB/s | 114.4 MB/s |
-| CPU time at 1 Gbit/s, both ends | 1.65 s/GB ¹ (file: 2.01) | 0.45 s/GB | 2.09 s/GB | ~10 s/GB |
-| 100 Mbit/s, 40 ms, 5 % loss | 8.33 MB/s | 0.18 MB/s | 8.46 MB/s | 0.13 MB/s |
-| No link limit, one connection | 2 222 MB/s | 4 626 MB/s | 1 013 MB/s | 696 MB/s |
-| Request and reply, 40 ms RTT, cold | 41 ms | ~121 ms | ~82 ms | ~80 ms |
+| 1 Gbit/s link | 117.2 MB/s | 119.3 MB/s | 116.1 MB/s | 114.4 MB/s |
+| CPU time at 1 Gbit/s, both ends | 1.28 s/GB ¹ (file: 1.63) | 0.45 s/GB | 2.09 s/GB | ~10 s/GB |
+| 100 Mbit/s, 40 ms, 5 % loss | 8.70 MB/s | 0.18 MB/s | 8.46 MB/s | 0.13 MB/s |
+| No link limit, one connection | 2 326 MB/s | 4 626 MB/s | 1 013 MB/s | 696 MB/s |
+| Request and reply, 40 ms RTT, cold | 122 ms ² | ~121 ms | ~82 ms | ~80 ms |
 
 ¹ Transport only (`kin-mem`: constant in-memory buffer, discarded on arrival — the same work `netcmp`
 does for TLS and QUIC, leaving out file I/O). End-to-end file transfer (`kin send` to `kin listen`,
-which also reads and writes the 1 GB file on tmpfs) is 2.01 s/GB. WireGuard's number counts whole-host
+which also reads and writes the 1 GB file on tmpfs) is 1.63 s/GB. WireGuard's number counts whole-host
 CPU including kernel `wg-crypt` threads.
+
+² First contact: the initiator fetches the destination's ML-KEM key (one round trip) before the hybrid
+post-quantum handshake. The other values are each protocol's connect time plus one round trip.
 
 The full table, the conditions, and how to reproduce it are in
 [Comparison with other protocols](docs/book/src/comparison.md).
@@ -183,7 +185,7 @@ version number and are released together.
 |---|---|
 | [`kin-crypto`](crates/kin-crypto) [crates.io](https://crates.io/crates/kin-crypto) [docs](https://docs.rs/kin-crypto) | Cryptographic primitives: BLAKE2s, SHA-2, SHA-3, ChaCha20-Poly1305, AES-256-GCM, X25519, Ed25519, CPace, ML-KEM-768, ML-DSA, LMS/HSS. `no_std`. |
 | [`kin-net`](crates/kin-net) [crates.io](https://crates.io/crates/kin-net) [docs](https://docs.rs/kin-net) | The protocol, as a state machine with no I/O: wire format, handshake, sessions, streams, routing, relaying, areas, DHT. `no_std`, no `unsafe`. |
-| [`kin-std`](crates/kin-std) [crates.io](https://crates.io/crates/kin-std) [docs](https://docs.rs/kin-std) | Runs `kin-net` on an OS: UDP, TCP, serial and BLE interfaces, the multi-threaded driver, the daemon, the TUN device, and a blocking API. |
+| [`kin-std`](crates/kin-std) [crates.io](https://crates.io/crates/kin-std) [docs](https://docs.rs/kin-std) | Runs `kin-net` on an OS: UDP, TCP, serial, CAN, raw Ethernet, KISS and BLE interfaces, the multi-threaded driver, the daemon, the TUN device, and a blocking API. |
 | [`kin-apps`](crates/kin-apps) [crates.io](https://crates.io/crates/kin-apps) [docs](https://docs.rs/kin-apps) | Internal, used by `kin-cli`; no stability guarantee. Application protocols: file transfer, port forwarding, SOCKS5, video pipe, web pages, names. |
 | [`kin-web`](crates/kin-web) [crates.io](https://crates.io/crates/kin-web) [docs](https://docs.rs/kin-web) | Internal, used by `kin-cli`; no stability guarantee. Client side of `kin://` URLs: resolving names and site records, fetching pages. |
 | [`kin-cli`](crates/kin-cli) [crates.io](https://crates.io/crates/kin-cli) [docs](https://docs.rs/kin-cli) | The `kin` command and daemon. |
@@ -209,7 +211,7 @@ build for all four OSes, with release binaries for each:
 
 **Microcontrollers.** Firmware is in [`firmware/`](firmware/README.md), one Cargo workspace per board, with
 ready-to-flash images attached to each release. The endpoint build of `kin-net` for a Cortex-M0+ is about
-114 KiB of flash and 23 KiB of RAM.
+117 KiB of flash and 25 KiB of RAM.
 
 | Board | Target | Links | How it is tested |
 |---|---|---|---|
@@ -224,12 +226,12 @@ ready-to-flash images attached to each release. The endpoint build of `kin-net` 
 - The handshake (classical and hybrid), device pairing and announce chains are modeled in Tamarin:
   [docs/model/](docs/model/README.md).
 - Every decoder of network input in `kin-net` has a Kani proof that it cannot panic and that it round-trips,
-  up to a size bound (40 harnesses): [docs/proofs/](docs/proofs/README.md). The application-level formats in
+  up to a size bound (73 harnesses): [docs/proofs/](docs/proofs/README.md). The application-level formats in
   `kin-apps` (site records, names) are fuzzed instead.
 - The replay window, packet-number decoding and the hop retransmission window are proved in Lean 4 for all
   inputs, from a translation of the Rust code.
 - The crypto is tested against RFC, Wycheproof and NIST ACVP vectors, and compared against `libcrux` and other
-  implementations in [`tools/xcheck/`](tools/xcheck). `fuzz/` has nine `cargo-fuzz` targets.
+  implementations in [`tools/xcheck/`](tools/xcheck). `fuzz/` has twelve `cargo-fuzz` targets.
 - [docs/spec/check.py](docs/spec/check.py) is a second implementation, in Python, written from the
   specification; it reproduces the spec's test vectors.
 

@@ -10,7 +10,8 @@ the address is enough to authenticate it: no DNS lookup or certificate authority
 session is end-to-end encrypted. Relays forward packets between nodes and never see session keys or plaintext.
 
 The same protocol core (`kin-net`) is used on Linux PCs and on microcontrollers with 128 KiB of flash. Links
-can be UDP, TCP, serial, Bluetooth LE or LoRa, and one node can relay between any of them.
+can be UDP, TCP, serial or RS-485, CAN, raw Ethernet, Bluetooth LE, LoRa or a KISS packet radio modem, and one
+node can relay between any of them.
 
 Kin provides:
 
