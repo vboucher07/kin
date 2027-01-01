@@ -196,7 +196,7 @@ jobs:
       - name: Cache elf2uf2-rs
         if: matrix.board == 'rp2040'
         id: elf2uf2-cache
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: ~/.cargo/bin/elf2uf2-rs
           key: elf2uf2-rs-2.2.0-${{ runner.os }}-${{ runner.arch }}
